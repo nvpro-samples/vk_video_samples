@@ -2295,6 +2295,10 @@ bool VulkanVideoParser::DecodePicture(
         // hevc->idrPicFlag = m_slh.nal_unit_type == NUT_IDR_W_RADL ||
         // m_slh.nal_unit_type == NUT_IDR_N_LP;
         pStdPictureInfo->flags.IdrPicFlag = pin->IdrPicFlag; // Instantaneous Decoding Refresh for current picture.
+        // The slice header's short_term_ref_pic_set_sps_flag: the picture's short-term reference
+        // picture set is one of the SPS's, named by short_term_ref_pic_set_idx, rather than coded in
+        // the slice (NumBitsForSTRefPicSetInSlice bits). An IDR picture has neither.
+        pStdPictureInfo->flags.short_term_ref_pic_set_sps_flag = pin->IdrPicFlag ? 0 : pin->short_term_ref_pic_set_sps_flag;
         // Every decoded H.265 picture is marked as used for short-term reference (8.1.3), and
         // IsReference is what requests its reference picture setup (h265_decode.adoc).
         pStdPictureInfo->flags.IsReference = pd->ref_pic_flag;
