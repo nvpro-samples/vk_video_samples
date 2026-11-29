@@ -85,6 +85,7 @@ struct DecoderConfig {
         enableHwLoadBalancing = false;
         syncTestBitstreamCopy = false;
         syncTestGpuOnlyBitstream = false;
+        preferDistinctOutput = false;
         selectVideoWithComputeQueue = false;
         noDeviceFallback = false;
         outputy4m = true; // by default, use Y4M
@@ -238,6 +239,14 @@ struct DecoderConfig {
                 "screen",
                 [this](const char **args, const ProgramArgs &a) {
                     noPresent = true;
+                    return true;
+                }},
+            {"--preferDistinctOutput", nullptr, 0,
+                "Decode into output images distinct from the DPB pictures when the device "
+                "reports both DPB_AND_OUTPUT_DISTINCT and DPB_AND_OUTPUT_COINCIDE; without the "
+                "option the decoder takes COINCIDE. Tests the distinct output path",
+                [this](const char **args, const ProgramArgs &a) {
+                    preferDistinctOutput = true;
                     return true;
                 }},
             {"--enableHwLoadBalancing", nullptr, 0,
@@ -594,6 +603,7 @@ struct DecoderConfig {
     uint32_t enableHwLoadBalancing : 1;
     uint32_t syncTestBitstreamCopy : 1;
     uint32_t syncTestGpuOnlyBitstream : 1;
+    uint32_t preferDistinctOutput : 1;
     uint32_t selectVideoWithComputeQueue : 1;
     uint32_t noDeviceFallback : 1;
     uint32_t outputy4m : 1;

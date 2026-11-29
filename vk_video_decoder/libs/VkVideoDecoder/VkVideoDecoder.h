@@ -157,6 +157,7 @@ public:
                            ENABLE_EXTERNAL_CONSUMER_EXPORT   = (1 << 4),
                            ENABLE_SYNC_TEST_BITSTREAM_COPY   = (1 << 5),
                            ENABLE_SYNC_TEST_GPU_ONLY_BITSTREAM = (1 << 6),
+                           ENABLE_PREFER_DISTINCT_OUTPUT     = (1 << 7),
                          };
 
     static VkResult Create(const VulkanDeviceContext* vkDevCtx,
@@ -255,6 +256,7 @@ private:
         , m_useTransferOperation(VK_FALSE)
         , m_syncTestBitstreamCopy((enableDecoderFeatures & ENABLE_SYNC_TEST_BITSTREAM_COPY) != 0)
         , m_syncTestGpuOnlyBitstream((enableDecoderFeatures & ENABLE_SYNC_TEST_GPU_ONLY_BITSTREAM) != 0)
+        , m_preferDistinctOutput((enableDecoderFeatures & ENABLE_PREFER_DISTINCT_OUTPUT) != 0)
         , m_resetDecoder(VK_TRUE)
         , m_dumpDecodeData(VK_FALSE)
         , m_numImageTypes(1) // At least the decoder requires images for DPB
@@ -380,6 +382,8 @@ private:
     uint32_t m_useTransferOperation : 1;
     uint32_t m_syncTestBitstreamCopy : 1;
     uint32_t m_syncTestGpuOnlyBitstream : 1;
+    // --preferDistinctOutput: DPB_AND_OUTPUT_DISTINCT when the device also reports COINCIDE.
+    uint32_t m_preferDistinctOutput : 1;
     uint32_t m_resetDecoder : 1;
     uint32_t m_dumpDecodeData : 1;
     uint32_t m_numImageTypes;

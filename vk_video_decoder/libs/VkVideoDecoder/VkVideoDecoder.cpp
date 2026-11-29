@@ -261,6 +261,16 @@ int32_t VkVideoDecoder::StartVideoSequence(VkParserDetectedVideoFormat* pVideoFo
         return -1;
     }
     m_capabilityFlags = videoDecodeCapabilities.flags;
+    // --preferDistinctOutput: with both modes reported, drop COINCIDE, so that the formats, the
+    // images and every decode take the distinct output.
+    if (m_preferDistinctOutput &&
+        ((m_capabilityFlags & VK_VIDEO_DECODE_CAPABILITY_DPB_AND_OUTPUT_DISTINCT_BIT_KHR) != 0)) {
+        m_capabilityFlags &= ~VK_VIDEO_DECODE_CAPABILITY_DPB_AND_OUTPUT_COINCIDE_BIT_KHR;
+    }
+    LOG_S_INFO << "Decode output: "
+               << (((m_capabilityFlags & VK_VIDEO_DECODE_CAPABILITY_DPB_AND_OUTPUT_COINCIDE_BIT_KHR) != 0)
+                       ? "DPB_AND_OUTPUT_COINCIDE" : "DPB_AND_OUTPUT_DISTINCT")
+               << std::endl;
     m_dpbAndOutputCoincide = (m_capabilityFlags & VK_VIDEO_DECODE_CAPABILITY_DPB_AND_OUTPUT_COINCIDE_BIT_KHR);
     VkFormat dpbImageFormat = VK_FORMAT_UNDEFINED;
     VkFormat outImageFormat = VK_FORMAT_UNDEFINED;
@@ -530,20 +540,32 @@ int32_t VkVideoDecoder::StartVideoSequence(VkParserDetectedVideoFormat* pVideoFo
 
         // If the compute filter is not enabled and we need linear images
 
-        if (m_dpbAndOutputCoincide == VK_TRUE) {
+        // In distinct mode the decoder writes a linear output image directly when the device
+        // reports VK_IMAGE_TILING_LINEAR for decode output images of the output format.
+        bool linearDecodeOutput = false;
+        if (m_dpbAndOutputCoincide == VK_FALSE) {
+            VkFormat outFormats[16];
+            VkImageTiling outTilings[16];
+            uint32_t outFormatCount = 16;
+            if (VulkanVideoCapabilities::GetVideoFormats(m_vkDevCtx, videoProfile, VK_IMAGE_USAGE_VIDEO_DECODE_DST_BIT_KHR,
+                                                         outFormatCount, outFormats, outTilings) == VK_SUCCESS) {
+                for (uint32_t i = 0; i < outFormatCount; i++) {
+                    linearDecodeOutput = linearDecodeOutput ||
+                                         ((outFormats[i] == outImageFormat) && (outTilings[i] == VK_IMAGE_TILING_LINEAR));
+                }
+            }
+        }
+
+        if (!linearDecodeOutput) {
             // Use a transfer operation to copy the decoder's output to a linear image.
             m_useTransferOperation = VK_TRUE;
 
-            // We need an extra image for the filter output for coincide - linear or optimal image
+            // We need an extra image for the transfer output - linear or optimal image
             m_imageSpecsIndex.linearOut = imageSpecsIndex++;
             imageSpecs[m_imageSpecsIndex.linearOut].imageTypeIdx = m_imageSpecsIndex.linearOut;
             imageSpecs[m_imageSpecsIndex.linearOut].imageTypeMask |= DecodeFrameBufferIf::IMAGE_TYPE_MASK_LINEAR_OUT;
 
-        } else { // for distinct mode, we assume the output supports linear images
-
-            // TODO: Check if the decoder's output supports linear images.
-            // At this point the assumption is that if the decoder uses a separate
-            // output, then it also supports linear output, which may be the wrong assumption.
+        } else {
 
             imageSpecs[m_imageSpecsIndex.decodeOut].imageTypeMask |= DecodeFrameBufferIf::IMAGE_TYPE_MASK_LINEAR_OUT;
 
@@ -710,9 +732,11 @@ int32_t VkVideoDecoder::StartVideoSequence(VkParserDetectedVideoFormat* pVideoFo
             // to DRM modifier if export is enabled via imageSpecOut.exportHandleTypes)
             imageSpecOut.createInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
         } else {
-            // FIXME: This may not be true. Some implementations may NOT support linear output
-            imageSpecOut.createInfo.tiling = m_useLinearOutput ? VK_IMAGE_TILING_LINEAR : VK_IMAGE_TILING_OPTIMAL;
-            imageSpecOut.memoryProperty    = m_useLinearOutput ? (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT    |
+            // Linear only when the device reports linear decode output (see the linear output
+            // setup above); otherwise a transfer copies the output to a linear image.
+            const bool linearOut = m_useLinearOutput && (m_useTransferOperation == VK_FALSE);
+            imageSpecOut.createInfo.tiling = linearOut ? VK_IMAGE_TILING_LINEAR : VK_IMAGE_TILING_OPTIMAL;
+            imageSpecOut.memoryProperty    = linearOut ? (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT    |
                                                                     VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
                                                                     VK_MEMORY_PROPERTY_HOST_CACHED_BIT)  :
                                                                   VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
