@@ -123,6 +123,10 @@ VkResult VulkanVideoProcessor::Initialize(const VulkanDeviceContext* vkDevCtx,
         enableDecoderFeatures |= VkVideoDecoder::ENABLE_SYNC_TEST_GPU_ONLY_BITSTREAM;
     }
 
+    if (programConfig.preferDistinctOutput) {
+        enableDecoderFeatures |= VkVideoDecoder::ENABLE_PREFER_DISTINCT_OUTPUT;
+    }
+
     if (enablePostProcessFilter) {
         enableDecoderFeatures |= VkVideoDecoder::ENABLE_POST_PROCESS_FILTER;
     }
