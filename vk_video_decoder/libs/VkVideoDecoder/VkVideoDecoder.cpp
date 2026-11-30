@@ -727,14 +727,15 @@ int32_t VkVideoDecoder::StartVideoSequence(VkParserDetectedVideoFormat* pVideoFo
         imageSpecOut.createInfo = imageSpecDpb.createInfo;
         imageSpecOut.createInfo.format = outImageFormat;
         imageSpecOut.createInfo.arrayLayers = 1;
-        if (filmGrainEnabled) {
+        // Linear only when the device reports linear decode output for the profile (see the
+        // linear output setup above, film-grain profiles included); otherwise a transfer copies
+        // the output to a linear image.
+        const bool linearOut = m_useLinearOutput && (m_useTransferOperation == VK_FALSE);
+        if (filmGrainEnabled && !linearOut) {
             // Film grain output: use OPTIMAL tiling (CreateExportable will override
             // to DRM modifier if export is enabled via imageSpecOut.exportHandleTypes)
             imageSpecOut.createInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
         } else {
-            // Linear only when the device reports linear decode output (see the linear output
-            // setup above); otherwise a transfer copies the output to a linear image.
-            const bool linearOut = m_useLinearOutput && (m_useTransferOperation == VK_FALSE);
             imageSpecOut.createInfo.tiling = linearOut ? VK_IMAGE_TILING_LINEAR : VK_IMAGE_TILING_OPTIMAL;
             imageSpecOut.memoryProperty    = linearOut ? (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT    |
                                                                     VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
