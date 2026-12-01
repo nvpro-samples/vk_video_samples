@@ -304,8 +304,9 @@ static void printHelp(VkVideoCodecOperationFlagBitsKHR codec)
                                         -1.0 = minimum, 1.0 = maximum\n\
                                         If >= -1.0, temporal AQ is enabled\n\
                                         In combined mode, ratio determines mix\n\
-    --aqDumpDir                      <string>  : Directory for AQ dump files\n\
-                                        Default: ./aqDump\n");
+    --aqDumpDir                      <string>  : Directory for AQ dump files (QP delta maps,\n\
+                                        costs, logs); without it the library dumps nothing.\n\
+                                        The dumps do not overwrite files: use an empty directory\n");
 #else // NV_AQ_GPU_LIB_SUPPORTED
     // The option names are left out: test scripts detect a build with the library by finding
     // them in this text.

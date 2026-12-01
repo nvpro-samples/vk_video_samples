@@ -4247,10 +4247,12 @@ VkResult VkVideoEncoder::InitEncoder(VkSharedBaseObj<EncoderConfig>& encoderConf
         // for debugging - allocates linear images that are used to compare the sub-sampling.
         config.resourceFlags = nvenc_aq::EncodeAqAnalyzes::AQConfig::AQ_RESOURCE_CPU_UPLOAD;
 
-        // Dumping
-        config.enableBufferDumping = true;
-        config.enableRawFilesDumping = true;  // Enable raw file dumps when dumping is enabled
-        config.outputDumpDir = m_encoderConfig->aqDumpDir.c_str();
+        // Dumping, only on request (--aqDumpDir): the dumps read every map back on the CPU, and
+        // the dump manager refuses to overwrite the files of an earlier run.
+        const bool dumpAq = !m_encoderConfig->aqDumpDir.empty();
+        config.enableBufferDumping = dumpAq;
+        config.enableRawFilesDumping = dumpAq;
+        config.outputDumpDir = dumpAq ? m_encoderConfig->aqDumpDir.c_str() : nullptr;
         // Use input order for dump filenames (nvpro encoder expects input order, not encode order)
         config.dumpFilenameOrdering = nvenc_aq::EncodeAqAnalyzes::AQConfig::AQ_DUMP_FILENAME_INPUT_ORDER;
 
