@@ -1083,6 +1083,10 @@ public:
     uint32_t enablePreprocessComputeFilter : 1;
 #endif  // VK_VIDEO_SAMPLES_COMPUTE_FILTER_SUPPORTED
     uint32_t repeatInputFrames : 1;
+    // --linearEncodeInput: the encode input images are linear (VK_IMAGE_TILING_LINEAR), as the
+    // video format properties may report for VIDEO_ENCODE_SRC. The preprocess compute filter
+    // writes them as it writes optimal ones, edge replication included.
+    uint32_t linearEncodeInput : 1;
     // --syncTestBitstreamCopy: synchronization test between the transfer and the video encode work
     // of the encode queue (see VkVideoEncoder::RecordSyncTestBitstreamFill).
     uint32_t syncTestBitstreamCopy : 1;
@@ -1270,6 +1274,7 @@ public:
     , enablePreprocessComputeFilter(true)
 #endif  // VK_VIDEO_SAMPLES_COMPUTE_FILTER_SUPPORTED
     , repeatInputFrames(false)
+    , linearEncodeInput(false)
     , syncTestBitstreamCopy(false)
     , enablePictureRowColReplication(1)
     , enableOutOfOrderRecording(false)

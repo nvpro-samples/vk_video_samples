@@ -268,6 +268,8 @@ static void printHelp(VkVideoCodecOperationFlagBitsKHR codec)
                                         -1 = disabled (default OPTIMAL), 0..N = pick by index.\n\
     --enableDebugEncoderInputDisplay  none    : Testing only - enable presenting to the display the frames input to the encoder\n\
     --testOutOfOrderRecording                 : Testing only - enable testing for out-of-order-recording\n\
+    --linearEncodeInput                       : Linear (VK_IMAGE_TILING_LINEAR) encode input images, which the\n\
+                                        video format properties must report for VIDEO_ENCODE_SRC\n\
     --intraRefreshCycleDuration     <integer> : Duration of (number of frames in) an intra-refresh cycle\n\
     --intraRefreshMode              <string>  : Intra-refresh mode to be used\n\
                                         picpartition, blockrows, blockcolumns, blocks\n\
@@ -945,6 +947,8 @@ int EncoderConfig::ParseArguments(int argc, const char *argv[])
                 LOG_ERROR("Invalid intra-refresh mode %s\n", args[i].c_str());
                 return -1;
             }
+        } else if (args[i] == "--linearEncodeInput") {
+            linearEncodeInput = 1;
         } else if (args[i] == "--testIntraRefreshMidway") {
             // Testing only - don't use this feature for production!
             LOG_WARN("%s should only be used for testing!\n", args[i].c_str());

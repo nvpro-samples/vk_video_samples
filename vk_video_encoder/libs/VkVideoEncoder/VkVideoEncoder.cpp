@@ -3795,7 +3795,16 @@ VkResult VkVideoEncoder::InitEncoder(VkSharedBaseObj<EncoderConfig>& encoderConf
         (encoderConfig->inputFileHandler.HasFileName() ||
          (encoderConfig->input.vkFormat != m_imageInFormat));
 
-    const VkImageUsageFlags inImageUsage = ( VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR |
+    // Linear encode input images (--linearEncodeInput) take the encode source and transfer
+    // usages, and the storage usage when the preprocess filter writes them.
+    const VkImageUsageFlags inImageUsage = encoderConfig->linearEncodeInput
+                                           ? ( VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR |
+                                               VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                               VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                               (preprocessFilterWritesEncodeSource
+                                                    ? VK_IMAGE_USAGE_STORAGE_BIT
+                                                    : 0) )
+                                           : ( VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR |
                                              VK_IMAGE_USAGE_SAMPLED_BIT |
                                              VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                                              VK_IMAGE_USAGE_TRANSFER_DST_BIT |
@@ -3914,7 +3923,7 @@ VkResult VkVideoEncoder::InitEncoder(VkSharedBaseObj<EncoderConfig>& encoderConf
                                           VK_IMAGE_ASPECT_COLOR_BIT,
                                           false,   // useImageArray
                                           false,   // useImageViewArray
-                                          false,   // useLinear
+                                          (encoderConfig->linearEncodeInput != 0),   // useLinear
                                           encoderConfig->selectedDrmFormatModifier
                                           );
     if(result != VK_SUCCESS) {
