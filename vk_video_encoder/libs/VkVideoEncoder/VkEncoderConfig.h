@@ -1063,7 +1063,7 @@ public:
     uint32_t enableAQ : 1;
     float spatialAQStrength;  // [-1.0, 1.0] normalized, 0.0 = default, < -1.0 = disabled
     float temporalAQStrength; // [-1.0, 1.0] normalized, 0.0 = default, < -1.0 = disabled
-    std::string aqDumpDir;    // Directory for AQ dump files (default: "./aqDump")
+    std::string aqDumpDir;    // Directory for AQ dump files; empty (the default): no dumps
 
     uint32_t validate : 1;
     uint32_t validateVerbose : 1;
@@ -1258,7 +1258,7 @@ public:
     , enableAQ(VK_FALSE)
     , spatialAQStrength(-2.0f)   // < -1.0 means disabled
     , temporalAQStrength(-2.0f)  // < -1.0 means disabled
-    , aqDumpDir("./aqDump")
+    , aqDumpDir()
     , validate(false)
     , validateVerbose(false)
     , verbose(false)
