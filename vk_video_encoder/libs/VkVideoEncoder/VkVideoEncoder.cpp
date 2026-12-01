@@ -402,6 +402,64 @@ VkResult VkVideoEncoder::LoadNextQpMapFrameFromFile(VkSharedBaseObj<VkVideoEncod
 // 3. Copy the nv12 input linear image to the optimal input image
 // 4. Load qp map from file
 // 5. Copy linear image to the optimal image
+// The extent of a staged input picture with its padding: the encoder reads the picture up to
+// pictureAccessGranularity (encodeAlignedWidth x encodeAlignedHeight), and
+// --pictureRowColReplication selects how much of that is filled: 1 all of it, 2 one row and
+// column, 0 none. Limited to limit (the images that hold it), never below the coded extent.
+static VkExtent2D PaddedInputExtent(const EncoderConfig& config, const VkExtent2D& coded, const VkExtent2D& limit)
+{
+    VkExtent2D padded = coded;
+    if (config.enablePictureRowColReplication == 1) {
+        padded = { config.encodeAlignedWidth, config.encodeAlignedHeight };
+    } else if (config.enablePictureRowColReplication == 2) {
+        padded = { std::min(coded.width + 1, config.encodeAlignedWidth),
+                   std::min(coded.height + 1, config.encodeAlignedHeight) };
+    }
+    padded.width  = std::max(coded.width,  std::min(padded.width,  limit.width));
+    padded.height = std::max(coded.height, std::min(padded.height, limit.height));
+    return padded;
+}
+
+// Fills the rows and columns of a host-mapped multi-planar picture past its width x height, up to
+// paddedWidth x paddedHeight, with copies of its last column and row (the corner gets the last
+// pixel), on the CPU that has just written the picture into the host-visible staging image.
+static void ReplicatePictureEdgesCPU(uint8_t* pImage, const VkSubresourceLayout* pLayouts, VkFormat format,
+                                     uint32_t width, uint32_t height, uint32_t paddedWidth, uint32_t paddedHeight)
+{
+    const VkMpFormatInfo* mpInfo = YcbcrVkFormatInfo(format);
+    if ((mpInfo == nullptr) || (width == 0) || (height == 0) ||
+        ((paddedWidth <= width) && (paddedHeight <= height))) {
+        return;
+    }
+    const uint32_t bytesPerSample = (mpInfo->planesLayout.bpp == YCBCRA_8BPP) ? 1U : 2U;
+    const uint32_t numPlanes = 1U + mpInfo->planesLayout.numberOfExtraPlanes;
+    const bool semiPlanar = (mpInfo->planesLayout.layout == YCBCR_SEMI_PLANAR_CBCR_INTERLEAVED);
+    for (uint32_t plane = 0; plane < numPlanes; plane++) {
+        const bool chroma = (plane > 0);
+        const uint32_t sx = (chroma && mpInfo->planesLayout.secondaryPlaneSubsampledX) ? 1U : 0U;
+        const uint32_t sy = (chroma && mpInfo->planesLayout.secondaryPlaneSubsampledY) ? 1U : 0U;
+        const uint32_t elementBytes = bytesPerSample * ((chroma && semiPlanar) ? 2U : 1U);
+        const uint32_t w  = (width + sx) >> sx,       h  = (height + sy) >> sy;
+        const uint32_t pw = (paddedWidth + sx) >> sx, ph = (paddedHeight + sy) >> sy;
+        uint8_t* const base = pImage + pLayouts[plane].offset;
+        const VkDeviceSize pitch = pLayouts[plane].rowPitch;
+        if ((uint64_t)pw * elementBytes > pitch) {
+            continue;
+        }
+        for (uint32_t y = 0; y < h; y++) {
+            uint8_t* const row = base + y * pitch;
+            const uint8_t* const last = row + (size_t)(w - 1) * elementBytes;
+            for (uint32_t x = w; x < pw; x++) {
+                memcpy(row + (size_t)x * elementBytes, last, elementBytes);
+            }
+        }
+        const uint8_t* const lastRow = base + (h - 1) * pitch;
+        for (uint32_t y = h; y < ph; y++) {
+            memcpy(base + y * pitch, lastRow, (size_t)pw * elementBytes);
+        }
+    }
+}
+
 VkResult VkVideoEncoder::LoadNextFrame(VkSharedBaseObj<VkVideoEncodeFrameInfo>& encodeFrameInfo)
 {
     assert(encodeFrameInfo);
@@ -464,6 +522,20 @@ VkResult VkVideoEncoder::LoadNextFrame(VkSharedBaseObj<VkVideoEncodeFrameInfo>& 
             std::min(m_encoderConfig->encodeHeight, m_encoderConfig->input.height),  // Height
             m_encoderConfig->input.numPlanes,                              // Number of planes
             m_encoderConfig->input.vkFormat);                              // Format for subsampling detection
+
+    // Linear encode input (--linearEncodeInput): the encoder reads the picture past its coded
+    // extent, up to pictureAccessGranularity. The CPU that wrote the picture replicates its last
+    // column and row into that area of the staging image, and the staging copy or filter takes the
+    // padded rectangle (StageInputFrame). Optimal encode input keeps the filter's replication.
+    if (m_encoderConfig->linearEncodeInput) {
+        const VkExtent2D coded = { std::min(m_encoderConfig->encodeWidth, m_encoderConfig->input.width),
+                                   std::min(m_encoderConfig->encodeHeight, m_encoderConfig->input.height) };
+        const VkExtent2D stagingExtent = { dstImageResource->GetImageCreateInfo().extent.width,
+                                           dstImageResource->GetImageCreateInfo().extent.height };
+        const VkExtent2D padded = PaddedInputExtent(*m_encoderConfig, coded, stagingExtent);
+        ReplicatePictureEdgesCPU(writeImagePtr, dstSubresourceLayout, m_encoderConfig->input.vkFormat,
+                                 coded.width, coded.height, padded.width, padded.height);
+    }
 
     if (m_psnr && m_psnr->Enabled()) {
         m_psnr->CaptureInput(encodeFrameInfo.get(), pInputFrameData);
@@ -1614,7 +1686,15 @@ VkResult VkVideoEncoder::StageInputFrame(VkSharedBaseObj<VkVideoEncodeFrameInfo>
         VkImageLayout srcEncodeImgLayout = TransitionImageLayout(cmdBuf, srcEncodeImageView, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         (void)linearImgNewLayout;
 
-        CopyLinearToOptimalImage(cmdBuf, linearInputImageView, srcEncodeImageView, copyImageExtent);
+        // Linear encode input: the staging picture holds the replicated edges (LoadNextFrame), and
+        // the copy takes them too.
+        const VkExtent2D stagingCopyExtent = !m_encoderConfig->linearEncodeInput ? copyImageExtent :
+            PaddedInputExtent(*m_encoderConfig, copyImageExtent, {
+                std::min(linearInputImageView->GetImageResource()->GetImageCreateInfo().extent.width,
+                         srcEncodeImageView->GetImageResource()->GetImageCreateInfo().extent.width),
+                std::min(linearInputImageView->GetImageResource()->GetImageCreateInfo().extent.height,
+                         srcEncodeImageView->GetImageResource()->GetImageCreateInfo().extent.height) });
+        CopyLinearToOptimalImage(cmdBuf, linearInputImageView, srcEncodeImageView, stagingCopyExtent);
 
         // ===== MECHANISM-C part 2: capture what the PRODUCER handed us =====
         // Same command buffer, one command after the library's own copy read
@@ -1815,7 +1895,14 @@ VkResult VkVideoEncoder::StageInputFrame(VkSharedBaseObj<VkVideoEncodeFrameInfo>
         VkVideoPictureResourceInfoKHR srcPictureResourceInfo(*encodeFrameInfo->srcStagingImageView->GetPictureResourceInfo());
         VkVideoPictureResourceInfoKHR dstPictureResourceInfo(*encodeFrameInfo->srcEncodeImageResource->GetPictureResourceInfo());
 
-        srcPictureResourceInfo.codedExtent = copyImageExtent;
+        // Linear encode input: the filter reads the staging picture with the edges the CPU
+        // replicated (LoadNextFrame).
+        srcPictureResourceInfo.codedExtent = !m_encoderConfig->linearEncodeInput ? copyImageExtent :
+            PaddedInputExtent(*m_encoderConfig, copyImageExtent, {
+                std::min(linearInputImageView->GetImageResource()->GetImageCreateInfo().extent.width,
+                         m_inputImagePool->GetImageExtent().width),
+                std::min(linearInputImageView->GetImageResource()->GetImageCreateInfo().extent.height,
+                         m_inputImagePool->GetImageExtent().height) });
 
         // The barriers the copy branch beside this one has always recorded
         // and this branch never did.
@@ -3822,9 +3909,14 @@ VkResult VkVideoEncoder::InitEncoder(VkSharedBaseObj<EncoderConfig>& encoderConf
             return result;
         }
 
+        // With linear encode input the staging picture also holds the replicated edges up to
+        // pictureAccessGranularity, the area the encoder reads (LoadNextFrame).
+        const VkExtent2D granularity = {
+            encoderConfig->linearEncodeInput ? std::max(encoderConfig->videoCapabilities.pictureAccessGranularity.width, 1u) : 1u,
+            encoderConfig->linearEncodeInput ? std::max(encoderConfig->videoCapabilities.pictureAccessGranularity.height, 1u) : 1u };
         const VkExtent2D linearInputImageExtent = ChromaAlignedExtent(encoderConfig->input.vkFormat, {
-            std::max(m_maxCodedExtent.width, encoderConfig->input.width),
-            std::max(m_maxCodedExtent.height, encoderConfig->input.height)});
+            std::max(vk::alignedSize(m_maxCodedExtent.width, granularity.width), encoderConfig->input.width),
+            std::max(vk::alignedSize(m_maxCodedExtent.height, granularity.height), encoderConfig->input.height)});
 
         result = m_linearInputImagePool->Configure(
             m_vkDevCtx, encoderConfig->numInputImages, encoderConfig->input.vkFormat,
