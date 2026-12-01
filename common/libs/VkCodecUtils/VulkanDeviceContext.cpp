@@ -996,6 +996,13 @@ VkResult VulkanDeviceContext::OverrideImportedQueueFamilies(
         LOG_S_INFO << "VulkanDeviceContext: using caller-provided compute "
                    << "queue family " << computeQueueFamilyIndex
                    << " for the imported VkDevice" << std::endl;
+        // The probed transfer family may also be one the caller created no queue in. A compute
+        // family that supports transfers takes the transfers too: it is known to have a queue.
+        if ((familyFlags & VK_QUEUE_TRANSFER_BIT) != 0) {
+            m_transferQueueFamily = (int32_t)computeQueueFamilyIndex;
+            LOG_S_INFO << "VulkanDeviceContext: using the compute queue family "
+                       << computeQueueFamilyIndex << " for transfers on the imported VkDevice" << std::endl;
+        }
     }
 
     return VK_SUCCESS;
