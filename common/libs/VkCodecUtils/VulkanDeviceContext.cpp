@@ -401,21 +401,6 @@ VkResult VulkanDeviceContext::InitVkInstance(const char * pAppName, VkInstance v
     return result;
 }
 
-// Validation messages the samples' debug callbacks do not print: each entry is a workaround the
-// samples keep on purpose, with its reason. The layer still reports them when it logs messages itself
-// (VK_KHRONOS_VALIDATION_DEBUG_ACTION=VK_DBG_LAYER_ACTION_LOG_MSG).
-static constexpr uint32_t g_ignoredValidationMessageIds[] = {
-
-    // VUID-vkCmdDecodeVideoKHR-pDecodeInfo-07139 (MessageID = 0xe9634196)
-    // H.264 srcBufferRange is not aligned to minBitstreamBufferSizeAlignment.
-    // NVDEC's H.264 NAL scanner uses srcBufferRange to bound its start-code scan.
-    // Rounding up exposes next-frame start codes in the residual buffer area,
-    // causing decode corruption. H.265/AV1/VP9 are properly aligned.
-    // The proper fix is to handle alignment in the H.264 parser (like VP9 does),
-    // but that requires changes to NvVideoParser's buffer management.
-    0xe9634196,
-};
-
 static std::atomic<uint32_t> g_validationErrorCount{0};
 
 uint32_t VulkanDeviceContext::GetValidationErrorCount() { return g_validationErrorCount.load(); }
@@ -435,13 +420,6 @@ bool VulkanDeviceContext::DebugReportCallback(VkDebugReportFlagsEXT flags, VkDeb
                                               uint64_t, size_t,
                                               int32_t msg_code, const char *layer_prefix, const char *msg)
 {
-    // Skip the messages of g_ignoredValidationMessageIds (see their reasons above)
-    for (uint32_t ignoredId : g_ignoredValidationMessageIds) {
-        if (static_cast<uint32_t>(msg_code) == ignoredId) {
-            return false;  // Silently ignore this message
-        }
-    }
-
     if (flags & VK_DEBUG_REPORT_ERROR_BIT_EXT) {
         g_validationErrorCount.fetch_add(1);
     }
@@ -488,13 +466,6 @@ VKAPI_ATTR VkBool32 VKAPI_CALL VulkanDeviceContext::DebugUtilsMessengerCallback(
     const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData,
     void* pUserData)
 {
-    // Skip the messages of g_ignoredValidationMessageIds, by messageIdNumber
-    for (uint32_t ignoredId : g_ignoredValidationMessageIds) {
-        if (static_cast<uint32_t>(pCallbackData->messageIdNumber) == ignoredId) {
-            return VK_FALSE;  // Silently ignore this message
-        }
-    }
-
     // A warning the layer files under Undefined-Value- reports an access whose result is undefined,
     // and counts as an error does.
     const bool undefinedValue = (pCallbackData->pMessageIdName != nullptr) &&

@@ -80,6 +80,11 @@ protected:
     uint32_t m_bufferSizeAlignment;        // Minimum buffer size alignment of the bitstream data for each frame
     VulkanBitstreamBufferStream m_bitstreamData;// bitstream for the current picture
     VkDeviceSize                m_bitstreamDataLen; // bitstream buffer size
+    // The buffer of the next picture, holding the bytes read past the end of the current one
+    // (prepareNextBitstreamBuffer), and the range of the current buffer they came from.
+    VkSharedBaseObj<VulkanBitstreamBuffer> m_nextBitstreamBuffer;
+    VkDeviceSize                m_nextBitstreamCopyOffset;
+    VkDeviceSize                m_nextBitstreamCopySize;
     uint32_t m_BitBfr;                          // Bit Buffer for start code parsing
     int32_t m_bEmulBytesPresent;                // Startcode emulation prevention bytes are present in the byte stream
     int32_t m_bNoStartCodes;                    // No startcode parsing (only rely on the presence of PTS to detect frame boundaries)
@@ -190,6 +195,7 @@ protected:
     bool end() { return m_nalu.get_offset >= m_nalu.end_offset; }
     bool more_rbsp_data();
     bool resizeBitstreamBuffer(VkDeviceSize nExtrabytes);
+    bool prepareNextBitstreamBuffer(VkDeviceSize copyCurrBuffOffset, VkDeviceSize copyCurrBuffSize);
     VkDeviceSize swapBitstreamBuffer(VkDeviceSize copyCurrBuffOffset, VkDeviceSize copyCurrBuffSize);
 };
 

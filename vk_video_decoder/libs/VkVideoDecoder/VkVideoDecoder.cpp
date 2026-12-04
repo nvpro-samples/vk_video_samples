@@ -1252,27 +1252,14 @@ int VkVideoDecoder::DecodePictureWithParameters(VkParserPerFrameDecodeParameters
         }
     }
 
-    // srcBufferRange alignment to minBitstreamBufferSizeAlignment.
-    // The bytes beyond bitstreamDataLen contain the next frame's residual data
-    // (swapBitstreamBuffer copies it after decode returns), so we cannot zero-fill.
-    //
-    // H.264: NVDEC's NAL scanner uses srcBufferRange to bound its start-code scan.
-    //   Rounding up exposes the next frame's start codes in the residual area,
-    //   causing decode corruption. Pass exact bitstreamDataLen for H.264.
-    // H.265/AV1: Use slice segment offsets / tile sizes exclusively, so rounding
-    //   up is safe -- the residual data is ignored by the HW decoder.
-    // VP9: Already aligned by the parser (VulkanVP9Decoder.cpp:259).
-    VkDeviceSize srcRange = pCurrFrameDecParams->bitstreamDataLen;
-    bool canAlignRange = (m_videoFormat.codec != VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR);
-    VkDeviceSize alignedRange;
-    if (canAlignRange) {
-        alignedRange = (srcRange + (sizeAlignment - 1)) & ~(sizeAlignment - 1);
-        if (srcOffset + alignedRange > bufferMaxSize) {
-            alignedRange = bufferMaxSize - srcOffset;
-        }
-    } else {
-        // H.264: pass exact range; suppress VUID-07139 in g_ignoredValidationMessageIds
-        alignedRange = srcRange;
+    // srcBufferRange is rounded up to minBitstreamBufferSizeAlignment. The parser clears the bytes
+    // that follow the picture up to that size before the picture reaches the decoder
+    // (prepareNextBitstreamBuffer), so the range holds no start code of the next picture.
+    // VP9 aligns its offset in the parser (VulkanVP9Decoder.cpp).
+    const VkDeviceSize srcRange = pCurrFrameDecParams->bitstreamDataLen;
+    VkDeviceSize alignedRange = (srcRange + (sizeAlignment - 1)) & ~(sizeAlignment - 1);
+    if (srcOffset + alignedRange > bufferMaxSize) {
+        alignedRange = bufferMaxSize - srcOffset;
     }
 
     pCurrFrameDecParams->decodeFrameInfo.srcBufferOffset = srcOffset;
