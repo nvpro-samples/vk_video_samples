@@ -1290,8 +1290,10 @@ int VkVideoDecoder::DecodePictureWithParameters(VkParserPerFrameDecodeParameters
 
             VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR, // VkStructureType sType
             nullptr, // const void*     pNext
-            VK_PIPELINE_STAGE_2_NONE_KHR, // VkPipelineStageFlags2KHR srcStageMask
-            0, // VkAccessFlags2KHR        srcAccessMask
+            // The picture may still be read or written by an earlier decode on this queue: its layout
+            // transition waits for those.
+            VK_PIPELINE_STAGE_2_VIDEO_DECODE_BIT_KHR, // VkPipelineStageFlags2KHR srcStageMask
+            VK_ACCESS_2_VIDEO_DECODE_WRITE_BIT_KHR, // VkAccessFlags2KHR        srcAccessMask
             VK_PIPELINE_STAGE_2_VIDEO_DECODE_BIT_KHR, // VkPipelineStageFlags2KHR dstStageMask;
             VK_ACCESS_2_VIDEO_DECODE_READ_BIT_KHR, // VkAccessFlags   dstAccessMask
             VK_IMAGE_LAYOUT_UNDEFINED, // VkImageLayout   oldLayout
@@ -1673,12 +1675,24 @@ int VkVideoDecoder::DecodePictureWithParameters(VkParserPerFrameDecodeParameters
         m_resetDecoder = false;
     }
 
+    // The references this picture reads, and a setup picture it overwrites, were written or read by
+    // earlier decodes on this queue. A reference already in the DPB layout has no image barrier above,
+    // so a memory barrier orders every earlier decode's access before this decode.
+    const VkMemoryBarrier2KHR decodeToDecodeBarrier = {
+        VK_STRUCTURE_TYPE_MEMORY_BARRIER_2_KHR,
+        nullptr,
+        VK_PIPELINE_STAGE_2_VIDEO_DECODE_BIT_KHR,
+        VK_ACCESS_2_VIDEO_DECODE_WRITE_BIT_KHR,
+        VK_PIPELINE_STAGE_2_VIDEO_DECODE_BIT_KHR,
+        VK_ACCESS_2_VIDEO_DECODE_READ_BIT_KHR | VK_ACCESS_2_VIDEO_DECODE_WRITE_BIT_KHR,
+    };
+
     const VkDependencyInfoKHR dependencyInfo = {
         VK_STRUCTURE_TYPE_DEPENDENCY_INFO_KHR,
         nullptr,
         VK_DEPENDENCY_BY_REGION_BIT,
-        0,
-        nullptr,
+        1,
+        &decodeToDecodeBarrier,
         1,
         &bitstreamBufferMemoryBarrier,
         numDpbBarriers,
