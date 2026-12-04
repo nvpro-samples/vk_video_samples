@@ -32,6 +32,8 @@ VulkanVideoDecoder::VulkanVideoDecoder(VkVideoCodecOperationFlagBitsKHR std)
     , m_bufferSizeAlignment(256)
     , m_bitstreamData()
     , m_bitstreamDataLen()
+    , m_nextBitstreamCopyOffset()
+    , m_nextBitstreamCopySize()
     , m_BitBfr()
     , m_bEmulBytesPresent()
     , m_bNoStartCodes(false)
@@ -291,8 +293,54 @@ bool VulkanVideoDecoder::resizeBitstreamBuffer(VkDeviceSize extraBytes)
     return true;
 }
 
+// The client rounds the range of a picture up to m_bufferSizeAlignment, so it hands the decoder the
+// bytes that follow the picture in its buffer as well. Those bytes start the next picture, with its
+// start code, which a decoder that scans the range for start codes reads as part of this picture.
+// Before the client gets the picture, this moves them to the next picture's buffer and clears them,
+// up to the next multiple of the alignment. swapBitstreamBuffer() then takes the prepared buffer.
+bool VulkanVideoDecoder::prepareNextBitstreamBuffer(VkDeviceSize copyCurrBuffOffset, VkDeviceSize copyCurrBuffSize)
+{
+    m_nextBitstreamBuffer = nullptr;
+    VkSharedBaseObj<VulkanBitstreamBuffer> currentBitstreamBuffer(m_bitstreamData.GetBitstreamBuffer());
+    if (!currentBitstreamBuffer || (copyCurrBuffSize == 0) || (m_bufferSizeAlignment <= 1)) {
+        return false;
+    }
+    const VkDeviceSize maxSize = currentBitstreamBuffer->GetMaxSize();
+    if (copyCurrBuffOffset >= maxSize) {
+        return false;
+    }
+
+    VkDeviceSize readSize = 0;
+    const uint8_t* pCopyData = currentBitstreamBuffer->GetReadOnlyDataPtr(copyCurrBuffOffset, readSize);
+    VkSharedBaseObj<VulkanBitstreamBuffer> newBitstreamBuffer;
+    m_pClient->GetBitstreamBuffer(maxSize,
+                                  m_bufferOffsetAlignment, m_bufferSizeAlignment,
+                                  pCopyData, copyCurrBuffSize, newBitstreamBuffer);
+    if (!newBitstreamBuffer) {
+        return false;
+    }
+
+    // The client may start the range at any multiple of the offset alignment below the picture, so
+    // clear a whole alignment past the picture's end.
+    const VkDeviceSize clearSize = std::min<VkDeviceSize>(m_bufferSizeAlignment, maxSize - copyCurrBuffOffset);
+    currentBitstreamBuffer->MemsetData(0, copyCurrBuffOffset, clearSize);
+    currentBitstreamBuffer->FlushRange(copyCurrBuffOffset, clearSize);
+
+    m_nextBitstreamBuffer = newBitstreamBuffer;
+    m_nextBitstreamCopyOffset = copyCurrBuffOffset;
+    m_nextBitstreamCopySize = copyCurrBuffSize;
+    return true;
+}
+
 VkDeviceSize VulkanVideoDecoder::swapBitstreamBuffer(VkDeviceSize copyCurrBuffOffset, VkDeviceSize copyCurrBuffSize)
 {
+    if (m_nextBitstreamBuffer) {
+        VkSharedBaseObj<VulkanBitstreamBuffer> preparedBitstreamBuffer(m_nextBitstreamBuffer);
+        m_nextBitstreamBuffer = nullptr;
+        if ((copyCurrBuffOffset == m_nextBitstreamCopyOffset) && (copyCurrBuffSize == m_nextBitstreamCopySize)) {
+            return m_bitstreamData.SetBitstreamBuffer(preparedBitstreamBuffer);
+        }
+    }
     VkSharedBaseObj<VulkanBitstreamBuffer> currentBitstreamBuffer(m_bitstreamData.GetBitstreamBuffer());
     VkSharedBaseObj<VulkanBitstreamBuffer> newBitstreamBuffer;
     VkDeviceSize newBufferSize = currentBitstreamBuffer->GetMaxSize();
@@ -666,6 +714,9 @@ void VulkanVideoDecoder::end_of_picture()
 {
     if ((m_nalu.end_offset > 3) && (m_bitstreamData.GetStreamMarkersCount() > 0))
     {
+        if (m_nalu.end_offset > m_nalu.start_offset) {
+            prepareNextBitstreamBuffer(m_nalu.start_offset, m_nalu.end_offset - m_nalu.start_offset);
+        }
         m_pVkPictureData[0] = VkParserPictureData();
         m_pVkPictureData->bitstreamDataOffset = 0;
         m_pVkPictureData->firstSliceIndex = 0;
