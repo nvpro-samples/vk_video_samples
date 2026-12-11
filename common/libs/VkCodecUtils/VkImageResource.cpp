@@ -386,6 +386,93 @@ static const VkImageCreateInfo* ApplyDebugVideoImageSwitches(const VulkanDeviceC
     return changed ? &info.createInfo : pImageCreateInfo;
 }
 
+// VVS_DEBUG_SPARSE_VIDEO=<letters> creates video pictures with VK_IMAGE_CREATE_SPARSE_BINDING_BIT
+// and binds their memory with vkQueueBindSparse (one opaque bind of the whole memory requirement)
+// on queue 0 of their video queue family, which must support sparse binding: 'i' the encoder's
+// input pictures (VIDEO_ENCODE_SRC), 'p' the encoder's DPB pictures (VIDEO_ENCODE_DPB), 'd' the
+// decoder's output and DPB pictures (VIDEO_DECODE_DST/DPB). With 'r' as well, each page of the
+// image (the memory requirement's alignment) is bound by its own opaque bind, in reverse: page k of
+// the image to page n-1-k of the memory. The device enables every supported core feature,
+// sparseBinding included.
+static bool SparseVideoImage(const VkImageCreateInfo* pImageCreateInfo)
+{
+    const char* const selection = getenv("VVS_DEBUG_SPARSE_VIDEO");
+    if (selection == nullptr) {
+        return false;
+    }
+    VkImageUsageFlags usage = 0;
+    if (strchr(selection, 'i') != nullptr) {
+        usage |= VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR;
+    }
+    if (strchr(selection, 'p') != nullptr) {
+        usage |= VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR;
+    }
+    if (strchr(selection, 'd') != nullptr) {
+        usage |= VK_IMAGE_USAGE_VIDEO_DECODE_DST_BIT_KHR | VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR;
+    }
+    return (pImageCreateInfo->usage & usage) != 0;
+}
+
+static VkResult BindSparseVideoImage(const VulkanDeviceContext* vkDevCtx, const VkImageCreateInfo& createInfo,
+                                     VkImage image, VkDeviceMemory memory, VkDeviceSize size, VkDeviceSize pageSize)
+{
+    const char* const selection = getenv("VVS_DEBUG_SPARSE_VIDEO");
+    const bool reversePages = (selection != nullptr) && (strchr(selection, 'r') != nullptr) && (pageSize != 0) &&
+                              ((size % pageSize) == 0);
+    const bool encode = (createInfo.usage & (VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR |
+                                             VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR)) != 0;
+    const int32_t family = encode ? vkDevCtx->GetVideoEncodeQueueFamilyIdx() : vkDevCtx->GetVideoDecodeQueueFamilyIdx();
+    uint32_t familyCount = 0;
+    vkDevCtx->GetPhysicalDeviceQueueFamilyProperties(vkDevCtx->getPhysicalDevice(), &familyCount, nullptr);
+    std::vector<VkQueueFamilyProperties> families(familyCount);
+    vkDevCtx->GetPhysicalDeviceQueueFamilyProperties(vkDevCtx->getPhysicalDevice(), &familyCount, families.data());
+    if ((family < 0) || (uint32_t(family) >= familyCount) ||
+        ((families[family].queueFlags & VK_QUEUE_SPARSE_BINDING_BIT) == 0)) {
+        fprintf(stderr, "VVS_DEBUG_SPARSE_VIDEO: queue family %d has no sparse binding\n", family);
+        return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
+    std::vector<VkSparseMemoryBind> binds(1);
+    binds[0].resourceOffset = 0;
+    binds[0].size = size;
+    binds[0].memory = memory;
+    binds[0].memoryOffset = 0;
+    if (reversePages) {
+        const VkDeviceSize pages = size / pageSize;
+        binds.resize(pages);
+        for (VkDeviceSize k = 0; k < pages; k++) {
+            binds[k].resourceOffset = k * pageSize;
+            binds[k].size = pageSize;
+            binds[k].memory = memory;
+            binds[k].memoryOffset = (pages - 1 - k) * pageSize;
+            binds[k].flags = 0;
+        }
+    }
+    VkSparseImageOpaqueMemoryBindInfo opaque { image, uint32_t(binds.size()), binds.data() };
+    VkBindSparseInfo bindInfo { VK_STRUCTURE_TYPE_BIND_SPARSE_INFO };
+    bindInfo.imageOpaqueBindCount = 1;
+    bindInfo.pImageOpaqueBinds = &opaque;
+    VkFenceCreateInfo fenceInfo { VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+    VkFence fence = VK_NULL_HANDLE;
+    VkResult result = vkDevCtx->CreateFence(*vkDevCtx, &fenceInfo, nullptr, &fence);
+    if (result != VK_SUCCESS) {
+        return result;
+    }
+    {
+        VulkanDeviceContext::MtQueueMutex queue(vkDevCtx, encode ? VulkanDeviceContext::ENCODE : VulkanDeviceContext::DECODE, 0);
+        result = vkDevCtx->QueueBindSparse(queue, 1, &bindInfo, fence);
+    }
+    if (result == VK_SUCCESS) {
+        result = vkDevCtx->WaitForFences(*vkDevCtx, 1, &fence, VK_TRUE, UINT64_MAX);
+    }
+    vkDevCtx->DestroyFence(*vkDevCtx, fence, nullptr);
+    fprintf(stderr, "VVS_DEBUG_SPARSE_VIDEO: %s image %ux%u format %d usage 0x%x flags 0x%x, %llu bytes bound on queue family %d (%u binds, alignment %llu): %d\n",
+            encode ? ((createInfo.usage & VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR) ? "encode dpb" : "encode input") : "decode",
+            createInfo.extent.width, createInfo.extent.height, createInfo.format,
+            createInfo.usage, createInfo.flags, (unsigned long long)size, family, uint32_t(binds.size()),
+            (unsigned long long)pageSize, result);
+    return result;
+}
+
 VkResult VkImageResource::Create(const VulkanDeviceContext* vkDevCtx,
                                  const VkImageCreateInfo* pImageCreateInfo,
                                  VkMemoryPropertyFlags memoryPropertyFlags,
@@ -399,7 +486,12 @@ VkResult VkImageResource::Create(const VulkanDeviceContext* vkDevCtx,
 
     do {
 
-        result = vkDevCtx->CreateImage(device, pImageCreateInfo, nullptr, &image);
+        VkImageCreateInfo createInfo = *pImageCreateInfo;
+        const bool sparse = SparseVideoImage(pImageCreateInfo);
+        if (sparse) {
+            createInfo.flags |= VK_IMAGE_CREATE_SPARSE_BINDING_BIT;
+        }
+        result = vkDevCtx->CreateImage(device, &createInfo, nullptr, &image);
         if (result != VK_SUCCESS) {
             if (getenv("VVS_DEBUG_DRM_MODIFIER_LIST") != nullptr) {
                 fprintf(stderr, "[VVS_DEBUG_DRM_MODIFIER_LIST] vkCreateImage: %d\n", (int)result);
@@ -437,14 +529,19 @@ VkResult VkImageResource::Create(const VulkanDeviceContext* vkDevCtx,
         }
 
         VkDeviceSize imageOffset = 0;
-        result = vkDevCtx->BindImageMemory(device, image, *vkDeviceMemory, imageOffset);
+        if (sparse) {
+            result = BindSparseVideoImage(vkDevCtx, createInfo, image, *vkDeviceMemory, memoryRequirements.size,
+                                          memoryRequirements.alignment);
+        } else {
+            result = vkDevCtx->BindImageMemory(device, image, *vkDeviceMemory, imageOffset);
+        }
         if (result != VK_SUCCESS) {
             assert(!"BindImageMemory Failed!");
             break;
         }
 
         imageResource = std::shared_ptr<VkImageResource>(new VkImageResource(vkDevCtx,
-                                            pImageCreateInfo,
+                                            &createInfo,
                                             image,
                                             imageOffset,
                                             memoryRequirements.size,
