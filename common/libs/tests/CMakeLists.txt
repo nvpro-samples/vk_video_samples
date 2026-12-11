@@ -196,6 +196,15 @@ if(UNIX AND NOT APPLE)
     endif()
 endif()
 
+# vk_ycbcr_mip_test: mipmapped Y'CbCr images (VK_NV_ycbcr_image_mipmaps): every plane, level and
+# layer copied in and out, levels generated through single-level storage views, level-to-level
+# and optimal-to-linear copies, and level-local layout transitions of video-profile images.
+if(UNIX AND NOT APPLE)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ycbcr_mipmaps")
+        add_subdirectory(ycbcr_mipmaps)
+    endif()
+endif()
+
 # vk_downsampled_dpb_test: DPB images created for VK_NV_video_encode_downsampled_pictures: format
 # properties, and every layer of level 0 through 2D_ARRAY storage views.
 if(UNIX AND NOT APPLE)
