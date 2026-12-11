@@ -70,7 +70,8 @@ public:
                                                VkVideoEncodeQuantizationMapCapabilitiesKHR& quantizationMapCapabilities,
                                                VkVideoEncodeCodecQuantizationMapCapabilitiesKHR& codecQuantizationMapCapabilities,
                                                VkVideoEncodeIntraRefreshCapabilitiesKHR& intraRefreshCapabilities,
-                                               VkVideoEncodeDownsampledPicturesCapabilitiesNV* pDownsampledPicturesCapabilities = nullptr) {
+                                               VkVideoEncodeDownsampledPicturesCapabilitiesNV* pDownsampledPicturesCapabilities = nullptr,
+                                               VkVideoEncodeRateLimitedQuantizationMapCapabilitiesNV* pRateLimitedQuantizationMapCapabilities = nullptr) {
 
         // Only chain the intra-refresh capabilities when the physical device actually
         // exposes VK_KHR_video_encode_intra_refresh. Chaining a struct whose extension the
@@ -90,6 +91,15 @@ public:
             if (vkDevCtx->FindDeviceExtension(VK_NV_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_EXTENSION_NAME) != nullptr) {
                 pDownsampledPicturesCapabilities->pNext = pAfterCodecQuantizationMap;
                 pAfterCodecQuantizationMap = pDownsampledPicturesCapabilities;
+            }
+        }
+        // VK_NV_video_encode_rate_limited_quantization_map: the same rule.
+        if (pRateLimitedQuantizationMapCapabilities != nullptr) {
+            *pRateLimitedQuantizationMapCapabilities = VkVideoEncodeRateLimitedQuantizationMapCapabilitiesNV {
+                VK_STRUCTURE_TYPE_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_CAPABILITIES_NV, nullptr };
+            if (vkDevCtx->FindDeviceExtension(VK_NV_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_EXTENSION_NAME) != nullptr) {
+                pRateLimitedQuantizationMapCapabilities->pNext = pAfterCodecQuantizationMap;
+                pAfterCodecQuantizationMap = pRateLimitedQuantizationMapCapabilities;
             }
         }
         codecQuantizationMapCapabilities = VkVideoEncodeCodecQuantizationMapCapabilitiesKHR { VK_STRUCTURE_TYPE_VIDEO_ENCODE_CODEC_QUANTIZATION_MAP_CAPABILITIES_KHR, pAfterCodecQuantizationMap };
@@ -604,6 +614,20 @@ public:
         vkDevCtx->GetPhysicalDeviceFeatures2(vkDevCtx->getPhysicalDevice(), &deviceFeatures);
         return (unifiedImageLayoutsFeatures.unifiedImageLayouts == VK_TRUE) &&
                (unifiedImageLayoutsFeatures.unifiedImageLayoutsVideo == VK_TRUE);
+    }
+
+    // True only when VK_NV_video_encode_rate_limited_quantization_map is enabled on the device
+    // and reports the videoEncodeRateLimitedQuantizationMap feature.
+    static bool IsVideoEncodeRateLimitedQuantizationMapSupported(const VulkanDeviceContext* vkDevCtx)
+    {
+        if (vkDevCtx->FindRequiredDeviceExtension(VK_NV_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_EXTENSION_NAME) == nullptr) {
+            return false;
+        }
+        VkPhysicalDeviceVideoEncodeRateLimitedQuantizationMapFeaturesNV rateLimitedFeatures {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_FEATURES_NV, nullptr, VK_FALSE };
+        VkPhysicalDeviceFeatures2 deviceFeatures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &rateLimitedFeatures};
+        vkDevCtx->GetPhysicalDeviceFeatures2(vkDevCtx->getPhysicalDevice(), &deviceFeatures);
+        return (rateLimitedFeatures.videoEncodeRateLimitedQuantizationMap == VK_TRUE);
     }
 
     static bool IsVideoEncodeIntraRefreshSupported(const VulkanDeviceContext* vkDevCtx)

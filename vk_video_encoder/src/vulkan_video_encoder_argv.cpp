@@ -139,6 +139,8 @@ VkResult VulkanVideoEncoderImpl::Initialize(VkVideoCodecOperationFlagBitsKHR vid
     if (m_encoderConfig->enableQpMap) {
         static const char* const quantizationMapExtension[] = {
             VK_KHR_VIDEO_ENCODE_QUANTIZATION_MAP_EXTENSION_NAME,
+            // Rate-limited delta maps (--qpMapRateLimited), where the device reports them.
+            VK_NV_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_EXTENSION_NAME,
             nullptr
         };
         m_vkDevCtxt.AddOptDeviceExtensions(quantizationMapExtension);

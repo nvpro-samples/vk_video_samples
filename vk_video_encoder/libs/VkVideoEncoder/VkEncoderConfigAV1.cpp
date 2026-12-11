@@ -317,7 +317,8 @@ VkResult EncoderConfigAV1::InitDeviceCapabilities(const VulkanDeviceContext* vkD
                                                          quantizationMapCapabilities,
                                                          av1QuantizationMapCapabilities,
                                                          intraRefreshCapabilities,
-                                                         &downsampledPicturesCapabilities);
+                                                         &downsampledPicturesCapabilities,
+                                                         &rateLimitedQuantizationMapCapabilities);
     if (result != VK_SUCCESS) {
         LOG_S_ERROR << "[" << __FILE__ << ":" << __LINE__ << "]: "
                   << "Could not get Video Encode Capabilities for AV1. VkResult: " << result

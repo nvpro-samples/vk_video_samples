@@ -471,7 +471,8 @@ VkResult EncoderConfigH264::InitDeviceCapabilities(const VulkanDeviceContext* vk
                                                                  quantizationMapCapabilities,
                                                                  h264QuantizationMapCapabilities,
                                                                  intraRefreshCapabilities,
-                                                                 &downsampledPicturesCapabilities);
+                                                                 &downsampledPicturesCapabilities,
+                                                                 &rateLimitedQuantizationMapCapabilities);
     if (result != VK_SUCCESS) {
         LOG_S_ERROR << "[" << __FILE__ << ":" << __LINE__ << "]: "
                   << "Could not get Video Encode Capabilities for H264. VkResult: " << result

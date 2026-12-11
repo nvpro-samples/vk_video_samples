@@ -1213,6 +1213,16 @@ VkResult VulkanDeviceContext::CreateVulkanDevice(int32_t numDecodeQueues,
             pAfterYcbcr = &downsampledPicturesFeatures;
         }
 
+        // VK_NV_video_encode_rate_limited_quantization_map, requested by the encoder for sessions
+        // with a quantization map, follows the same rule.
+        VkPhysicalDeviceVideoEncodeRateLimitedQuantizationMapFeaturesNV rateLimitedQuantizationMapFeatures {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_FEATURES_NV,
+            pAfterYcbcr,
+            VK_FALSE };
+        if (FindRequiredDeviceExtension(VK_NV_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_EXTENSION_NAME) != nullptr) {
+            pAfterYcbcr = &rateLimitedQuantizationMapFeatures;
+        }
+
         // VK_KHR_unified_image_layouts, requested by the encoder for the NVIDIA AQ map library with
         // downsampled pictures (the encode then reads them in GENERAL), follows the same rule.
         VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR unifiedImageLayoutsFeatures {

@@ -3333,6 +3333,7 @@ VkResult VkVideoEncoder::InitEncoder(VkSharedBaseObj<EncoderConfig>& encoderConf
         return result;
     }
     encoderConfig->ResolvePictureEdgeReplication(m_vkDevCtx);
+    encoderConfig->ResolveRateLimitedQpMap(m_vkDevCtx);
 
     if (encoderConfig->useDpbArray == false &&
         (encoderConfig->videoCapabilities.flags & VK_VIDEO_CAPABILITY_SEPARATE_REFERENCE_IMAGES_BIT_KHR) == 0) {
@@ -5981,6 +5982,16 @@ void VkVideoEncoder::ProcessQpMap(VkSharedBaseObj<VkVideoEncodeFrameInfo>& encod
     encodeFrameInfo->encodeInfo.flags |= ((m_encoderConfig->qpMapMode == EncoderConfig::DELTA_QP_MAP) ?
                                             VK_VIDEO_ENCODE_WITH_QUANTIZATION_DELTA_MAP_BIT_KHR :
                                             VK_VIDEO_ENCODE_WITH_EMPHASIS_MAP_BIT_KHR);
+
+    // A rate-limited delta map (VK_NV_video_encode_rate_limited_quantization_map): the
+    // structure extends the encode info, and its place in the chain does not matter; it is
+    // chained ahead of the map info, since ChainNextVkStruct appends to an empty pNext only.
+    if (m_encoderConfig->useRateLimitedQpMap) {
+        encodeFrameInfo->rateLimitedQpMapInfo.sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_INFO_NV;
+        encodeFrameInfo->rateLimitedQpMapInfo.pNext = nullptr;
+        encodeFrameInfo->rateLimitedQpMapInfo.rateLimited = VK_TRUE;
+        vk::ChainNextVkStruct(encodeFrameInfo->encodeInfo, encodeFrameInfo->rateLimitedQpMapInfo);
+    }
 
     vk::ChainNextVkStruct(encodeFrameInfo->encodeInfo, encodeFrameInfo->quantizationMapInfo);
 }
