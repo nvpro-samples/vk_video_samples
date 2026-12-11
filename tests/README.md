@@ -259,10 +259,13 @@ Limits that are absent are measured and reported but not enforced. A stream that
 measured (no ffprobe on `PATH`, an unreadable stream) fails the check. Unknown keys are rejected
 when the samples load, so a misspelled limit cannot disable itself.
 
-The `*_ll_cbr_svbv` and `*_ull_cbr_svbv` cells, one pair per codec, target NVIDIA's
-ultra-low-latency (ULL) tuning profile: the same 90-frame stream at CBR 300 kbps with a single-frame
-VBV, encoded with the low-latency tuning (the control) and with the ULL tuning. Compare their
-rate-control lines.
+The `*_ll_cbr_svbv`, `*_ull_cbr_svbv` and `*_ull_cbr_svbv_downsampled` cells, one set per codec,
+target the ultra-low-latency (ULL) tuning, which some implementations run with downsampled pictures where the
+application supplies them: the same 90-frame stream at CBR 300 kbps with a single-frame VBV,
+encoded with the low-latency tuning (the control), with the ULL tuning, and with the ULL tuning
+and application-produced 2x2 downsampled pictures (`--downsampledPictures 1`,
+`VK_NV_video_encode_downsampled_pictures`). Compare their rate-control lines; the downsampled
+cells report NOT_SUPPORTED where the extension is not available.
 
 #### PSNR Check
 

@@ -196,6 +196,14 @@ if(UNIX AND NOT APPLE)
     endif()
 endif()
 
+# vk_downsampled_dpb_test: DPB images created for VK_NV_video_encode_downsampled_pictures: format
+# properties, and every layer of level 0 through 2D_ARRAY storage views.
+if(UNIX AND NOT APPLE)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/downsampled_dpb")
+        add_subdirectory(downsampled_dpb)
+    endif()
+endif()
+
 # Add Win32 Opaque Import test (Windows only)
 if(WIN32)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/win32_opaque_import")

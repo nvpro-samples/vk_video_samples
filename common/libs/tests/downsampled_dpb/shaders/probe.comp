@@ -1,0 +1,27 @@
+#version 450
+// Probes one plane of an image through a 2D_ARRAY storage view, from a single invocation:
+//   mode 0  writes imageSize() to result[0..2]
+//   mode 1  stores the sentinel at (x0, y0, 0) and (x1, y1, 0)
+//   mode 2  loads (x0, y0, 0) and (x1, y1, 0) into result[3] and result[4]
+// IMAGE_FORMAT is r8ui or rg8ui (set at compile time).
+
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+layout(binding = 0, IMAGE_FORMAT) uniform uimage2DArray plane;
+layout(binding = 1, std430) buffer Result { uint result[5]; };
+layout(push_constant) uniform Probe { uint mode; int x0; int y0; int x1; int y1; uint sentinel; } probe;
+
+void main()
+{
+    if (probe.mode == 0u) {
+        ivec3 s = imageSize(plane);
+        result[0] = uint(s.x);
+        result[1] = uint(s.y);
+        result[2] = uint(s.z);
+    } else if (probe.mode == 1u) {
+        imageStore(plane, ivec3(probe.x0, probe.y0, 0), uvec4(probe.sentinel));
+        imageStore(plane, ivec3(probe.x1, probe.y1, 0), uvec4(probe.sentinel));
+    } else {
+        result[3] = imageLoad(plane, ivec3(probe.x0, probe.y0, 0)).x;
+        result[4] = imageLoad(plane, ivec3(probe.x1, probe.y1, 0)).x;
+    }
+}

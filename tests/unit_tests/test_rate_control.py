@@ -155,18 +155,20 @@ class TestEncodeSamples:
         assert EncodeTestSample.from_dict(data).rate_control_check is None
 
     @pytest.mark.parametrize("codec", ["h264", "h265", "av1"])
-    def test_two_arms_per_codec(self, codec):
-        """Control and ULL"""
+    def test_three_arms_per_codec(self, codec):
+        """Control, ULL, and ULL with downsampled pictures"""
         names = {s["name"] for s in self.samples()}
-        for suffix in ("ll_cbr_svbv", "ull_cbr_svbv"):
+        for suffix in ("ll_cbr_svbv", "ull_cbr_svbv",
+                       "ull_cbr_svbv_downsampled"):
             assert f"{codec}_{suffix}" in names
 
     @pytest.mark.parametrize("codec", ["h264", "h265", "av1"])
     def test_arms_differ_only_in_what_they_test(self, codec):
-        """The two arms encode the same stream with the same targets"""
+        """The three arms encode the same stream with the same targets"""
         by_name = {s["name"]: s for s in self.samples()}
         control = by_name[f"{codec}_ll_cbr_svbv"]
         ull = by_name[f"{codec}_ull_cbr_svbv"]
+        down = by_name[f"{codec}_ull_cbr_svbv_downsampled"]
 
         def strip(args, *drop):
             out, skip = [], False
@@ -186,6 +188,9 @@ class TestEncodeSamples:
         # The ULL arm turns the pictures off explicitly: left to the
         # encoder, it would use them wherever the profile prefers them.
         assert ull["extra_args"][-2:] == ["--downsampledPictures", "0"]
+        assert down["extra_args"][-2:] == ["--downsampledPictures", "1"]
+        assert (strip(down["extra_args"], "--downsampledPictures") ==
+                strip(ull["extra_args"], "--downsampledPictures"))
         assert control["source_filepath"] == ull["source_filepath"]
         assert (control["rate_control_check"]["target_bitrate"] ==
                 ull["rate_control_check"]["target_bitrate"])
