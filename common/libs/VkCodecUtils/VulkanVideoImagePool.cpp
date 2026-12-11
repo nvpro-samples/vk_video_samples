@@ -270,6 +270,7 @@ bool VulkanVideoImagePool::GetAvailableImage(VkSharedBaseObj<VulkanVideoImagePoo
                 &m_imageResources[idx],
                 [poolWeak, rawPool, idx](VulkanVideoImagePoolNode*) {
                     if (auto pool = poolWeak.lock()) {
+                        rawPool->m_imageResources[idx].m_companion = nullptr;
                         rawPool->m_imageResources[idx].m_parentIndex = -1;
                         rawPool->m_imageResources[idx].m_parent = nullptr;
                         rawPool->ReleaseImageToPool(idx);

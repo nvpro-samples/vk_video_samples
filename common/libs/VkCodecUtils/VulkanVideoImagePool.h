@@ -44,6 +44,7 @@ public:
         , m_recreateImage()
         , m_timelineSemaphore(VK_NULL_HANDLE)
         , m_semaphoreSubmitInfo()
+        , m_companion()
     {
     }
 
@@ -180,6 +181,33 @@ public:
     }
 
     /**
+     * @brief A node of another pool whose lifetime follows this node's
+     *
+     * The encoder attaches a frame's downsampled picture to the DPB image the frame
+     * activates, so the picture stays alive, and can be found, for as long as that DPB
+     * image serves as a reference. The companion is released when this node returns to
+     * its pool, and replaced when the node is set up again.
+     */
+    void SetCompanion(const VkSharedBaseObj<VulkanVideoImagePoolNode>& companion)
+    {
+        m_companion = companion;
+    }
+
+    /**
+     * @brief Get a counted reference to the companion node
+     * @param companion Receives the companion; null when none is set
+     * @return true when a companion is set
+     *
+     * The caller holds its own reference, so the companion stays valid for the caller when
+     * this node's companion is replaced or the node returns to its pool.
+     */
+    bool GetCompanion(VkSharedBaseObj<VulkanVideoImagePoolNode>& companion) const
+    {
+        companion = m_companion;
+        return (companion != nullptr);
+    }
+
+    /**
      * @brief Set the timeline semaphore value for when the image processing completes
      * @param value The timeline semaphore value to signal when processing completes
      * @param stageMask The pipeline stage at which the image will be processed
@@ -208,6 +236,7 @@ private:
     uint32_t                              m_recreateImage : 1;
     VkSemaphore                           m_timelineSemaphore;
     VkSemaphoreSubmitInfoKHR              m_semaphoreSubmitInfo;
+    VkSharedBaseObj<VulkanVideoImagePoolNode> m_companion;
 };
 
 class VulkanVideoImagePool : public VkVideoRefCountBase,
