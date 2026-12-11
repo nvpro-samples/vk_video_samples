@@ -126,7 +126,8 @@ const uint32_t kDownsampleRG16[] = {
     X(vkUpdateDescriptorSets)        \
     X(vkCmdBindPipeline)             \
     X(vkCmdBindDescriptorSets)       \
-    X(vkCmdDispatch)
+    X(vkCmdDispatch)                 \
+    X(vkCmdPushConstants)
 // clang-format on
 
 #define DECLARE(fn) PFN_##fn fn = nullptr;
@@ -525,7 +526,7 @@ Buffer CreateStagingBuffer(Context& ctx, VkDeviceSize size) {
     b.size = std::max<VkDeviceSize>(size, 4);
     VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bci.size = b.size;
-    bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     CHECK_VK(vkCreateBuffer(ctx.device, &bci, nullptr, &b.buffer));
     VkMemoryRequirements req;
     vkGetBufferMemoryRequirements(ctx.device, b.buffer, &req);
@@ -965,20 +966,23 @@ struct DownsamplePipelines {
 
 DownsamplePipelines CreateDownsamplePipelines(Context& ctx) {
     DownsamplePipelines d;
-    VkDescriptorSetLayoutBinding bindings[2]{};
-    for (uint32_t i = 0; i < 2; i++) {
+    VkDescriptorSetLayoutBinding bindings[3]{};
+    for (uint32_t i = 0; i < 3; i++) {
         bindings[i].binding = i;
-        bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        bindings[i].descriptorType = (i < 2) ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         bindings[i].descriptorCount = 1;
         bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     }
     VkDescriptorSetLayoutCreateInfo dslci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    dslci.bindingCount = 2;
+    dslci.bindingCount = 3;
     dslci.pBindings = bindings;
     CHECK_VK(vkCreateDescriptorSetLayout(ctx.device, &dslci, nullptr, &d.setLayout));
+    VkPushConstantRange const pushRange{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(uint32_t)};
     VkPipelineLayoutCreateInfo plci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     plci.setLayoutCount = 1;
     plci.pSetLayouts = &d.setLayout;
+    plci.pushConstantRangeCount = 1;
+    plci.pPushConstantRanges = &pushRange;
     CHECK_VK(vkCreatePipelineLayout(ctx.device, &plci, nullptr, &d.layout));
     struct {
         const uint32_t* code;
@@ -1000,11 +1004,12 @@ DownsamplePipelines CreateDownsamplePipelines(Context& ctx) {
         CHECK_VK(vkCreateComputePipelines(ctx.device, VK_NULL_HANDLE, 1, &cpci, nullptr, &d.pipelines[i]));
         vkDestroyShaderModule(ctx.device, module, nullptr);
     }
-    VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2 * 1024};
+    VkDescriptorPoolSize const poolSizes[2]{{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2 * 1024},
+                                            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1024}};
     VkDescriptorPoolCreateInfo dpci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     dpci.maxSets = 1024;
-    dpci.poolSizeCount = 1;
-    dpci.pPoolSizes = &poolSize;
+    dpci.poolSizeCount = 2;
+    dpci.pPoolSizes = poolSizes;
     CHECK_VK(vkCreateDescriptorPool(ctx.device, &dpci, nullptr, &d.pool));
     return d;
 }
@@ -1097,6 +1102,14 @@ void TestGenerateLevels(Context& ctx, Config cfg, DownsamplePipelines& pipes) {
     Upload(ctx, cfg, img.image, expected, 0, 1);
 
     std::vector<VkImageView> views;
+    // Each dispatch records the extents its two views report (imageSize) in one slot: the source
+    // level's and the destination level's, which must be the level rule's for that plane.
+    struct ViewSizeSlot {
+        uint32_t plane, layer, level;
+    };
+    std::vector<ViewSizeSlot> slots;
+    Buffer sizes = CreateStagingBuffer(ctx, VkDeviceSize(16) * f.planeCount * cfg.layers * cfg.levels);
+    std::memset(sizes.mapped, 0xff, size_t(sizes.size));
     CHECK_VK(vkResetDescriptorPool(ctx.device, pipes.pool, 0));
     cb = Begin(ctx);
     FullBarrier(cb);
@@ -1119,18 +1132,23 @@ void TestGenerateLevels(Context& ctx, Config cfg, DownsamplePipelines& pipes) {
                 CHECK_VK(vkAllocateDescriptorSets(ctx.device, &dsai, &set));
                 VkDescriptorImageInfo infos[2] = {{VK_NULL_HANDLE, srcView, VK_IMAGE_LAYOUT_GENERAL},
                                                   {VK_NULL_HANDLE, dstView, VK_IMAGE_LAYOUT_GENERAL}};
-                VkWriteDescriptorSet writes[2]{};
-                for (uint32_t i = 0; i < 2; i++) {
+                VkDescriptorBufferInfo const sizesInfo{sizes.buffer, 0, VK_WHOLE_SIZE};
+                VkWriteDescriptorSet writes[3]{};
+                for (uint32_t i = 0; i < 3; i++) {
                     writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
                     writes[i].dstSet = set;
                     writes[i].dstBinding = i;
                     writes[i].descriptorCount = 1;
-                    writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-                    writes[i].pImageInfo = &infos[i];
+                    writes[i].descriptorType = (i < 2) ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                    writes[i].pImageInfo = (i < 2) ? &infos[i] : nullptr;
+                    writes[i].pBufferInfo = (i < 2) ? nullptr : &sizesInfo;
                 }
-                vkUpdateDescriptorSets(ctx.device, 2, writes, 0, nullptr);
+                vkUpdateDescriptorSets(ctx.device, 3, writes, 0, nullptr);
                 vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipes.pipelines[PipelineIndex(d)]);
                 vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipes.layout, 0, 1, &set, 0, nullptr);
+                uint32_t const slot = static_cast<uint32_t>(slots.size());
+                slots.push_back({p, l, k});
+                vkCmdPushConstants(cb, pipes.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(slot), &slot);
                 vkCmdDispatch(cb, (t.width + 7) / 8, (t.height + 7) / 8, 1);
             }
         }
@@ -1142,6 +1160,32 @@ void TestGenerateLevels(Context& ctx, Config cfg, DownsamplePipelines& pipes) {
     }
     HostImage const readback = Download(ctx, cfg, img.image, expected);
     Report(cfg, "levels", Compare(ctx, cfg, "levels", expected, readback));
+
+    // The view extents against the level rule (GetPlaneLevel), for every plane, layer and level.
+    bool sizesOk = true;
+    char note[200] = "";
+    for (size_t i = 0; i < slots.size(); i++) {
+        int32_t got[4];
+        std::memcpy(got, sizes.mapped + 16 * i, sizeof(got));
+        PlaneLevel const s = GetPlaneLevel(f, slots[i].plane, cfg.width, cfg.height, slots[i].level - 1);
+        PlaneLevel const t = GetPlaneLevel(f, slots[i].plane, cfg.width, cfg.height, slots[i].level);
+        // A packed 4:2:2 plane's storage view has one texel per 2x1 block.
+        uint32_t const wScale = f.packed422 ? 2u : 1u;
+        int32_t const want[4] = {int32_t(s.width / wScale), int32_t(s.height), int32_t(t.width / wScale), int32_t(t.height)};
+        if (std::memcmp(got, want, sizeof(got)) != 0) {
+            if (sizesOk) {
+                std::snprintf(note, sizeof(note), "plane %u layer %u level %u: views %dx%d, %dx%d; rule %dx%d, %dx%d",
+                              slots[i].plane, slots[i].layer, slots[i].level, got[0], got[1], got[2], got[3], want[0], want[1],
+                              want[2], want[3]);
+            }
+            sizesOk = false;
+        }
+    }
+    if (sizesOk) {
+        std::snprintf(note, sizeof(note), "%zu views of %u levels", 2 * slots.size(), cfg.levels);
+    }
+    Report(cfg, "sizes", sizesOk, note);
+    DestroyBuffer(ctx, sizes);
     DestroyTestImage(ctx, img);
 }
 
