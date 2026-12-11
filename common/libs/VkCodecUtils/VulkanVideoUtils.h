@@ -46,6 +46,7 @@ struct ImageResourceInfo {
     int32_t        imageWidth;
     int32_t        imageHeight;
     uint32_t       arrayLayer;
+    uint32_t       baseMipLevel;
     VkImageLayout  imageLayout;
     VkImage        image;
     VkImageView    view;
@@ -54,6 +55,7 @@ struct ImageResourceInfo {
                           imageWidth(0),
                           imageHeight(0),
                           arrayLayer(0),
+                          baseMipLevel(0),
                           imageLayout(VK_IMAGE_LAYOUT_UNDEFINED),
                           image(),
                           view()
@@ -66,6 +68,7 @@ struct ImageResourceInfo {
             imageWidth = pImage->GetImageCreateInfo().extent.width;
             imageHeight = pImage->GetImageCreateInfo().extent.height;
             arrayLayer = pView->GetImageSubresourceRange().baseArrayLayer;
+            baseMipLevel = pView->GetImageSubresourceRange().baseMipLevel;
             imageLayout = layout;
             image = pImage->GetImage();
             view = pView->GetImageView();
@@ -74,6 +77,7 @@ struct ImageResourceInfo {
             imageWidth = 0;
             imageHeight = 0;
             arrayLayer = 0;
+            baseMipLevel = 0;
             imageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
             image = VK_NULL_HANDLE;
             view = VK_NULL_HANDLE;
@@ -774,7 +778,8 @@ void setImageLayout(const VulkanDeviceContext* vkDevCtx,
                     VkCommandBuffer cmdBuffer, VkImage image,
                     VkImageLayout oldImageLayout, VkImageLayout newImageLayout,
                     VkPipelineStageFlags srcStages,
-                    VkPipelineStageFlags destStages, VkImageAspectFlags aspectMask = VK_IMAGE_ASPECT_COLOR_BIT);
+                    VkPipelineStageFlags destStages, VkImageAspectFlags aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                    uint32_t baseMipLevel = 0);
 
 } // End of namespace vulkanVideoUtils
 

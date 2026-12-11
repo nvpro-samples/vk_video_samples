@@ -174,6 +174,7 @@ public:
                                VkVideoCodecOperationFlagBitsKHR codec = VK_VIDEO_CODEC_OPERATION_NONE_KHR)
             : encodeInfo{ VK_STRUCTURE_TYPE_VIDEO_ENCODE_INFO_KHR, pNext}
             , quantizationMapInfo()
+            , rateLimitedQpMapInfo()
             , intraRefreshInfo()
             , frameInputOrderNum(uint64_t(-1))
             , frameEncodeInputOrderNum(uint64_t(-1))
@@ -211,6 +212,8 @@ public:
             , subsampledImageResource()
             , outputBitstreamBuffer()
             , dpbImageResources()
+            , downsampledImageResource()
+            , downsampledPicturesInfo{ VK_STRUCTURE_TYPE_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_INFO_NV }
             , srcQpMapStagingResource()
             , srcQpMapImageResource()
             , qpMapCmdBuffer()
@@ -235,6 +238,7 @@ public:
 
         VkVideoEncodeInfoKHR                               encodeInfo;
         VkVideoEncodeQuantizationMapInfoKHR                quantizationMapInfo;
+        VkVideoEncodeRateLimitedQuantizationMapInfoNV      rateLimitedQpMapInfo;
         VkVideoEncodeIntraRefreshInfoKHR                   intraRefreshInfo;
         uint64_t                                           frameInputOrderNum;          // == encoder input order in sequence
         uint64_t                                           frameEncodeInputOrderNum;    // == encoder input order sequence number
@@ -276,6 +280,10 @@ public:
         // --syncTestBitstreamCopy: the buffer the transfer copy of this frame's bitstream lands in.
         VkSharedBaseObj<VulkanBitstreamBuffer>             syncTestReadbackBuffer;
         VkSharedBaseObj<VulkanVideoImagePoolNode>          dpbImageResources[MAX_IMAGE_REF_RESOURCES];
+        // VK_NV_video_encode_downsampled_pictures: this frame's downsampled input
+        // picture and the structure that passes it to the encode.
+        VkSharedBaseObj<VulkanVideoImagePoolNode>          downsampledImageResource;
+        VkVideoEncodeDownsampledPicturesInfoNV             downsampledPicturesInfo;
         VkSharedBaseObj<VulkanCommandBufferPool::PoolNode> inputCmdBuffer;
         VkSharedBaseObj<VulkanCommandBufferPool::PoolNode> encodeCmdBuffer;
         VkSharedBaseObj<VkVideoEncodeFrameInfo>            dependantFrames;
@@ -632,6 +640,7 @@ public:
                 srcQpMapStagingResource = nullptr;
                 srcQpMapImageResource = nullptr;
                 subsampledImageResource = nullptr;  // Release subsampled Y image back to pool
+                downsampledImageResource = nullptr;
                 outputBitstreamBuffer = nullptr;
                 syncTestReadbackBuffer = nullptr;
                 assert(numDpbImageResources <= ARRAYSIZE(dpbImageResources));
@@ -948,6 +957,22 @@ public:
     VkResult InitEncodeTiming(uint32_t numEncodeCmdBuffers);
     void ReadEncodeTiming(uint32_t firstQuery);
     void ReportEncodeTiming();
+    // VK_NV_video_encode_downsampled_pictures
+#ifdef VK_VIDEO_SAMPLES_COMPUTE_FILTER_SUPPORTED
+    VkResult InitDownsampledPictures(const VkExtent2D& inputImageExtent, VkImageUsageFlags inputImageUsage);
+    // Takes the frame's downsampled picture from the pool, moves it to GENERAL and returns the
+    // view and the resource info the input filter writes it through (its subsampled output).
+    VkResult AcquireDownsampledInputPicture(VkCommandBuffer cmdBuf,
+                                            VkSharedBaseObj<VkVideoEncodeFrameInfo>& encodeFrameInfo,
+                                            VkSharedBaseObj<VkImageResourceView>& downsampledImageView,
+                                            VkVideoPictureResourceInfoKHR& filterOutputInfo);
+#ifdef NV_AQ_GPU_LIB_SUPPORTED
+    // With the NVIDIA AQ map library: the luma it reads, a single-plane view of the frame's
+    // downsampled picture, as the frame's subsampledImageResource.
+    VkResult AcquireDownsampledLuma(VkSharedBaseObj<VkVideoEncodeFrameInfo>& encodeFrameInfo);
+#endif // NV_AQ_GPU_LIB_SUPPORTED
+#endif  // VK_VIDEO_SAMPLES_COMPUTE_FILTER_SUPPORTED
+    void ChainDownsampledPictures(VkSharedBaseObj<VkVideoEncodeFrameInfo>& encodeFrameInfo);
     VkResult StageInputFrameQpMap(VkSharedBaseObj<VkVideoEncodeFrameInfo>& encodeFrameInfo,
                                   VkCommandBuffer cmdBuf = VK_NULL_HANDLE);
     VkResult SubmitStagedInputFrame(VkSharedBaseObj<VkVideoEncodeFrameInfo>& encodeFrameInfo);
@@ -1712,6 +1737,16 @@ protected:
 #ifdef VK_VIDEO_SAMPLES_COMPUTE_FILTER_SUPPORTED
     VkSharedBaseObj<VulkanFilter>            m_inputComputeFilter;
 #endif  // VK_VIDEO_SAMPLES_COMPUTE_FILTER_SUPPORTED
+    // VK_NV_video_encode_downsampled_pictures: the pool of reduced pictures, which the input
+    // compute filter writes as its subsampled output, created only with that filter. A reduced picture is held by its frame until the
+    // encode; the pool is sized for the input and DPB pools together.
+    VkSharedBaseObj<VulkanVideoImagePool>    m_downsampledImagePool;
+    // The NVIDIA AQ map library with downsampled pictures reads their luma: an R8 or R16 view of
+    // each pool image's Y plane, by pool index, over the extent of the luma image it reads
+    // without them. The pictures then stay in GENERAL, where the encode reads them too.
+    bool                                     m_aqReadsDownsampledPictures = false;
+    VkExtent2D                               m_aqLumaExtent {};
+    std::vector<VkSharedBaseObj<VkImageResourceView>> m_downsampledLumaViews;
     // --gpuEncodeTiming: two timestamps per encode command buffer, around the video
     // coding scope, and the per-frame durations read back with the bitstream.
     VkQueryPool                              m_encodeTimestampPool = VK_NULL_HANDLE;

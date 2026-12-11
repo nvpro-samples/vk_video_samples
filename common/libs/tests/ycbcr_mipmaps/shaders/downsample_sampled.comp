@@ -1,0 +1,21 @@
+#version 450
+// 2x2 reduction of one plane level into the next through the texture unit: the source level is a
+// single-level sampled view of the plane (UNORM format, linear filter, clamp to edge), read at the
+// centre of each 2x2 footprint, so the bilinear filter averages the four texels; footprints past
+// the source edge read the edge texel. The destination is a single-level storage view.
+// IMAGE_FORMAT is r8, rg8, r16 or rg16 (set at compile time).
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D srcLevel;
+layout(binding = 1, IMAGE_FORMAT) uniform writeonly image2D dstLevel;
+
+void main()
+{
+    ivec2 d = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dstSize = imageSize(dstLevel);
+    if ((d.x >= dstSize.x) || (d.y >= dstSize.y)) {
+        return;
+    }
+    vec2 uv = (vec2(2 * d) + vec2(1.0)) / vec2(textureSize(srcLevel, 0));
+    imageStore(dstLevel, d, textureLod(srcLevel, uv, 0.0));
+}

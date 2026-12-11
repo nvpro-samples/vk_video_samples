@@ -10,6 +10,16 @@
       "max_layer_version": "1.4.357",
       "reason": "False report for a unidirectional compound picture whose reference pair has a picture in DPB slot 0, such as LAST_FRAME and GOLDEN_FRAME with LAST_FRAME in slot 0: the layer takes slot index 0 for an unused reference name (it tests referenceNameSlotIndices[i] > 0 instead of >= 0). The 1.4.313 and 1.4.357 layers report it; Vulkan-ValidationLayers 2afb6caba2 fixes it, first in the 1.4.363 SDK.",
       "bug_url": "https://github.com/KhronosGroup/Vulkan-ValidationLayers/commit/2afb6caba23815eeec7bb5f675a33d7cc19209f7"
+    },
+    {
+      "vuid": "VUID-*-pNext-pNext",
+      "message": "unknown VkStructureType (1000715",
+      "reason": "VK_NV_video_encode_downsampled_pictures (extension 716) is not published, so no layer knows its structure types (1000715nnn). The encoder chains them to the device's features, the video capabilities and the quality level properties wherever the device reports the extension."
+    },
+    {
+      "vuid": "VUID-*-pNext-pNext",
+      "message": "unknown VkStructureType (1000717",
+      "reason": "VK_NV_video_encode_rate_limited_quantization_map (extension 718) is not published, so no layer knows its structure types (1000717nnn). The encoder chains them to the device's features and the video capabilities wherever the device reports the extension."
     }
   ]
 }

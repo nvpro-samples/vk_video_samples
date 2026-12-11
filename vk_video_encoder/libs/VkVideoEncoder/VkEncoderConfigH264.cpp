@@ -470,7 +470,9 @@ VkResult EncoderConfigH264::InitDeviceCapabilities(const VulkanDeviceContext* vk
                                                                  h264EncodeCapabilities,
                                                                  quantizationMapCapabilities,
                                                                  h264QuantizationMapCapabilities,
-                                                                 intraRefreshCapabilities);
+                                                                 intraRefreshCapabilities,
+                                                                 &downsampledPicturesCapabilities,
+                                                                 &rateLimitedQuantizationMapCapabilities);
     if (result != VK_SUCCESS) {
         LOG_S_ERROR << "[" << __FILE__ << ":" << __LINE__ << "]: "
                   << "Could not get Video Encode Capabilities for H264. VkResult: " << result
@@ -493,7 +495,8 @@ VkResult EncoderConfigH264::InitDeviceCapabilities(const VulkanDeviceContext* vk
     result = VulkanVideoCapabilities::GetPhysicalDeviceVideoEncodeQualityLevelProperties<VkVideoEncodeH264QualityLevelPropertiesKHR, VK_STRUCTURE_TYPE_VIDEO_ENCODE_H264_QUALITY_LEVEL_PROPERTIES_KHR>
                                                                                 (vkDevCtx, videoCoreProfile, qualityLevel,
                                                                                  qualityLevelProperties,
-                                                                                 h264QualityLevelProperties);
+                                                                                 h264QualityLevelProperties,
+                                                                                 &downsampledPicturesQualityLevelProperties);
     if (result != VK_SUCCESS) {
         LOG_S_ERROR << "[" << __FILE__ << ":" << __LINE__ << "]: "
                   << "Could not get Video Encode QualityLevel Properties for H264. VkResult: " << result

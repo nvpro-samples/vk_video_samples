@@ -1271,6 +1271,10 @@ struct VkVideoEncoderConfig {
     // embedder, so landing on the wrong GPU is structurally impossible.
     // Under IMPORT the encoder's queues, enabled extensions and device
     // lifetime are whatever the embedder created for its own purposes.
+    // Vulkan offers no way to read an imported device's enabled extensions,
+    // so on it the library does not use VK_NV_video_encode_downsampled_pictures
+    // even where the physical device reports it, and encodes as on a device
+    // without that extension.
     //
     // THE PIN IS ENFORCED, NOT ADVISORY. If deviceId or gpuUUID is also set
     // and names something other than the supplied physical device, the

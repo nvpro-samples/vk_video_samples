@@ -1,0 +1,33 @@
+#version 450
+// 2x2 box reduction of one plane level into the next, through single-level storage views of a
+// mipmapped Y'CbCr image. Reads past the last texel of the source clamp to the edge, which a level
+// needs only where it is at its minimum extent (the subsampling divisor for luma, one chroma
+// sample) and the source level is smaller than twice that.
+// IMAGE_FORMAT is r8ui, rg8ui, r16ui or rg16ui (set at compile time).
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, IMAGE_FORMAT) uniform readonly uimage2D srcLevel;
+layout(binding = 1, IMAGE_FORMAT) uniform writeonly uimage2D dstLevel;
+// The extents the two views report, per dispatch: the host checks them against the level rule.
+layout(binding = 2, std430) writeonly buffer ViewSizes { ivec4 viewSizes[]; };
+layout(push_constant) uniform Push { uint slot; };
+
+void main()
+{
+    ivec2 d = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dstSize = imageSize(dstLevel);
+    if ((d.x == 0) && (d.y == 0)) {
+        viewSizes[slot] = ivec4(imageSize(srcLevel), dstSize);
+    }
+    if ((d.x >= dstSize.x) || (d.y >= dstSize.y)) {
+        return;
+    }
+    ivec2 srcLast = imageSize(srcLevel) - ivec2(1);
+    uvec4 sum = uvec4(0u);
+    for (int j = 0; j < 2; j++) {
+        for (int i = 0; i < 2; i++) {
+            sum += imageLoad(srcLevel, min(2 * d + ivec2(i, j), srcLast));
+        }
+    }
+    imageStore(dstLevel, d, (sum + uvec4(2u)) / uvec4(4u));
+}

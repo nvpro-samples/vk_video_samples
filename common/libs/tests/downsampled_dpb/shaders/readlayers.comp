@@ -1,0 +1,25 @@
+#version 450
+// Reads every layer of one plane of an image through a 2D_ARRAY storage view and writes the texels
+// to a buffer, layer by layer and row by row, COMPONENTS values per texel. The plane's extent comes
+// from the push constants, so the read-back does not depend on what imageSize() reports, which the
+// imgsize check tests on its own.
+// IMAGE_FORMAT is r8ui or rg8ui and COMPONENTS 1 or 2 (set at compile time).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(binding = 0, IMAGE_FORMAT) uniform readonly uimage2DArray planeLayers;
+layout(binding = 1, std430) writeonly buffer Texels { uint texels[]; };
+layout(push_constant) uniform PlaneExtent { uint width; uint height; uint layers; } extent;
+
+void main()
+{
+    uvec3 p = gl_GlobalInvocationID.xyz;
+    if ((p.x >= extent.width) || (p.y >= extent.height) || (p.z >= extent.layers)) {
+        return;
+    }
+    uvec4 t = imageLoad(planeLayers, ivec3(p));
+    uint index = ((p.z * extent.height + p.y) * extent.width + p.x) * uint(COMPONENTS);
+    texels[index] = t.x;
+    if (COMPONENTS == 2) {
+        texels[index + 1u] = t.y;
+    }
+}

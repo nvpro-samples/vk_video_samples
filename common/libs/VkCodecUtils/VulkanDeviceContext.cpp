@@ -20,6 +20,7 @@
 
 #include <cassert>
 #include <assert.h>
+#include <cstdlib>
 #include <string.h>
 #include <array>
 #include <iostream>
@@ -31,6 +32,7 @@
 #include <atomic>       // validation-error counter
 #include "VkCodecUtils/VulkanDeviceContext.h"
 #include "Logger.h"
+#include "vulkan_ycbcr_image_mipmaps_nv.h"
 #ifdef VIDEO_DISPLAY_QUEUE_SUPPORT
 #include "VkShell/Shell.h"
 #endif // VIDEO_DISPLAY_QUEUE_SUPPORT
@@ -1202,6 +1204,56 @@ VkResult VulkanDeviceContext::CreateVulkanDevice(int32_t numDecodeQueues,
             pAfterYcbcr = &storage16BitFeatures;
         }
 
+        // VK_NV_video_encode_downsampled_pictures is optional and, like intra refresh,
+        // requested by the encoder alone: chain its feature structure only when the
+        // extension is enabled. Querying it here also enables it at device creation.
+        VkPhysicalDeviceVideoEncodeDownsampledPicturesFeaturesNV downsampledPicturesFeatures {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_FEATURES_NV,
+            pAfterYcbcr,
+            VK_FALSE };
+        if (FindRequiredDeviceExtension(VK_NV_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_EXTENSION_NAME) != nullptr) {
+            pAfterYcbcr = &downsampledPicturesFeatures;
+        }
+
+        // VK_NV_video_encode_rate_limited_quantization_map, requested by the encoder for sessions
+        // with a quantization map, follows the same rule.
+        VkPhysicalDeviceVideoEncodeRateLimitedQuantizationMapFeaturesNV rateLimitedQuantizationMapFeatures {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_FEATURES_NV,
+            pAfterYcbcr,
+            VK_FALSE };
+        if (FindRequiredDeviceExtension(VK_NV_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_EXTENSION_NAME) != nullptr) {
+            pAfterYcbcr = &rateLimitedQuantizationMapFeatures;
+        }
+
+        // VK_KHR_unified_image_layouts, requested by the encoder for the NVIDIA AQ map library with
+        // downsampled pictures (the encode then reads them in GENERAL), follows the same rule.
+        VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR unifiedImageLayoutsFeatures {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR,
+            pAfterYcbcr,
+            VK_FALSE,
+            VK_FALSE };
+        if (FindRequiredDeviceExtension(VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME) != nullptr) {
+            pAfterYcbcr = &unifiedImageLayoutsFeatures;
+        }
+
+        // VVS_DEBUG_PICTURE_MIP_LEVEL (VulkanVideoImagePool, VkVideoDecoder) creates mipmapped
+        // Y'CbCr pictures, which need VK_NV_ycbcr_image_mipmaps.
+        // The extension is requested only where the device reports it, and its feature structure
+        // chained only once it is enabled; without it the switch fails device creation.
+        VkPhysicalDeviceYcbcrImageMipmapsFeaturesNV ycbcrImageMipmapsFeatures {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_YCBCR_IMAGE_MIPMAPS_FEATURES_NV, pAfterYcbcr, VK_FALSE };
+        if (getenv("VVS_DEBUG_PICTURE_MIP_LEVEL") != nullptr) {
+            if (FindDeviceExtension(VK_NV_YCBCR_IMAGE_MIPMAPS_EXTENSION_NAME) == nullptr) {
+                std::cerr << "VVS_DEBUG_PICTURE_MIP_LEVEL: " << VK_NV_YCBCR_IMAGE_MIPMAPS_EXTENSION_NAME
+                          << " is not supported by the device" << std::endl;
+                return VK_ERROR_EXTENSION_NOT_PRESENT;
+            }
+            if (FindRequiredDeviceExtension(VK_NV_YCBCR_IMAGE_MIPMAPS_EXTENSION_NAME) == nullptr) {
+                m_reqDeviceExtensions.push_back(VK_NV_YCBCR_IMAGE_MIPMAPS_EXTENSION_NAME);
+            }
+            pAfterYcbcr = &ycbcrImageMipmapsFeatures;
+        }
+
         // Required for creating YCbCr samplers used with multi-planar video formats
         VkPhysicalDeviceSamplerYcbcrConversionFeatures samplerYcbcrFeatures { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES,
                                                                                pAfterYcbcr,
@@ -1244,6 +1296,10 @@ VkResult VulkanDeviceContext::CreateVulkanDevice(int32_t numDecodeQueues,
             return VK_ERROR_FEATURE_NOT_PRESENT;
         }
 
+        if ((getenv("VVS_DEBUG_PICTURE_MIP_LEVEL") != nullptr) && !ycbcrImageMipmapsFeatures.ycbcrImageMipmaps) {
+            std::cerr << "VVS_DEBUG_PICTURE_MIP_LEVEL: ycbcrImageMipmaps is not supported" << std::endl;
+            return VK_ERROR_FEATURE_NOT_PRESENT;
+        }
         devInfo.pNext = &deviceFeatures;
 
         // Video/compute/transfer keep the existing tolerance: a role with no
@@ -1286,6 +1342,13 @@ VkResult VulkanDeviceContext::CreateVulkanDevice(int32_t numDecodeQueues,
 
     } else {
 
+        // VVS_DEBUG_PICTURE_MIP_LEVEL needs VK_NV_ycbcr_image_mipmaps enabled with its feature;
+        // the enabled extensions and features of an imported device are its creator's and cannot
+        // be read back, so the switch is refused there.
+        if (getenv("VVS_DEBUG_PICTURE_MIP_LEVEL") != nullptr) {
+            std::cerr << "VVS_DEBUG_PICTURE_MIP_LEVEL: not available on an imported VkDevice" << std::endl;
+            return VK_ERROR_FEATURE_NOT_PRESENT;
+        }
         m_device = vkDevice;
         m_importedDeviceHandle = true;
         // The creator chose the imported device's features; descriptor buffers are not assumed.
@@ -1616,6 +1679,14 @@ VkResult VulkanDeviceContext::InitVulkanDecoderDevice(const char * pAppName,
     // Add the Vulkan video required device extensions
     AddReqDeviceExtensions(requiredDeviceExtension);
     AddOptDeviceExtensions(optinalDeviceExtension);
+    // VVS_DEBUG_DRM_MODIFIER_LIST (VkImageResource) creates images with DRM format modifiers.
+    if (getenv("VVS_DEBUG_DRM_MODIFIER_LIST") != nullptr) {
+        static const char* const drmModifierDeviceExtension[] = {
+            VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME,
+            nullptr
+        };
+        AddOptDeviceExtensions(drmModifierDeviceExtension);
+    }
 
     if (enableInlineSessionParameters) {
         AddReqDeviceExtension("VK_KHR_video_maintenance2");

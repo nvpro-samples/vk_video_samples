@@ -336,6 +336,30 @@ public:
      * (VUID-VkImageViewCreateInfo-pNext-02662 / -usage-06415).
      */
 
+    /**
+     * @brief A view of one plane of a multi-planar image, as a single-plane image
+     *
+     * Creates one VK_IMAGE_VIEW_TYPE_2D view (2D_ARRAY for more than one layer) of the
+     * plane |imageSubresourceRange|.aspectMask names (a single VK_IMAGE_ASPECT_PLANE_n_BIT),
+     * in that plane's compatible format (R8, R16, R8G8, ...), restricted to |usage|
+     * through VkImageViewUsageCreateInfo. GetImageView() and GetPlaneImageView() return it,
+     * GetNumberOfPlanes() is 1 and GetImageSubresourceRange() names the plane, so a
+     * consumer written for a single-plane image (one that binds GetImageView() and copies
+     * with the range's aspect) reads the plane as it reads such an image.
+     *
+     * The image must be created with VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT
+     * (VUID-VkImageViewCreateInfo-image-01762) and, when |usage| is a usage its own
+     * format does not support (STORAGE on a Y'CbCr format), with
+     * VK_IMAGE_CREATE_EXTENDED_USAGE_BIT. Without the mutable-format flag, or for an
+     * aspect that is not one plane of the image's format, it returns
+     * VK_ERROR_FORMAT_NOT_SUPPORTED.
+     */
+    static VkResult CreatePlaneView(const VulkanDeviceContext* vkDevCtx,
+                                    VkSharedBaseObj<VkImageResource>& imageResource,
+                                    const VkImageSubresourceRange& imageSubresourceRange,
+                                    VkImageUsageFlags usage,
+                                    VkSharedBaseObj<VkImageResourceView>& imageResourceView);
+
     operator VkImageView() const {
         // Fall back to first plane view if combined view is null (storage-only case)
         return m_imageViews[0] ? m_imageViews[0] : (m_numPlanes > 0 ? m_imageViews[1] : VK_NULL_HANDLE);

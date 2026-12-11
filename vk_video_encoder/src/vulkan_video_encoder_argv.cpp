@@ -123,6 +123,7 @@ VkResult VulkanVideoEncoderImpl::Initialize(VkVideoCodecOperationFlagBitsKHR vid
         VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME,
         VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME,
         VK_KHR_VIDEO_MAINTENANCE_1_EXTENSION_NAME,
+        VK_NV_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_EXTENSION_NAME,
         nullptr
     };
 
@@ -138,9 +139,20 @@ VkResult VulkanVideoEncoderImpl::Initialize(VkVideoCodecOperationFlagBitsKHR vid
     if (m_encoderConfig->enableQpMap) {
         static const char* const quantizationMapExtension[] = {
             VK_KHR_VIDEO_ENCODE_QUANTIZATION_MAP_EXTENSION_NAME,
+            // Rate-limited delta maps (--qpMapRateLimited), where the device reports them.
+            VK_NV_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_EXTENSION_NAME,
             nullptr
         };
         m_vkDevCtxt.AddOptDeviceExtensions(quantizationMapExtension);
+    }
+    // The NVIDIA AQ map library with downsampled pictures: the encode reads the pictures in
+    // GENERAL (EncoderConfig::ResolveDownsampledPictures).
+    if (m_encoderConfig->AdaptiveQuantizationMayReadDownsampledPictures()) {
+        static const char* const unifiedImageLayoutsExtension[] = {
+            VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME,
+            nullptr
+        };
+        m_vkDevCtxt.AddOptDeviceExtensions(unifiedImageLayoutsExtension);
     }
 
     result = m_vkDevCtxt.InitVulkanDevice(m_encoderConfig->appName.c_str(), VK_NULL_HANDLE,

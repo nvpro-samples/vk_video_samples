@@ -304,6 +304,20 @@ VkResult VulkanFilterYuvCompute::Init(const VkSamplerYcbcrConversionCreateInfo* 
         }
     }
 
+    // The subsampled Y'CbCr picture: a 2x2 reduction of a multi-planar image output,
+    // computed by the copy and RGBA conversion shaders, whose edge samples replicate the
+    // input's (see "Dispatch Grid Strategy" in the header).
+    if (SubsampledOutputIsPicture()) {
+        const VkMpFormatInfo* outMpInfo = YcbcrVkFormatInfo(m_outputFormat);
+        if (((m_filterType != YCBCRCOPY) && (m_filterType != RGBA2YCBCR)) ||
+            (outMpInfo == nullptr) || (m_outputPackedYcbcr != nullptr) ||
+            (outMpInfo->planesLayout.numberOfExtraPlanes < 1) ||
+            (outMpInfo->planesLayout.numberOfExtraPlanes > 2) ||
+            m_inputIsBuffer || m_outputIsBuffer || !m_enableRowAndColumnReplication) {
+            return VK_ERROR_FORMAT_NOT_SUPPORTED;
+        }
+    }
+
     VkResult result = Configure( m_vkDevCtx,
                                  m_maxNumFrames, // numPoolNodes
                                  m_vkDevCtx->GetComputeQueueFamilyIdx(), // queueFamilyIndex
@@ -361,6 +375,10 @@ VkResult VulkanFilterYuvCompute::Init(const VkSamplerYcbcrConversionCreateInfo* 
      default:
          assert(!"Invalid filter type");
          break;
+    }
+
+    if (SubsampledOutputIsPicture() && (computeShaderSize == 0)) {
+        return VK_ERROR_FORMAT_NOT_SUPPORTED;
     }
 
     // After the shader: the generator decides which input bindings the shader reads.
@@ -430,8 +448,13 @@ VkResult VulkanFilterYuvCompute::InitDescriptorSetLayout(uint32_t maxNumFrames)
     // Binding 8: uniform buffer for input parameters.
     setLayoutBindings.push_back(VkDescriptorSetLayoutBinding{ 8, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
 
-    // Binding 9: Output image (write) for 2x2 subsampled Y (for AQ operations)
+    // Binding 9: Output image (write) for 2x2 subsampled Y (for AQ operations), or the Y
+    // plane of the 2x2 subsampled Y'CbCr picture
     setLayoutBindings.push_back(VkDescriptorSetLayoutBinding{ 9, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
+    // Binding 10: 2x2 subsampled Y'CbCr picture, CbCr plane of 2-plane or Cb of 3-plane
+    setLayoutBindings.push_back(VkDescriptorSetLayoutBinding{ 10, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
+    // Binding 11: 2x2 subsampled Y'CbCr picture, Cr plane of 3-plane
+    setLayoutBindings.push_back(VkDescriptorSetLayoutBinding{ 11, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
 
     VkPushConstantRange pushConstantRange = {};
     pushConstantRange.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT; // Stage the push constant is for
@@ -491,7 +514,7 @@ static YcbcrBtStandard GetYcbcrPrimariesConstantsId(VkSamplerYcbcrModelConversio
  *
  * @param shaderStr Output stringstream where the GLSL code will be written
  */
-static void GenPushConstantsDecl(std::stringstream& shaderStr) {
+static void GenPushConstantsDecl(std::stringstream& shaderStr, bool subsampledPicture = false) {
     shaderStr << "layout(push_constant) uniform PushConstants {\n"
               << "    uint srcLayer;         // src image layer to use\n"
               << "    uint dstLayer;         // dst image layer to use\n"
@@ -514,8 +537,13 @@ static void GenPushConstantsDecl(std::stringstream& shaderStr) {
               << "    uint outCrOffset;      // output buffer Cr plane offset\n"
               << "    uint outYPitch;        // output buffer Y plane pitch\n"
               << "    uint outCbPitch;       // output buffer Cb plane pitch\n"
-              << "    uint outCrPitch;       // output buffer Cr plane pitch\n"
-              << "} pushConstants;\n";
+              << "    uint outCrPitch;       // output buffer Cr plane pitch\n";
+    if (subsampledPicture) {
+        shaderStr << "    uint subsampledLayer;  // subsampled Y'CbCr picture: image layer\n"
+                  << "    uint subsampledWidth;  // subsampled Y'CbCr picture: luma extent written\n"
+                  << "    uint subsampledHeight;\n";
+    }
+    shaderStr << "} pushConstants;\n";
 }
 
 // Updated header function with unified push constants
@@ -530,7 +558,7 @@ static void GenPushConstantsDecl(std::stringstream& shaderStr) {
  * @param shaderStr Output stringstream where the GLSL code will be written
  */
 static void GenHeaderAndPushConst(std::stringstream& shaderStr, bool readsWithoutFormat = false,
-                                  bool usesBuffers = false)
+                                  bool usesBuffers = false, bool subsampledPicture = false)
 {
     shaderStr << "#version 450\n";
     if (readsWithoutFormat) {
@@ -543,7 +571,7 @@ static void GenHeaderAndPushConst(std::stringstream& shaderStr, bool readsWithou
         shaderStr << "#extension GL_EXT_shader_8bit_storage : require\n"
                   << "#extension GL_EXT_shader_16bit_storage : require\n";
     }
-    GenPushConstantsDecl(shaderStr);
+    GenPushConstantsDecl(shaderStr, subsampledPicture);
     shaderStr << "\n"
               << "layout (local_size_x = 16, local_size_y = 16) in;\n"
               << "\n";
@@ -813,6 +841,36 @@ static void GenBlockCoordinates(std::stringstream& shaderStr,
         shaderStr << "    srcChromaPos = min(srcChromaPos, inputChromaMax);\n";
     }
 
+    shaderStr << "    \n";
+}
+
+/**
+ * @brief Generates the position of one output chroma sample's block (a unit)
+ *
+ * The statements GenBlockCoordinates emits after its bounds check, for a unit given as
+ * `chromaPos`: the block's top-left luma position, the input chroma position, and the
+ * input bounds. Reads past the input's edges are clamped (replicated).
+ *
+ * @param withInputChroma Whether the input has a chroma plane to address
+ */
+static void GenUnitCoordinates(std::stringstream& shaderStr,
+                               uint32_t chromaHorzRatio,
+                               uint32_t chromaVertRatio,
+                               uint32_t inputChromaHorzRatio,
+                               uint32_t inputChromaVertRatio,
+                               bool withInputChroma)
+{
+    shaderStr <<
+        "    ivec2 lumaPos = chromaPos * ivec2(" << chromaHorzRatio << ", " << chromaVertRatio << ");\n"
+        "    ivec2 inputLumaMax = ivec2(pushConstants.inputWidth - 1, pushConstants.inputHeight - 1);\n";
+    if (withInputChroma) {
+        shaderStr <<
+            "    ivec2 srcChromaPos = lumaPos / ivec2(" << inputChromaHorzRatio << ", " << inputChromaVertRatio << ");\n"
+            "    ivec2 inputChromaMax = ivec2((pushConstants.inputWidth + " << (inputChromaHorzRatio - 1) << ") / "
+                 << inputChromaHorzRatio << " - 1, "
+            "(pushConstants.inputHeight + " << (inputChromaVertRatio - 1) << ") / " << inputChromaVertRatio << " - 1);\n"
+            "    srcChromaPos = min(srcChromaPos, inputChromaMax);\n";
+    }
     shaderStr << "    \n";
 }
 
@@ -2309,6 +2367,247 @@ static uint32_t GetFormatBitDepth(VkFormat format, uint32_t enableMsbToLsbShift)
     return bitDepth;
 }
 
+VkImageAspectFlags VulkanFilterYuvCompute::SubsampledPictureAspects() const
+{
+    const VkMpFormatInfo* mpInfo = YcbcrVkFormatInfo(m_outputFormat);
+    VkImageAspectFlags aspects = 0;
+    if (m_enableYSubsampling) {
+        aspects |= VK_IMAGE_ASPECT_PLANE_0_BIT;
+    }
+    if (m_enableCbCrSubsampling) {
+        aspects |= VK_IMAGE_ASPECT_PLANE_1_BIT;
+        if ((mpInfo != nullptr) && (mpInfo->planesLayout.numberOfExtraPlanes == 2)) {
+            aspects |= VK_IMAGE_ASPECT_PLANE_2_BIT;
+        }
+    }
+    return aspects;
+}
+
+void VulkanFilterYuvCompute::GenSubsampledPictureDescriptors(std::stringstream& shaderStr) const
+{
+    const VkMpFormatInfo* mpInfo = YcbcrVkFormatInfo(m_outputFormat);
+    assert(mpInfo != nullptr);
+    // Per-plane views, which are array views, of the output's format. Read as well as
+    // written: where the main output's values are not codes of its format, the shader
+    // learns what the output holds for a value by storing it into the subsampled sample
+    // it is computing and reading it back (GenSubsampledPictureMain).
+    auto declarePlane = [&shaderStr](uint32_t binding, const char* plane, VkFormat planeFormat) {
+        shaderStr << "layout (set = 0, binding = " << binding << ", " << GlslImageFormatQualifier(planeFormat)
+                  << ") uniform image2DArray subsampledImage" << plane << ";\n";
+    };
+    shaderStr << "// Bindings 9-11: the 2x2 subsampled Y'CbCr picture, by plane\n";
+    if (m_enableYSubsampling) {
+        declarePlane(9, "Y", mpInfo->vkPlaneFormat[0]);
+    }
+    if (m_enableCbCrSubsampling) {
+        if (mpInfo->planesLayout.numberOfExtraPlanes == 1) {
+            declarePlane(10, "CbCr", mpInfo->vkPlaneFormat[1]);
+        } else {
+            declarePlane(10, "Cb", mpInfo->vkPlaneFormat[1]);
+            declarePlane(11, "Cr", mpInfo->vkPlaneFormat[2]);
+        }
+    }
+}
+
+void VulkanFilterYuvCompute::GenSubsampledPictureMain(std::stringstream& shaderStr,
+                                                      const std::string& unitBody,
+                                                      bool lumaIsCode,
+                                                      bool chromaIsCode) const
+{
+    const VkMpFormatInfo* mpInfo = YcbcrVkFormatInfo(m_outputFormat);
+    assert(mpInfo != nullptr);
+    const uint32_t rx = 1u << mpInfo->planesLayout.secondaryPlaneSubsampledX;
+    const uint32_t ry = 1u << mpInfo->planesLayout.secondaryPlaneSubsampledY;
+    const uint32_t unitSize = rx * ry;
+    const bool isTwoPlane = (mpInfo->planesLayout.numberOfExtraPlanes == 1);
+    const uint32_t bitDepth = GetBitsPerChannel(mpInfo->planesLayout);
+    // Bits per sample of the plane's storage: 8 for R8/R8G8, 16 for the 16-bit containers.
+    const uint32_t storageBits = (bitDepth > 8) ? 16 : 8;
+    const uint32_t codeStep = 1u << (storageBits - bitDepth);
+    const uint32_t storageMax = (1u << storageBits) - 1u;
+    const bool writeY = (m_enableYSubsampling != 0);
+    const bool writeCbCr = (m_enableCbCrSubsampling != 0);
+
+    shaderStr <<
+        "// One chroma sample of the output (a unit) and the " << rx << "x" << ry << " luma block it\n"
+        "// covers, as the filter writes them to the output. Reads past the input's edges\n"
+        "// replicate them.\n"
+        "void computeUnit(ivec2 chromaPos, out float unitY[" << unitSize << "], out vec2 unitCbCr)\n"
+        "{\n" << unitBody << "}\n\n";
+
+    // A mean of four samples falls between codes. Round it to a code of the format's bit
+    // depth so an MSB-aligned 10- or 12-bit sample keeps its padding bits zero.
+    shaderStr <<
+        "vec2 quantize(vec2 v)\n"
+        "{\n"
+        "    vec2 code = round(clamp(v, 0.0, 1.0) * " << storageMax << ".0 / " << codeStep << ".0);\n"
+        "    return code * " << codeStep << ".0 / " << storageMax << ".0;\n"
+        "}\n\n";
+
+    // The subsampled picture reduces what the main output holds. Where the computed values
+    // are not codes of the output format (a conversion, a bit-depth change, a chroma
+    // average, a shift), the value the output holds for one is the implementation's
+    // conversion to the plane's format and back. A plane of the subsampled picture has the
+    // same format, so its own sample, which is about to be written anyway, gives that
+    // conversion: store the value, read it back.
+    if (writeY) {
+        shaderStr <<
+            "// The luma value the output holds for v.\n"
+            "float storedY(ivec3 pos, float v)\n"
+            "{\n";
+        if (lumaIsCode) {
+            shaderStr <<
+            "    return v;   // already a code of the output format\n";
+        } else {
+            shaderStr <<
+            "    imageStore(subsampledImageY, pos, vec4(v, 0.0, 0.0, 1.0));\n"
+            "    return imageLoad(subsampledImageY, pos).r;\n";
+        }
+        shaderStr << "}\n\n";
+    }
+    if (writeCbCr) {
+        shaderStr <<
+            "// The chroma values the output holds for v.\n"
+            "vec2 storedCbCr(ivec3 pos, vec2 v)\n"
+            "{\n";
+        if (chromaIsCode) {
+            shaderStr <<
+            "    return v;   // already codes of the output format\n";
+        } else if (isTwoPlane) {
+            shaderStr <<
+            "    imageStore(subsampledImageCbCr, pos, vec4(v, 0.0, 1.0));\n"
+            "    return imageLoad(subsampledImageCbCr, pos).rg;\n";
+        } else {
+            shaderStr <<
+            "    imageStore(subsampledImageCb, pos, vec4(v.x, 0.0, 0.0, 1.0));\n"
+            "    imageStore(subsampledImageCr, pos, vec4(v.y, 0.0, 0.0, 1.0));\n"
+            "    return vec2(imageLoad(subsampledImageCb, pos).r, imageLoad(subsampledImageCr, pos).r);\n";
+        }
+        shaderStr << "}\n\n";
+    }
+
+    shaderStr <<
+        "void main()\n"
+        "{\n"
+        "    // One chroma sample of the subsampled picture, and the 2x2 units of the output\n"
+        "    // it covers.\n"
+        "    ivec2 subPos = ivec2(gl_GlobalInvocationID.xy);\n"
+        "    ivec2 mainUnits = ivec2((pushConstants.outputWidth + " << (rx - 1) << ") / " << rx << ", "
+                                    "(pushConstants.outputHeight + " << (ry - 1) << ") / " << ry << ");\n"
+        "    ivec2 subExtent = ivec2(pushConstants.subsampledWidth, pushConstants.subsampledHeight);\n"
+        "    bool writesSubsampled = all(lessThan(subPos, (subExtent + ivec2(" << (rx - 1) << ", " << (ry - 1) << "))"
+                                       " / ivec2(" << rx << ", " << ry << ")));\n"
+        "    if (!writesSubsampled && any(greaterThanEqual(subPos * 2, mainUnits))) {\n"
+        "        return;\n"
+        "    }\n";
+    if (writeCbCr) {
+        shaderStr <<
+        "    // Past the input's coded extent the full-resolution picture repeats its last\n"
+        "    // chroma sample.\n"
+        "    ivec2 lastUnit = ivec2((pushConstants.inputWidth + " << (rx - 1) << ") / " << rx << " - 1, "
+                                  "(pushConstants.inputHeight + " << (ry - 1) << ") / " << ry << " - 1);\n";
+    }
+    shaderStr << "\n";
+
+    for (uint32_t k = 0; k < 4; k++) {
+        const uint32_t i = k & 1, j = k >> 1;
+        shaderStr <<
+        "    float unitY" << k << "[" << unitSize << "];\n"
+        "    vec2 unitCbCr" << k << ";\n"
+        "    {\n"
+        "        ivec2 chromaPos = subPos * 2 + ivec2(" << i << ", " << j << ");\n"
+        "        computeUnit(chromaPos, unitY" << k << ", unitCbCr" << k << ");\n"
+        "        if (all(lessThan(chromaPos, mainUnits))) {\n"
+        "            ivec2 lumaPos = chromaPos * ivec2(" << rx << ", " << ry << ");\n";
+        for (uint32_t y = 0; y < ry; y++) {
+            for (uint32_t x = 0; x < rx; x++) {
+                shaderStr <<
+        "            imageStore(outputImageY, ivec3(lumaPos + ivec2(" << x << ", " << y << "), pushConstants.dstLayer), "
+                     "vec4(unitY" << k << "[" << (y * rx + x) << "], 0, 0, 1));\n";
+            }
+        }
+        if (isTwoPlane) {
+            shaderStr <<
+        "            imageStore(outputImageCbCr, ivec3(chromaPos, pushConstants.dstLayer), "
+                     "vec4(unitCbCr" << k << ".x, unitCbCr" << k << ".y, 0, 1));\n";
+        } else {
+            shaderStr <<
+        "            imageStore(outputImageCb, ivec3(chromaPos, pushConstants.dstLayer), vec4(unitCbCr" << k << ".x, 0, 0, 1));\n"
+        "            imageStore(outputImageCr, ivec3(chromaPos, pushConstants.dstLayer), vec4(unitCbCr" << k << ".y, 0, 0, 1));\n";
+        }
+        shaderStr <<
+        "        }\n";
+        if (writeCbCr) {
+            shaderStr <<
+        "        ivec2 lastPos = min(chromaPos, lastUnit);\n"
+        "        if (writesSubsampled && any(notEqual(lastPos, chromaPos))) {\n"
+        "            float edgeY[" << unitSize << "];\n"
+        "            computeUnit(lastPos, edgeY, unitCbCr" << k << ");\n"
+        "        }\n";
+        }
+        shaderStr <<
+        "    }\n";
+    }
+
+    shaderStr <<
+        "\n"
+        "    if (!writesSubsampled) {\n"
+        "        return;\n"
+        "    }\n"
+        "    int dstLayer = int(pushConstants.subsampledLayer);\n";
+
+    // Full-resolution luma sample (px, py) of this invocation's block, in its unit.
+    auto lumaOf = [rx, ry](uint32_t px, uint32_t py) {
+        const uint32_t unit = (py / ry) * 2 + (px / rx);
+        const uint32_t index = (py % ry) * rx + (px % rx);
+        return "unitY" + std::to_string(unit) + "[" + std::to_string(index) + "]";
+    };
+
+    if (writeY) {
+        for (uint32_t b = 0; b < ry; b++) {
+            for (uint32_t a = 0; a < rx; a++) {
+                shaderStr <<
+        "    {\n"
+        "        ivec2 outPos = subPos * ivec2(" << rx << ", " << ry << ") + ivec2(" << a << ", " << b << ");\n"
+        "        if (all(lessThan(outPos, subExtent))) {\n"
+        "            ivec3 dst = ivec3(outPos, dstLayer);\n"
+        "            float s0 = storedY(dst, " << lumaOf(2 * a,     2 * b)     << ");\n"
+        "            float s1 = storedY(dst, " << lumaOf(2 * a + 1, 2 * b)     << ");\n"
+        "            float s2 = storedY(dst, " << lumaOf(2 * a,     2 * b + 1) << ");\n"
+        "            float s3 = storedY(dst, " << lumaOf(2 * a + 1, 2 * b + 1) << ");\n"
+        "            float luma = 0.25 * (s0 + s1 + s2 + s3);\n"
+        "            imageStore(subsampledImageY, dst, vec4(quantize(vec2(luma)).x, 0.0, 0.0, 1.0));\n"
+        "        }\n"
+        "    }\n";
+            }
+        }
+    }
+
+    if (writeCbCr) {
+        shaderStr <<
+        "    {\n"
+        "        ivec3 dst = ivec3(subPos, dstLayer);\n"
+        "        vec2 c0 = storedCbCr(dst, unitCbCr0);\n"
+        "        vec2 c1 = storedCbCr(dst, unitCbCr1);\n"
+        "        vec2 c2 = storedCbCr(dst, unitCbCr2);\n"
+        "        vec2 c3 = storedCbCr(dst, unitCbCr3);\n"
+        "        vec2 cbcr = 0.25 * (c0 + c1 + c2 + c3);\n"
+        "        cbcr = quantize(cbcr);\n";
+        if (isTwoPlane) {
+            shaderStr <<
+        "        imageStore(subsampledImageCbCr, dst, vec4(cbcr, 0.0, 1.0));\n";
+        } else {
+            shaderStr <<
+        "        imageStore(subsampledImageCb, dst, vec4(cbcr.x, 0.0, 0.0, 1.0));\n"
+        "        imageStore(subsampledImageCr, dst, vec4(cbcr.y, 0.0, 0.0, 1.0));\n";
+        }
+        shaderStr <<
+        "    }\n";
+    }
+
+    shaderStr << "}\n";
+}
+
 size_t VulkanFilterYuvCompute::InitYCBCRCOPY(std::string& computeShader)
 {
     // The compute filter uses two or three input images as separate planes
@@ -2355,7 +2654,7 @@ size_t VulkanFilterYuvCompute::InitYCBCRCOPY(std::string& computeShader)
     std::stringstream shaderStr;
 
     // 1. Generate header and push constants
-    GenHeaderAndPushConst(shaderStr, false, isInputBuffer || isOutputBuffer);
+    GenHeaderAndPushConst(shaderStr, false, isInputBuffer || isOutputBuffer, SubsampledOutputIsPicture());
 
     // 2. Generate IO bindings
     //
@@ -2386,8 +2685,11 @@ size_t VulkanFilterYuvCompute::InitYCBCRCOPY(std::string& computeShader)
                                    true,  // imageArray (plane bindings)
                                    VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
 
-    // Binding 9: Subsampled Y output image (optional, only if enabled)
-    if (m_enableYSubsampling) {
+    // Bindings 9-11: the subsampled Y'CbCr picture, or binding 9 alone: the subsampled
+    // Y output image (optional, only if enabled)
+    if (SubsampledOutputIsPicture()) {
+        GenSubsampledPictureDescriptors(shaderStr);
+    } else if (m_enableYSubsampling) {
         LOG_S_INFO << "[VulkanFilterYuvCompute] Generating binding 9 for subsampledImageY" << std::endl;
         shaderStr << "// Binding 9: Subsampled Y output (2x2 downsampled luma for AQ)\n";
         // Use a separate variable for subsampledImage aspects to avoid modifying m_outputImageAspects
@@ -2444,6 +2746,51 @@ size_t VulkanFilterYuvCompute::InitYCBCRCOPY(std::string& computeShader)
         GenConvertYCbCrRangeNormalized(shaderStr, inputBitDepth, isInputLimitedRange,
                                        outputBitDepth, isOutputLimitedRange,
                                        hasInputChroma || hasOutputChroma);
+    }
+
+    // 5. With the subsampled Y'CbCr picture: main() writes both pictures from units of
+    //    one output chroma sample each, computed by steps 6-9 below.
+    if (SubsampledOutputIsPicture()) {
+        if (!hasOutputChroma) {
+            return 0;
+        }
+        std::stringstream unitStr;
+        GenUnitCoordinates(unitStr, outputChromaHorzRatio, outputChromaVertRatio,
+                           inputChromaHorzRatio, inputChromaVertRatio, hasInputChroma);
+        GenReadYCbCrBlock(unitStr, outputChromaHorzRatio, outputChromaVertRatio, isInputTwoPlane, hasInputChroma,
+                          true, inputChromaHorzRatio, inputChromaVertRatio, m_inputPackedYcbcr);
+        GenApplyBlockInputShift(unitStr, outputChromaHorzRatio, outputChromaVertRatio, inputBitDepth,
+                                m_inputEnableMsbToLsbShift, hasInputChroma);
+        GenConvertYCbCrBlock(unitStr, outputChromaHorzRatio, outputChromaVertRatio, needsConversion, true);
+        GenApplyBlockOutputShift(unitStr, outputChromaHorzRatio, outputChromaVertRatio, outputBitDepth,
+                                 m_outputEnableLsbToMsbShift, true);
+        for (uint32_t y = 0; y < outputChromaVertRatio; y++) {
+            for (uint32_t x = 0; x < outputChromaHorzRatio; x++) {
+                unitStr << "    unitY[" << (y * outputChromaHorzRatio + x) << "] = yOut" << x << y << ";\n";
+            }
+        }
+        unitStr << "    unitCbCr = cbcrOut;\n";
+
+        // The output holds the values unchanged when they are samples of the input in the
+        // output's own format: nothing converted, shifted or averaged.
+        const bool lumaIsCode = (inputMpInfo != nullptr) && (outputMpInfo != nullptr) &&
+                                (m_inputPackedYcbcr == nullptr) && !needsConversion &&
+                                !m_inputEnableMsbToLsbShift && !m_outputEnableLsbToMsbShift &&
+                                (inputBitDepth == outputBitDepth);
+        const bool chromaIsCode = lumaIsCode && hasInputChroma &&
+                                  (inputChromaHorzRatio == outputChromaHorzRatio) &&
+                                  (inputChromaVertRatio == outputChromaVertRatio);
+
+        // Two units per invocation in each dimension; RecordCommandBuffer() widens the grid
+        // to the subsampled extent.
+        m_blockHorzRatio = 2 * outputChromaHorzRatio;
+        m_blockVertRatio = 2 * outputChromaVertRatio;
+        GenSubsampledPictureMain(shaderStr, unitStr.str(), lumaIsCode, chromaIsCode);
+
+        computeShader = shaderStr.str();
+        if (dumpShaders)
+            LOG_S_INFO << "\nCompute Shader:\n" << computeShader;
+        return computeShader.size();
     }
 
     // 5. Main function
@@ -2964,7 +3311,7 @@ size_t VulkanFilterYuvCompute::InitRGBA2YCBCR(std::string& computeShader)
 
     // 1. Generate header and push constants; an input with no image format is read without one
     GenHeaderAndPushConst(shaderStr, !m_inputIsBuffer && (GlslImageFormatQualifier(m_inputFormat)[0] == '\0'),
-                          m_inputIsBuffer || m_outputIsBuffer);
+                          m_inputIsBuffer || m_outputIsBuffer, SubsampledOutputIsPicture());
 
     // 2. Input RGBA image binding (binding 0)
     //
@@ -3035,8 +3382,12 @@ size_t VulkanFilterYuvCompute::InitRGBA2YCBCR(std::string& computeShader)
                                    OutputDescriptorIsArray(),
                                    VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
 
-    // 3b. Binding 9: Subsampled Y output image (optional, only if enabled)
-    if (m_enableYSubsampling) {
+    // 3b. Bindings 9-11: the subsampled Y'CbCr picture, or binding 9 alone: the
+    //     subsampled Y output image (optional, only if enabled)
+    if (SubsampledOutputIsPicture()) {
+        shaderStr << "\n";
+        GenSubsampledPictureDescriptors(shaderStr);
+    } else if (m_enableYSubsampling) {
         shaderStr << "\n// Binding 9: Subsampled Y output (2x2 downsampled luma for AQ)\n";
         VkImageAspectFlags subsampledImageAspects = VK_IMAGE_ASPECT_PLANE_0_BIT;
         ShaderGenerateImagePlaneDescriptors(shaderStr,
@@ -3069,6 +3420,34 @@ size_t VulkanFilterYuvCompute::InitRGBA2YCBCR(std::string& computeShader)
               << "precision highp float;\n"
               << "precision highp int;\n"
               << "\n";
+
+    // 6. With the subsampled Y'CbCr picture: main() writes both pictures from units of
+    //    one output chroma sample each, computed by steps 8-10 below.
+    if (SubsampledOutputIsPicture()) {
+        std::stringstream unitStr;
+        GenUnitCoordinates(unitStr, chromaHorzRatio, chromaVertRatio, 1, 1, false);
+        GenReadRgbBlock(unitStr, chromaHorzRatio, chromaVertRatio, true);
+        GenConvertRgbBlockToYCbCr(unitStr, chromaHorzRatio, chromaVertRatio);
+        GenAverageChromaBlock(unitStr, chromaHorzRatio, chromaVertRatio);
+        for (uint32_t y = 0; y < chromaVertRatio; y++) {
+            for (uint32_t x = 0; x < chromaHorzRatio; x++) {
+                unitStr << "    unitY[" << (y * chromaHorzRatio + x) << "] = ycbcr" << x << y << ".x;\n";
+            }
+        }
+        // Cb/Cr shifted from [-0.5, 0.5] to [0, 1] for storage, as the plain write does.
+        unitStr << "    unitCbCr = vec2(avgCbCr.x + 0.5, avgCbCr.y + 0.5);\n";
+
+        // Two units per invocation in each dimension; RecordCommandBuffer() widens the grid
+        // to the subsampled extent. Converted values are never codes of the output format.
+        m_blockHorzRatio = 2 * chromaHorzRatio;
+        m_blockVertRatio = 2 * chromaVertRatio;
+        GenSubsampledPictureMain(shaderStr, unitStr.str(), false, false);
+
+        computeShader = shaderStr.str();
+        if (dumpShaders)
+            LOG_S_INFO << "\nRGBA2YCBCR Compute Shader:\n" << computeShader;
+        return computeShader.size();
+    }
 
     // 6. Main function
     shaderStr <<
@@ -3339,7 +3718,8 @@ uint32_t VulkanFilterYuvCompute::UpdateImageDescriptorSets(
 }
 
 
-// Image input -> Image output + optional subsampled Y output (overload for AQ)
+// Image input -> Image output + optional 2x2 subsampled output: a luma image for the NVIDIA
+// AQ map library or a Y'CbCr picture (FLAG_ENABLE_CBCR_SUBSAMPLING)
 VkResult VulkanFilterYuvCompute::RecordCommandBuffer(VkCommandBuffer cmdBuf,
                                                      uint32_t bufferIdx,
                                                      const VkImageResourceView* inImageView,
@@ -3354,8 +3734,13 @@ VkResult VulkanFilterYuvCompute::RecordCommandBuffer(VkCommandBuffer cmdBuf,
     
     // Ensure consistency: if subsampledImageView is provided, m_enableYSubsampling must be true
     // The enableYSubsampling flag must be set to true in Create() before Init() is called
-    if (subsampledImageView != nullptr && !m_enableYSubsampling) {
+    if (subsampledImageView != nullptr && !m_enableYSubsampling && !m_enableCbCrSubsampling) {
         assert(!"subsampledImageView provided but m_enableYSubsampling is false. Pass enableYSubsampling=true to Create()");
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    // The shader of a subsampled Y'CbCr picture writes it unconditionally.
+    if (SubsampledOutputIsPicture() && (subsampledImageView == nullptr)) {
+        assert(!"The filter writes a subsampled Y'CbCr picture: subsampledImageView is required");
         return VK_ERROR_INITIALIZATION_FAILED;
     }
 
@@ -3416,6 +3801,21 @@ VkResult VulkanFilterYuvCompute::RecordCommandBuffer(VkCommandBuffer cmdBuf,
                                       maxNumComputeDescr /* max descriptors */);
 
             dstBinding = 9;
+            if (SubsampledOutputIsPicture()) {
+                // Bindings 9-11: the selected planes of the subsampled Y'CbCr picture,
+                // per-plane views (plane N at binding 8 + 1 + N).
+                dstBinding = 8;
+                UpdateImageDescriptorSets(subsampledImageView,
+                                          SubsampledPictureAspects(),
+                                          VK_NULL_HANDLE,
+                                          VK_IMAGE_LAYOUT_GENERAL,
+                                          descrIndex,
+                                          dstBinding,
+                                          VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                                          imageDescriptors,
+                                          writeDescriptorSets,
+                                          maxNumComputeDescr /* max descriptors */);
+            } else
             // Binding 9: Optional subsampled Y output image (for AQ)
             if (subsampledImageView != nullptr) {
                 writeDescriptorSets[descrIndex].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -3493,6 +3893,9 @@ VkResult VulkanFilterYuvCompute::RecordCommandBuffer(VkCommandBuffer cmdBuf,
         uint32_t yPitch;    // Y plane pitch
         uint32_t cbPitch;   // Cb plane pitch
         uint32_t crPitch;   // Cr plane pitch
+        uint32_t outBufferUnused[6]; // output buffer offsets and pitches - not used for image output
+        uint32_t subsampledLayer;    // subsampled Y'CbCr picture: image layer
+        ivec2    subsampledSize;     // subsampled Y'CbCr picture: luma extent written
     };
 
     uint32_t inputWidth = inImageResourceInfo->codedExtent.width;
@@ -3512,8 +3915,23 @@ VkResult VulkanFilterYuvCompute::RecordCommandBuffer(VkCommandBuffer cmdBuf,
             0,  // crOffset - not used for image input
             0,  // yPitch - not used for image input
             0,  // cbPitch - not used for image input
-            0   // crPitch - not used for image input
+            0,  // crPitch - not used for image input
+            { 0, 0, 0, 0, 0, 0 },
+            0,
+            ivec2()
     };
+
+    // The subsampled Y'CbCr picture's extent and layer: its resource info's, or by
+    // default the picture ceil(w/2) x ceil(h/2) of the output's coded extent.
+    if (SubsampledOutputIsPicture()) {
+        if (subsampledImageResourceInfo != nullptr) {
+            pushConstants.subsampledLayer = subsampledImageResourceInfo->baseArrayLayer;
+            pushConstants.subsampledSize = ivec2(subsampledImageResourceInfo->codedExtent.width,
+                                                 subsampledImageResourceInfo->codedExtent.height);
+        } else {
+            pushConstants.subsampledSize = pushConstants.halfOutputSize;
+        }
+    }
 
     m_vkDevCtx->CmdPushConstants(cmdBuf,
                                  m_descriptorSetLayout.GetPipelineLayout(),
@@ -3532,8 +3950,20 @@ VkResult VulkanFilterYuvCompute::RecordCommandBuffer(VkCommandBuffer cmdBuf,
     // The two diverge whenever Adaptive Quantization forces a 2x2 block, and any
     // divergence silently leaves part of the output unwritten or dispatches threads
     // that write out of bounds.
-    const uint32_t dispatchWidth = (pushConstants.outputSize.width + m_blockHorzRatio - 1) / m_blockHorzRatio;
-    const uint32_t dispatchHeight = (pushConstants.outputSize.height + m_blockVertRatio - 1) / m_blockVertRatio;
+    uint32_t dispatchWidth = (pushConstants.outputSize.width + m_blockHorzRatio - 1) / m_blockHorzRatio;
+    uint32_t dispatchHeight = (pushConstants.outputSize.height + m_blockVertRatio - 1) / m_blockVertRatio;
+
+    // A subsampled Y'CbCr picture: one invocation per chroma sample of it, over whichever
+    // of the two pictures needs more (see "Dispatch Grid Strategy" in the header). Its
+    // chroma subsampling is half the invocation's luma block.
+    if (SubsampledOutputIsPicture()) {
+        const uint32_t subChromaHorzRatio = m_blockHorzRatio / 2;
+        const uint32_t subChromaVertRatio = m_blockVertRatio / 2;
+        dispatchWidth  = std::max(dispatchWidth,
+                                  (pushConstants.subsampledSize.width  + subChromaHorzRatio - 1) / subChromaHorzRatio);
+        dispatchHeight = std::max(dispatchHeight,
+                                  (pushConstants.subsampledSize.height + subChromaVertRatio - 1) / subChromaVertRatio);
+    }
 
     const uint32_t workgroupWidth = (dispatchWidth + (m_workgroupSizeX - 1)) / m_workgroupSizeX;
     const uint32_t workgroupHeight = (dispatchHeight + (m_workgroupSizeY - 1)) / m_workgroupSizeY;
@@ -3555,13 +3985,21 @@ VkResult VulkanFilterYuvCompute::RecordCommandBuffer(VkCommandBuffer cmdBuf,
         imgBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         imgBarrier.image = outImageView->GetImageResource()->GetImage();
         imgBarrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        imgBarrier.subresourceRange.baseMipLevel = 0;
+        imgBarrier.subresourceRange.baseMipLevel = outImageView->GetImageSubresourceRange().baseMipLevel;
         imgBarrier.subresourceRange.levelCount = 1;
         imgBarrier.subresourceRange.baseArrayLayer = 0;
         imgBarrier.subresourceRange.layerCount = 1;
+        // The subsampled Y'CbCr picture is an output of this dispatch as well.
+        VkImageMemoryBarrier2 imgBarriers[2] = { imgBarrier, imgBarrier };
+        uint32_t numBarriers = 1;
+        if (SubsampledOutputIsPicture()) {
+            imgBarriers[1].image = subsampledImageView->GetImageResource()->GetImage();
+            imgBarriers[1].subresourceRange.baseMipLevel = subsampledImageView->GetImageSubresourceRange().baseMipLevel;
+            numBarriers = 2;
+        }
         VkDependencyInfo depInfo{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-        depInfo.imageMemoryBarrierCount = 1;
-        depInfo.pImageMemoryBarriers = &imgBarrier;
+        depInfo.imageMemoryBarrierCount = numBarriers;
+        depInfo.pImageMemoryBarriers = imgBarriers;
         m_vkDevCtx->CmdPipelineBarrier2KHR(cmdBuf, &depInfo);
     }
 

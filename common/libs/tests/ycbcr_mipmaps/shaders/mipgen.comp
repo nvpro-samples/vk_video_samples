@@ -1,0 +1,39 @@
+#version 450
+// Conventional mip generation of one plane: level k of a conventional mip chain (max(1, extent >> k))
+// from level k-1, a 2x2 box with reads clamped to the source edge.
+//
+// Y'CbCr mode (ycbcrMode 1): the plane is a plane of a mipmapped Y'CbCr image, whose level k is
+// ycbcrExtent, at most one texel smaller than the conventional level in each dimension (the luma
+// plane, when the conventional luma extent is odd and the dimension is subsampled). The level's own
+// texels are the 2x2 box of the Y'CbCr level k-1, which the conventional level k-1 holds in its
+// top-left corner; the conventional level's extra column and row, the edge extension, repeat the
+// level's last column and row (and the corner its last texel), so a view with conventional
+// dimensions reads the level as if clamped to its edge.
+// IMAGE_FORMAT is r8ui, rg8ui, r16ui or rg16ui (set at compile time).
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, IMAGE_FORMAT) uniform readonly uimage2D srcLevel;
+layout(binding = 1, IMAGE_FORMAT) uniform writeonly uimage2D dstLevel;
+layout(push_constant) uniform Push {
+    ivec2 ycbcrExtent;   // the Y'CbCr level k extent of this plane (mode 1)
+    uint ycbcrMode;
+};
+
+void main()
+{
+    ivec2 d = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dstSize = imageSize(dstLevel);
+    if ((d.x >= dstSize.x) || (d.y >= dstSize.y)) {
+        return;
+    }
+    // The texel whose value this one takes: itself, or in Y'CbCr mode the nearest texel of the level.
+    ivec2 s = (ycbcrMode != 0u) ? min(d, ycbcrExtent - ivec2(1)) : d;
+    ivec2 srcLast = imageSize(srcLevel) - ivec2(1);
+    uvec4 sum = uvec4(0u);
+    for (int j = 0; j < 2; j++) {
+        for (int i = 0; i < 2; i++) {
+            sum += imageLoad(srcLevel, min(2 * s + ivec2(i, j), srcLast));
+        }
+    }
+    imageStore(dstLevel, d, (sum + uvec4(2u)) / uvec4(4u));
+}

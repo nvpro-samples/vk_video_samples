@@ -948,6 +948,12 @@ public:
     VkVideoEncodeCapabilitiesKHR videoEncodeCapabilities;
     VkVideoEncodeQuantizationMapCapabilitiesKHR quantizationMapCapabilities;
     VkVideoEncodeIntraRefreshCapabilitiesKHR intraRefreshCapabilities;
+    // VK_NV_video_encode_downsampled_pictures: per-profile support and the preference of
+    // the session's quality level. Zero when the device does not expose the extension.
+    VkVideoEncodeDownsampledPicturesCapabilitiesNV downsampledPicturesCapabilities;
+    VkVideoEncodeQualityLevelDownsampledPicturesPropertiesNV downsampledPicturesQualityLevelProperties;
+    // VK_NV_video_encode_rate_limited_quantization_map, per profile; zero without the extension.
+    VkVideoEncodeRateLimitedQuantizationMapCapabilitiesNV rateLimitedQuantizationMapCapabilities;
     VkVideoEncodeQualityLevelPropertiesKHR qualityLevelProperties;
     VkVideoEncodeRateControlModeFlagBitsKHR rateControlMode;
     uint32_t averageBitrate; // bits/sec (e.g., 5000000 = 5 Mbps)
@@ -977,6 +983,27 @@ public:
 
     uint32_t enableQpMap : 1;
     QpMapMode qpMapMode;
+    // --qpMapRateLimited: whether the delta maps are rate-limited
+    // (VK_NV_video_encode_rate_limited_quantization_map): -1 by default, rate-limited for the maps
+    // the NVIDIA AQ map library generates and exact for maps from a file; 0 exact; 1 rate-limited.
+    int32_t qpMapRateLimited;
+    // The resolved decision, set by ResolveRateLimitedQpMap().
+    bool useRateLimitedQpMap;
+
+    // --downsampledPictures: -1 lets the encoder decide (use the pictures when the
+    // profile supports them and the quality level prefers them), 0 never, 1 always
+    // (fail as unsupported when the implementation or the profile cannot take them).
+    int32_t downsampledPictures;
+    // The resolved decision, set by ResolveDownsampledPictures().
+    bool useDownsampledPictures;
+    // Class of the filter that produces the downsampled pictures: the input compute filter's
+    // 2x2 subsampled output, a box filter, which is a low-pass filter.
+    VkVideoEncodeDownsamplingFilterClassNV downsamplingFilterClass;
+    // The referenceSource the encoder declares, set by ResolveDownsampledPictures().
+    VkVideoEncodeDownsampledReferenceSourceFlagBitsNV downsampledReferenceSource;
+    // --downsampledReferenceSource implementation|none: the source to use when the profile
+    // supports it: IMPLEMENTATION or NONE.
+    VkVideoEncodeDownsampledReferenceSourceFlagBitsNV downsampledReferenceSourceRequest;
 
     VkVideoGopStructure gopStructure;
     int8_t dpbCount;
@@ -1090,11 +1117,18 @@ public:
     // --syncTestBitstreamCopy: synchronization test between the transfer and the video encode work
     // of the encode queue (see VkVideoEncoder::RecordSyncTestBitstreamFill).
     uint32_t syncTestBitstreamCopy : 1;
-    // --pictureRowColReplication: how the filter fills the input picture past its coded extent.
+    // --pictureRowColReplication: how the filter fills the input and downsampled pictures past
+    // their coded extent.
     // 0: row and column replication is disabled;
-    // 1: (default) replicate the last row and column to the padding area;
+    // 1: replicate the last row and column to the padding area;
     // 2: replicate only one row and one column to the padding area;
+    // 3: (default) auto: 1 where the implementation reads the padding area as it is in the
+    //    image, 0 where it replicates the edges itself; the input picture's 1 with the NVIDIA
+    //    AQ map library, which reads its padding area too (ResolvePictureEdgeReplication()).
     uint32_t enablePictureRowColReplication : 2;
+    // The resolved modes (0, 1 or 2) for the encode input picture and the downsampled pictures.
+    uint32_t inputPictureRowColReplication : 2;
+    uint32_t downsampledPictureRowColReplication : 2;
     uint32_t enableOutOfOrderRecording : 1; // Testing only - don't use for production!
     uint32_t enablePsnrMetrics : 1;
     // --gpuEncodeTiming: time each frame's video coding scope with GPU timestamps on the
@@ -1193,6 +1227,9 @@ public:
     , videoEncodeCapabilities()
     , quantizationMapCapabilities()
     , intraRefreshCapabilities()
+    , downsampledPicturesCapabilities()
+    , downsampledPicturesQualityLevelProperties()
+    , rateLimitedQuantizationMapCapabilities()
     , rateControlMode(VK_VIDEO_ENCODE_RATE_CONTROL_MODE_FLAG_BITS_MAX_ENUM_KHR)
     , averageBitrate()
     , maxBitrate()
@@ -1209,6 +1246,13 @@ public:
     , constQp()
     , enableQpMap(false)
     , qpMapMode(DELTA_QP_MAP)
+    , qpMapRateLimited(-1)
+    , useRateLimitedQpMap(false)
+    , downsampledPictures(-1)
+    , useDownsampledPictures(false)
+    , downsamplingFilterClass(VK_VIDEO_ENCODE_DOWNSAMPLING_FILTER_CLASS_LOW_PASS_NV)
+    , downsampledReferenceSource(VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_NONE_NV)
+    , downsampledReferenceSourceRequest(VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV)
     , gopStructure(ZERO_GOP_FRAME_COUNT,
                    ZERO_GOP_IDR_PERIOD,
                    CONSECUTIVE_B_FRAME_COUNT_MAX_VALUE,
@@ -1276,7 +1320,9 @@ public:
     , repeatInputFrames(false)
     , linearEncodeInput(false)
     , syncTestBitstreamCopy(false)
-    , enablePictureRowColReplication(1)
+    , enablePictureRowColReplication(3)
+    , inputPictureRowColReplication(1)
+    , downsampledPictureRowColReplication(1)
     , enableOutOfOrderRecording(false)
     , enablePsnrMetrics(false)
     , gpuEncodeTiming(false)
@@ -1562,6 +1608,36 @@ public:
     // InitializeParameters: VkVideoEncoder::InitEncoder calls it after raising
     // them to minCodedExtent, before the DPB and the parameter sets are sized.
     virtual void CodedExtentChanged() {}
+
+    // Decides useDownsampledPictures from --downsampledPictures, the device feature,
+    // the profile's capability and the quality level's preference. Call after
+    // InitDeviceCapabilities(). Returns VK_ERROR_FEATURE_NOT_PRESENT when the pictures
+    // were requested and cannot be used.
+    VkResult ResolveDownsampledPictures(const VulkanDeviceContext* vkDevCtx);
+
+    // Decides useRateLimitedQpMap from --qpMapRateLimited, the map's source and type, the device
+    // feature and the profile's capability. Call after InitDeviceCapabilities(). Without the
+    // extension, or for a profile that does not report rate-limited delta maps, the maps stay
+    // exact; an explicit --qpMapRateLimited 1 then says so.
+    void ResolveRateLimitedQpMap(const VulkanDeviceContext* vkDevCtx);
+
+    // The NVIDIA AQ map library is requested and --downsampledPictures is not 0. When the
+    // session uses downsampled pictures the library reads their luma, and the encode reads the
+    // pictures in GENERAL (VK_KHR_unified_image_layouts); the device is created with that
+    // extension where it is reported.
+    bool AdaptiveQuantizationMayReadDownsampledPictures() const
+    {
+#ifdef NV_AQ_GPU_LIB_SUPPORTED
+        return ((spatialAQStrength >= -1.0f) || (temporalAQStrength >= -1.0f)) && (downsampledPictures != 0);
+#else
+        return false;
+#endif
+    }
+
+    // Resolves the auto --pictureRowColReplication into inputPictureRowColReplication and
+    // downsampledPictureRowColReplication from the implementation's edge replication
+    // capabilities. Call after ResolveDownsampledPictures().
+    void ResolvePictureEdgeReplication(const VulkanDeviceContext* vkDevCtx);
 
     // Returns the codec-specific profile identifier (must be set by InitProfileLevel first)
     virtual uint32_t GetCodecProfile() = 0;
