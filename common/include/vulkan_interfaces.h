@@ -19,3 +19,5 @@
 #define VK_ENABLE_BETA_EXTENSIONS 1
 #endif
 #include "vulkan/vulkan.h"
+// Extensions this project uses ahead of the Vulkan-Headers that carry them.
+#include "vulkan_video_encode_downsampled_pictures_nv.h"
