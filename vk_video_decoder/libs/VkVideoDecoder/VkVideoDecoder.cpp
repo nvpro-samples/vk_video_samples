@@ -697,14 +697,20 @@ int32_t VkVideoDecoder::StartVideoSequence(VkParserDetectedVideoFormat* pVideoFo
     imageSpecDpb.createInfo.mipLevels = 1;
     // VVS_DEBUG_PICTURE_MIP_LEVEL=<k>, for implementation tests of mipmapped video pictures: the decoded
     // pictures are level k of images whose level 0 is 2^k times the picture image's extent.
+    // VVS_DEBUG_PICTURE_MIP_TIGHT=1 adds 2^(k+1) - 2 to each even dimension of level 0: the largest
+    // level 0 whose level k under the VK_NV_ycbcr_image_mipmaps rule (halve, align down to 2, at
+    // least 2) is still the picture image's extent, where rounding each level up would give 2 more.
     if (const char* pictureMipLevel = getenv("VVS_DEBUG_PICTURE_MIP_LEVEL")) {
         const uint32_t level = (uint32_t)atoi(pictureMipLevel);
+        const bool tight = (level != 0) && (getenv("VVS_DEBUG_PICTURE_MIP_TIGHT") != nullptr);
+        const uint32_t pad = tight ? ((2u << level) - 2u) : 0u;
         imageSpecDpb.createInfo.mipLevels = level + 1;
-        imageSpecDpb.createInfo.extent.width  = imageExtent.width  << level;
-        imageSpecDpb.createInfo.extent.height = imageExtent.height << level;
-        std::cout << "[VVS_DEBUG_PICTURE_MIP_LEVEL] decoded pictures at level " << level << " of "
+        imageSpecDpb.createInfo.extent.width  = (imageExtent.width  << level) + (((imageExtent.width  & 1u) == 0) ? pad : 0u);
+        imageSpecDpb.createInfo.extent.height = (imageExtent.height << level) + (((imageExtent.height & 1u) == 0) ? pad : 0u);
+        std::cout << "[VVS_DEBUG_PICTURE_MIP_LEVEL] decoded pictures (" << imageExtent.width << " x " << imageExtent.height
+                  << ") at level " << level << " of "
                   << imageSpecDpb.createInfo.extent.width << " x " << imageSpecDpb.createInfo.extent.height
-                  << " images" << std::endl;
+                  << " images" << (tight ? " (tight)" : "") << std::endl;
     }
     imageSpecDpb.createInfo.samples = VK_SAMPLE_COUNT_1_BIT;
     imageSpecDpb.createInfo.tiling = VK_IMAGE_TILING_OPTIMAL;

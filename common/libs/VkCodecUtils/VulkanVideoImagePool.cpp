@@ -401,17 +401,23 @@ VkResult VulkanVideoImagePool::Configure(const VulkanDeviceContext*        vkDev
     // VVS_DEBUG_PICTURE_MIP_LEVEL=<k>, for implementation tests of mipmapped video pictures: the encode
     // input pictures are level k of images whose level 0 is 2^k times the pool's extent. The
     // downsampled-picture pool, DPB pools and linear or modifier images stay single-level.
+    // VVS_DEBUG_PICTURE_MIP_TIGHT=1 adds 2^(k+1) - 2 to each even dimension of level 0: the largest
+    // level 0 whose level k under the VK_NV_ycbcr_image_mipmaps rule (halve, align down to 2, at
+    // least 2) is still the pool's extent, where rounding each level up would give 2 more.
     if ((getenv("VVS_DEBUG_PICTURE_MIP_LEVEL") != nullptr) &&
         ((imageUsage & VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR) != 0) &&
         ((imageUsage & VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR) == 0) &&
         (m_downsampledPictureImageInfo.downsampleFactors == 0) && !useLinearImage &&
         (drmFormatModifier == 0) && !useImageArray) {
         const uint32_t level = (uint32_t)atoi(getenv("VVS_DEBUG_PICTURE_MIP_LEVEL"));
+        const bool tight = (level != 0) && (getenv("VVS_DEBUG_PICTURE_MIP_TIGHT") != nullptr);
+        const uint32_t pad = tight ? ((2u << level) - 2u) : 0u;
         m_imageCreateInfo.mipLevels = level + 1;
-        m_imageCreateInfo.extent.width  = maxImageExtent.width  << level;
-        m_imageCreateInfo.extent.height = maxImageExtent.height << level;
-        printf("[VVS_DEBUG_PICTURE_MIP_LEVEL] encode input pictures at level %u of %u x %u images\n", level,
-               m_imageCreateInfo.extent.width, m_imageCreateInfo.extent.height);
+        m_imageCreateInfo.extent.width  = (maxImageExtent.width  << level) + (((maxImageExtent.width  & 1u) == 0) ? pad : 0u);
+        m_imageCreateInfo.extent.height = (maxImageExtent.height << level) + (((maxImageExtent.height & 1u) == 0) ? pad : 0u);
+        printf("[VVS_DEBUG_PICTURE_MIP_LEVEL] encode input pictures (%u x %u) at level %u of %u x %u images%s\n",
+               maxImageExtent.width, maxImageExtent.height, level,
+               m_imageCreateInfo.extent.width, m_imageCreateInfo.extent.height, tight ? " (tight)" : "");
     }
     m_imageCreateInfo.arrayLayers = useImageArray ? numImages : 1;
     m_imageCreateInfo.samples = VK_SAMPLE_COUNT_1_BIT;
