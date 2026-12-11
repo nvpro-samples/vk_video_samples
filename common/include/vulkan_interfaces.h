@@ -21,3 +21,4 @@
 #include "vulkan/vulkan.h"
 // Extensions this project uses ahead of the Vulkan-Headers that carry them.
 #include "vulkan_video_encode_downsampled_pictures_nv.h"
+#include "vulkan_video_encode_rate_limited_quantization_map_nv.h"
