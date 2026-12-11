@@ -2306,6 +2306,15 @@ VkResult VulkanVideoEncoderExtImpl::InitVulkanDevice(
         VK_KHR_VIDEO_ENCODE_INTRA_REFRESH_EXTENSION_NAME,
         nullptr
     };
+    // Requested only for a device this library creates (OWN, ADOPT). The
+    // optional list above counts an extension as enabled whenever the physical
+    // device enumerates it; on an imported VkDevice (IMPORT) the enabled set is
+    // the embedder's and cannot be read back, so the library leaves this
+    // extension unused there.
+    static const char* const createdDeviceOptionalExtension[] = {
+        VK_NV_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_EXTENSION_NAME,
+        nullptr
+    };
 
     if (config.validate) {
         m_vkDevCtx.AddReqInstanceLayers(requiredInstanceLayers);
@@ -2314,6 +2323,9 @@ VkResult VulkanVideoEncoderExtImpl::InitVulkanDevice(
 
     m_vkDevCtx.AddReqDeviceExtensions(requiredDeviceExtension);
     m_vkDevCtx.AddOptDeviceExtensions(optionalDeviceExtension);
+    if (config.externalDevice == VK_NULL_HANDLE) {
+        m_vkDevCtx.AddOptDeviceExtensions(createdDeviceOptionalExtension);
+    }
 
     // Design 3.1 rule 1, and set BEFORE the dlopen InitVulkanDevice performs,
     // because a bring-up that fails AFTER LoadVk still owns the loader handle
@@ -2533,6 +2545,18 @@ VkResult VulkanVideoEncoderExtImpl::Initialize(
     // Delegate to the file-based path
     VkResult result = EncoderConfig::CreateCodecConfig(argc, argv, m_encoderConfig);
     if (result != VK_SUCCESS) return result;
+
+    // The command line can ask for device extensions beyond InitVulkanDevice's lists; request
+    // them as the demo and the command-line library path do. The NVIDIA AQ map library with
+    // downsampled pictures: the encode reads the pictures in GENERAL
+    // (EncoderConfig::ResolveDownsampledPictures).
+    if (m_encoderConfig->AdaptiveQuantizationMayReadDownsampledPictures()) {
+        static const char* const unifiedImageLayoutsExtension[] = {
+            VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME,
+            nullptr
+        };
+        m_vkDevCtx.AddOptDeviceExtensions(unifiedImageLayoutsExtension);
+    }
 
     result = InitVulkanDevice(videoCodecOperation,
         VkVideoEncoderConfig{
@@ -6702,6 +6726,7 @@ static void AddCapsProbeExtensions(VulkanDeviceContext& ctx)
         VK_KHR_VIDEO_ENCODE_AV1_EXTENSION_NAME,
         VK_KHR_VIDEO_ENCODE_QUANTIZATION_MAP_EXTENSION_NAME,
         VK_KHR_VIDEO_ENCODE_INTRA_REFRESH_EXTENSION_NAME,
+        VK_NV_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_EXTENSION_NAME,
         nullptr
     };
     ctx.AddReqDeviceExtensions(requiredDeviceExtension);

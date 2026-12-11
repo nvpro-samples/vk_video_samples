@@ -316,7 +316,8 @@ VkResult EncoderConfigAV1::InitDeviceCapabilities(const VulkanDeviceContext* vkD
                                                          av1EncodeCapabilities,
                                                          quantizationMapCapabilities,
                                                          av1QuantizationMapCapabilities,
-                                                         intraRefreshCapabilities);
+                                                         intraRefreshCapabilities,
+                                                         &downsampledPicturesCapabilities);
     if (result != VK_SUCCESS) {
         LOG_S_ERROR << "[" << __FILE__ << ":" << __LINE__ << "]: "
                   << "Could not get Video Encode Capabilities for AV1. VkResult: " << result
@@ -338,7 +339,8 @@ VkResult EncoderConfigAV1::InitDeviceCapabilities(const VulkanDeviceContext* vkD
     result = VulkanVideoCapabilities::GetPhysicalDeviceVideoEncodeQualityLevelProperties<VkVideoEncodeAV1QualityLevelPropertiesKHR, VK_STRUCTURE_TYPE_VIDEO_ENCODE_AV1_QUALITY_LEVEL_PROPERTIES_KHR>
                                                                                 (vkDevCtx, videoCoreProfile, qualityLevel,
                                                                                  qualityLevelProperties,
-                                                                                 av1QualityLevelProperties);
+                                                                                 av1QualityLevelProperties,
+                                                                                 &downsampledPicturesQualityLevelProperties);
     if (result != VK_SUCCESS) {
         LOG_S_ERROR << "[" << __FILE__ << ":" << __LINE__ << "]: "
                   << "Could not get Video Encode QualityLevel Properties for AV1. VkResult: " << result

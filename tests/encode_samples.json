@@ -570,7 +570,9 @@
         "30",
         "--numFrames",
         "90",
-        "--repeatInputFrames"
+        "--repeatInputFrames",
+        "--downsampledPictures",
+        "0"
       ],
       "description": "Ultra-low-latency (ULL) tuning, NVIDIA's tuning profile that supports downsampled pictures (encoded here without them), at CBR 300 kbps with a single-frame VBV (vbvBufferSize = one frame's budget), IDR every 30 frames and no B-frames, 90 frames (the 15-frame source repeated) so the rate control is under pressure and I-frames recur. rate_control_check measures every frame against its budget. max_frame_ratio 3.0 is set from the first hardware baseline; compare the summary with h264_ll_cbr_svbv.",
       "width": 352,
@@ -651,7 +653,9 @@
         "30",
         "--numFrames",
         "90",
-        "--repeatInputFrames"
+        "--repeatInputFrames",
+        "--downsampledPictures",
+        "0"
       ],
       "description": "Ultra-low-latency (ULL) tuning, NVIDIA's tuning profile that supports downsampled pictures (encoded here without them), at CBR 300 kbps with a single-frame VBV (vbvBufferSize = one frame's budget), IDR every 30 frames and no B-frames, 90 frames (the 15-frame source repeated) so the rate control is under pressure and I-frames recur. rate_control_check measures every frame against its budget. max_frame_ratio 3.0 is set from the first hardware baseline; compare the summary with h265_ll_cbr_svbv.",
       "width": 352,
@@ -732,7 +736,9 @@
         "30",
         "--numFrames",
         "90",
-        "--repeatInputFrames"
+        "--repeatInputFrames",
+        "--downsampledPictures",
+        "0"
       ],
       "description": "Ultra-low-latency (ULL) tuning, NVIDIA's tuning profile that supports downsampled pictures (encoded here without them), at CBR 300 kbps with a single-frame VBV (vbvBufferSize = one frame's budget), IDR every 30 frames and no B-frames, 90 frames (the 15-frame source repeated) so the rate control is under pressure and I-frames recur. rate_control_check measures every frame against its budget. max_frame_ratio 3.0 is set from the first hardware baseline; compare the summary with av1_ll_cbr_svbv.",
       "width": 352,

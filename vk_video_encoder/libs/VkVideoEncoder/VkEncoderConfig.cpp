@@ -19,6 +19,7 @@
 #include "VkVideoEncoder/VkEncoderConfigH265.h"
 #include "VkVideoEncoder/VkEncoderConfigAV1.h"
 #include "json/EncoderConfigJsonLoader.h"
+#include "VkVideoCore/VulkanVideoCapabilities.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -237,9 +238,11 @@ static void printHelp(VkVideoCodecOperationFlagBitsKHR codec)
                                                 the period to the device's preferred value.\n\
     --consecutiveBFrameCount        <integer> : Number of consecutive B frame count in a GOP \n\
     --nonReferencePFramePeriod      <integer> : Without B frames, make every Nth P frame of a GOP a non-reference picture (0: none) \n\
-    --pictureRowColReplication      <0|1|2>   : Padding of the input picture past its coded extent: 1 (default)\n\
-                                                replicates the last row and column into it, 2 one row and\n\
-                                                column, 0 leaves it\n\
+    --pictureRowColReplication      <auto|0|1|2> : Padding of the input and downsampled pictures past their coded extent: 1\n\
+                                                replicates the last row and column into it, 2 one row and column, 0 leaves it;\n\
+                                                auto (default) replicates where the implementation reports it reads the padding\n\
+                                                as it is in the image (VK_NV_video_encode_downsampled_pictures), and\n\
+                                                always without that extension\n\
     --temporalLayerCount            <integer> : Count of temporal layer \n\
     --closedGop                       none    : Close the Gop, default open\n\
     --qualityLevel                  <integer> : Select quality level \n\
@@ -255,6 +258,14 @@ static void printHelp(VkVideoCodecOperationFlagBitsKHR codec)
                                         (e.g., 5000000 for 5 Mbps, 15000000 for 15 Mbps)\n\
     --maxBitrate                    <integer> : Peak bitrate in bits/sec for cbr/vbr RC modes\n\
     --vbvBufferSize                 <integer> : Size in bits of the VBV / HRD buffer for cbr/vbr RC modes\n\
+    --downsampledPictures           <integer> : Supply 2x2 downsampled pictures to the encoder\n\
+                                        (VK_NV_video_encode_downsampled_pictures), for tuning\n\
+                                        profiles that use them (ultra-low-latency on some implementations).\n\
+                                        -1: when the profile supports and prefers them (default)\n\
+                                         0: never; 1: always, exit as unsupported if they cannot be used\n\
+    --downsampledReferenceSource    <implementation|none> : downsampled reference pictures that the\n\
+                                        implementation keeps with the DPB pictures (default;\n\
+                                        \"reconstruction\" is accepted for it), or none\n\
     --qpI                           <integer> : QP or QIndex (for AV1) used for I-frames when RC disabled\n\
     --qpP                           <integer> : QP or QIndex (for AV1) used for P-frames when RC disabled\n\
     --qpB                           <integer> : QP or QIndex (for AV1) used for B-frames when RC disabled\n\
@@ -717,9 +728,10 @@ int EncoderConfig::ParseArguments(int argc, const char *argv[])
                        (unsigned)consecutiveBFrameCount);
             }
         } else if (args[i] == "--pictureRowColReplication") {
-            uint32_t replication = 1;
-            if ((++i >= argc) || !parseUint(args[i], replication) || (replication > 2)) {
-                LOG_ERROR("invalid parameter for %s: expected 0, 1 or 2\n", args[i - 1].c_str());
+            uint32_t replication = 3;
+            if ((++i >= argc) ||
+                ((args[i] != "auto") && (!parseUint(args[i], replication) || (replication > 2)))) {
+                LOG_ERROR("invalid parameter for %s: expected auto, 0, 1 or 2\n", args[i - 1].c_str());
                 return -1;
             }
             enablePictureRowColReplication = replication;
@@ -795,6 +807,25 @@ int EncoderConfig::ParseArguments(int argc, const char *argv[])
             }
             if (!TuningModeFromName(args[i], tuningMode)) {
                 LOG_ERROR("Invalid tuningMode: %s\n", args[i].c_str());
+                return -1;
+            }
+        } else if (args[i] == "--downsampledReferenceSource") {
+            if (++i >= argc) {
+                LOG_ERROR("invalid parameter for %s\n", args[i-1].c_str());
+                return -1;
+            }
+            if ((args[i] == "implementation") || (args[i] == "reconstruction")) {
+                downsampledReferenceSourceRequest = VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV;
+            } else if (args[i] == "none") {
+                downsampledReferenceSourceRequest = VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_NONE_NV;
+            } else {
+                LOG_ERROR("Invalid parameter for %s: expected implementation or none\n", args[i - 1].c_str());
+                return -1;
+            }
+        } else if (args[i] == "--downsampledPictures") {
+            if ((++i >= argc) || !parseInt(args[i], downsampledPictures) ||
+                (downsampledPictures < -1) || (downsampledPictures > 1)) {
+                LOG_ERROR("Invalid parameter for %s: expected -1, 0 or 1\n", args[i - 1].c_str());
                 return -1;
             }
         } else if (args[i] == "--rateControlMode") {
@@ -1753,4 +1784,123 @@ void EncoderConfig::ApplyPreprocessFilterChromaSiting()
         chroma_loc_info_present_flag = 1;
         chroma_sample_loc_type       = 0;
     }
+}
+
+void EncoderConfig::ResolvePictureEdgeReplication(const VulkanDeviceContext* vkDevCtx)
+{
+    if (enablePictureRowColReplication != 3) {
+        inputPictureRowColReplication = enablePictureRowColReplication;
+        downsampledPictureRowColReplication = enablePictureRowColReplication;
+    } else if (!VulkanVideoCapabilities::IsVideoEncodeDownsampledPicturesSupported(vkDevCtx)) {
+        // No report of how the implementation reads the padding: replicate, as the core
+        // encodeInputPictureGranularity rules recommend.
+        inputPictureRowColReplication = 1;
+        downsampledPictureRowColReplication = 1;
+    } else {
+        const VkVideoEncodeDownsampledPicturesCapabilityFlagsNV flags = downsampledPicturesCapabilities.flags;
+        inputPictureRowColReplication =
+            ((flags & VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_ENCODE_INPUT_MARGIN_READ_BIT_NV) != 0) ? 1 : 0;
+        // The implementation produces the margin of the downsampled reference pictures it keeps;
+        // only the downsampled input pictures' margin is the application's.
+        downsampledPictureRowColReplication =
+            ((flags & VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_DOWNSAMPLED_MARGIN_READ_BIT_NV) != 0) ? 1 : 0;
+    }
+    if (verbose) {
+        LOG_INFO("Picture edge replication: input %u, downsampled %u (capability flags 0x%x)\n",
+                 inputPictureRowColReplication, downsampledPictureRowColReplication,
+                 downsampledPicturesCapabilities.flags);
+    }
+}
+
+// The encoder follows specification version 1 of VK_NV_video_encode_downsampled_pictures, whose
+// definitions come from the Vulkan headers or, while those do not carry the extension, from
+// vulkan_video_encode_downsampled_pictures_nv.h. Another revision can change what a structure
+// means without changing its name, so headers of another version stop the build here: revisit
+// the encoder and the local definitions when the extension is published.
+static_assert(VK_NV_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_SPEC_VERSION == 1,
+              "the encoder implements VK_NV_video_encode_downsampled_pictures specification version 1");
+
+VkResult EncoderConfig::ResolveDownsampledPictures(const VulkanDeviceContext* vkDevCtx)
+{
+    useDownsampledPictures = false;
+    downsampledReferenceSource = VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_NONE_NV;
+    if (downsampledPictures == 0) {
+        return VK_SUCCESS;
+    }
+
+    const bool featureSupported = VulkanVideoCapabilities::IsVideoEncodeDownsampledPicturesSupported(vkDevCtx);
+    const bool profileSupported = featureSupported &&
+        ((downsampledPicturesCapabilities.flags & VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_DOWNSAMPLED_INPUT_BIT_NV) != 0) &&
+        // The input compute filter produces 2x2 pictures, so the session's factors are 2x2 alone.
+        ((downsampledPicturesCapabilities.supportedDownsampleFactors & VK_VIDEO_ENCODE_DOWNSAMPLE_FACTOR_2X2_BIT_NV) != 0);
+    const bool preferred = profileSupported &&
+        (downsampledPicturesQualityLevelProperties.prefersDownsampledPictures == VK_TRUE);
+    // Below minEncodeInputCodedExtent the implementation never reads the pictures.
+    const bool aboveFloor =
+        (encodeWidth  >= downsampledPicturesCapabilities.minEncodeInputCodedExtent.width) &&
+        (encodeHeight >= downsampledPicturesCapabilities.minEncodeInputCodedExtent.height);
+
+    if (verbose) {
+        LOG_INFO("Downsampled pictures: feature %s, profile %s (flags 0x%x, reference sources 0x%x, "
+                 "min input %u x %u), quality level %u %s them (preferred reference source 0x%x)\n",
+                 featureSupported ? "supported" : "not supported",
+                 profileSupported ? "supported" : "not supported",
+                 downsampledPicturesCapabilities.flags,
+                 downsampledPicturesCapabilities.supportedReferenceSources,
+                 downsampledPicturesCapabilities.minEncodeInputCodedExtent.width,
+                 downsampledPicturesCapabilities.minEncodeInputCodedExtent.height,
+                 qualityLevel, preferred ? "prefers" : "does not prefer",
+                 downsampledPicturesQualityLevelProperties.preferredReferenceSource);
+    }
+
+    // The NVIDIA AQ map library reads the input filter's 2x2 subsampled output as a luma image.
+    // With downsampled pictures that output is the picture, and the library reads its luma plane:
+    // it reads the pictures of the frames around each frame while those frames are encoded, in
+    // GENERAL, the only layout its storage images allow, so the encode reads them in GENERAL as
+    // well, which needs unifiedImageLayoutsVideo.
+    const bool layoutsAllowAdaptiveQuantization = !AdaptiveQuantizationMayReadDownsampledPictures() ||
+                                                  VulkanVideoCapabilities::IsUnifiedImageLayoutsVideoSupported(vkDevCtx);
+
+    if (downsampledPictures == 1) {
+        if (!profileSupported) {
+            LOG_ERROR("Downsampled pictures requested, but %s\n",
+                      featureSupported ? "the video profile does not support them"
+                                       : "VK_NV_video_encode_downsampled_pictures is not available");
+            return VK_ERROR_FEATURE_NOT_PRESENT;
+        }
+        // The input compute filter is what produces the pictures.
+        if (!IsPreprocessComputeFilterEnabled()) {
+            LOG_ERROR("Downsampled pictures requested, but the input compute filter that "
+                      "produces them is disabled\n");
+            return VK_ERROR_FEATURE_NOT_PRESENT;
+        }
+        if (!layoutsAllowAdaptiveQuantization) {
+            LOG_ERROR("Downsampled pictures requested with the NVIDIA AQ map library, but the "
+                      "unifiedImageLayoutsVideo feature (VK_KHR_unified_image_layouts) is not "
+                      "available\n");
+            return VK_ERROR_FEATURE_NOT_PRESENT;
+        }
+        useDownsampledPictures = true;
+    } else {
+        useDownsampledPictures = IsPreprocessComputeFilterEnabled() && layoutsAllowAdaptiveQuantization &&
+                                 preferred && aboveFloor;
+        if (verbose && IsPreprocessComputeFilterEnabled() && preferred && aboveFloor &&
+            !layoutsAllowAdaptiveQuantization) {
+            LOG_INFO("Downsampled pictures not used: with the NVIDIA AQ map library they need "
+                     "the unifiedImageLayoutsVideo feature (VK_KHR_unified_image_layouts), "
+                     "which is not available\n");
+        }
+    }
+
+    // The requested source: the downsampled reference pictures the implementation keeps with the
+    // DPB pictures (IMPLEMENTATION), or none. The source is the same for every encode of the
+    // session, so the downsampled picture mode changes only where downsampled pictures start or
+    // stop, at a closed GOP (ChainDownsampledPictures).
+    if (useDownsampledPictures &&
+        ((downsampledPicturesCapabilities.supportedReferenceSources & downsampledReferenceSourceRequest) != 0) &&
+        (downsampledPicturesQualityLevelProperties.preferredReferenceSource !=
+         VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_NONE_NV)) {
+        downsampledReferenceSource = downsampledReferenceSourceRequest;
+    }
+    return VK_SUCCESS;
 }
