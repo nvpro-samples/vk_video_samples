@@ -1038,6 +1038,48 @@ VkResult VkImageResourceView::Create(const VulkanDeviceContext* vkDevCtx,
     return VK_SUCCESS;
 }
 
+VkResult VkImageResourceView::CreatePlaneView(const VulkanDeviceContext* vkDevCtx,
+                                              VkSharedBaseObj<VkImageResource>& imageResource,
+                                              const VkImageSubresourceRange& imageSubresourceRange,
+                                              VkImageUsageFlags usage,
+                                              VkSharedBaseObj<VkImageResourceView>& imageResourceView)
+{
+    const VkImageCreateInfo& imageCreateInfo = imageResource->GetImageCreateInfo();
+    const VkMpFormatInfo* mpInfo = YcbcrVkFormatInfo(imageCreateInfo.format);
+    if ((mpInfo == nullptr) || ((imageCreateInfo.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) == 0)) {
+        return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    }
+    const uint32_t numPlanes = mpInfo->planesLayout.numberOfExtraPlanes + 1;
+    uint32_t plane = 0;
+    while ((plane < numPlanes) && (imageSubresourceRange.aspectMask != (VkImageAspectFlags)(VK_IMAGE_ASPECT_PLANE_0_BIT << plane))) {
+        plane++;
+    }
+    if (plane == numPlanes) {
+        return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    }
+
+    VkImageViewUsageCreateInfo usageCreateInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO};
+    usageCreateInfo.usage = usage;
+    VkImageViewCreateInfo viewInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    viewInfo.pNext = &usageCreateInfo;
+    viewInfo.image = imageResource->GetImage();
+    viewInfo.viewType = (imageSubresourceRange.layerCount > 1) ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.format = mpInfo->vkPlaneFormat[plane];
+    viewInfo.components = { VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY,
+                            VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY };
+    viewInfo.subresourceRange = imageSubresourceRange;
+
+    VkImageView imageViews[4] = { VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE };
+    VkResult result = vkDevCtx->CreateImageView(vkDevCtx->getDevice(), &viewInfo, nullptr, &imageViews[0]);
+    if (result != VK_SUCCESS) {
+        return result;
+    }
+    VkImageSubresourceRange range = imageSubresourceRange;
+    imageResourceView = std::shared_ptr<VkImageResourceView>(new VkImageResourceView(vkDevCtx, imageResource,
+                                                1, 1, imageViews, range));
+    return VK_SUCCESS;
+}
+
 VkImageResourceView::~VkImageResourceView()
 {
     for (uint32_t imageViewIndx = 0; imageViewIndx < m_numViews; imageViewIndx++) {

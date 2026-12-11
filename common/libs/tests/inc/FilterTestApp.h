@@ -115,6 +115,14 @@ struct TestIOSlot {
     TilingMode      tiling{TilingMode::Optimal};
     uint32_t        width{1920};
     uint32_t        height{1080};
+
+    /// The picture's coded extent inside the image, as a video picture resource
+    /// carries it: the filter processes only this region, or writes an output up to it.
+    /// 0 means the whole image. Read by the subsampled-output cases.
+    uint32_t        codedWidth{0};
+    uint32_t        codedHeight{0};
+    uint32_t codedW() const { return codedWidth  ? codedWidth  : width;  }
+    uint32_t codedH() const { return codedHeight ? codedHeight : height; }
     
     /// Which pattern to fill an INPUT slot with. Only consulted for the RGBA
     /// family today; the YCbCr generators still synthesize from colour bars.
@@ -177,6 +185,30 @@ struct TestCaseConfig {
      * misleading.
      */
     bool                        expectReferenceMismatch{false};
+
+    /**
+     * @brief A case of the filter's 2x2 subsampled output (FilterTestApp::runSubsampledTest)
+     *
+     * inputs[0] is the picture (codedWidth/Height: its coded extent), outputs[0] the main
+     * output (codedWidth/Height: the extent the filter writes, which may extend past the
+     * input's coded extent to replicate its edges), outputs[1] the subsampled image
+     * (codedWidth/Height: the extent the filter writes it to). filterFlags selects the
+     * subsampled planes. With FLAG_ENABLE_CBCR_SUBSAMPLING the subsampled image has the
+     * main output's format; with only FLAG_ENABLE_Y_SUBSAMPLING it is the single-plane
+     * luma image of the NVIDIA AQ map library (R8 or R16 by the output's bit depth), and
+     * outputs[1].format is not used.
+     */
+    bool                        subsampledOutputTest{false};
+
+    /**
+     * @brief A subsampledOutputTest case of a Y'CbCr picture whose luma is also read alone
+     *
+     * The luma plane of the subsampled picture is read through a single-plane view of the
+     * plane (VkImageResourceView::CreatePlaneView), as the NVIDIA AQ map library reads it in a
+     * session that encodes with the picture, and compared with the picture's plane and
+     * with the Y-only output of the same filter (FilterTestApp::runSubsampledTest).
+     */
+    bool                        lumaViewTest{false};
 };
 
 /**
@@ -363,6 +395,69 @@ private:
     std::vector<uint8_t> generateReferenceOutput(const TestCaseConfig& config,
                                                  const std::vector<uint8_t>& inputData);
     
+    /// One image of a subsampled-output case, by VkFormat (the luma image of the NVIDIA AQ
+    /// map library has no TestFormat).
+    struct RawImage {
+        VkFormat                             format{VK_FORMAT_UNDEFINED};
+        uint32_t                             width{0};
+        uint32_t                             height{0};
+        VkSharedBaseObj<VkImageResource>     image;
+        VkSharedBaseObj<VkImageResourceView> view;
+    };
+
+    VkResult createRawImage(VkFormat format, uint32_t width, uint32_t height, RawImage& out);
+
+    /**
+     * @brief One dispatch of a filter with every output filled with a sentinel first
+     *
+     * Uploads |inBytes| (tightly packed planes) into |in|, fills |out| and |sub| (if
+     * any) with kSubsampledTestSentinel, records the filter for the given coded extents,
+     * and reads |out| and |sub| back tightly packed.
+     */
+    VkResult runFilterWithSentinel(VulkanFilterYuvCompute* filter,
+                                   const RawImage& in, const std::vector<uint8_t>& inBytes,
+                                   VkExtent2D inCoded,
+                                   const RawImage& out, VkExtent2D outCoded,
+                                   const RawImage* sub, VkExtent2D subCoded,
+                                   std::vector<uint8_t>& outBytes,
+                                   std::vector<uint8_t>* subBytes);
+
+    /**
+     * @brief Reads one plane of |image| through a single-plane storage view of it
+     *
+     * A compute dispatch loads every sample of the plane through
+     * VkImageResourceView::CreatePlaneView's view of |planeAspect| (r8 or r16, as the NVIDIA
+     * AQ map library declares its luma image) and stores it to a single-plane image of
+     * |planeFormat|, which is read back tightly packed. |image| is in
+     * VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, as runFilterWithSentinel leaves it.
+     */
+    VkResult readPlaneThroughView(const RawImage& image, VkImageAspectFlagBits planeAspect,
+                                  VkFormat planeFormat, uint32_t planeWidth, uint32_t planeHeight,
+                                  std::vector<uint8_t>& bytes);
+
+    /**
+     * @brief Runs a subsampledOutputTest case
+     *
+     * The filter runs twice on one pseudo-random picture: without the subsampled output,
+     * and with it. The main outputs must be byte-identical (the subsampled output changes
+     * nothing the filter writes to the main output, and the main output is written only up
+     * to its coded extent rounded up to whole chroma samples). The subsampled output is
+     * checked against a CPU model computed from the main output as read back: with
+     * FLAG_ENABLE_CBCR_SUBSAMPLING the mean of the 2x2 main-output samples each sample
+     * covers, clamped to the input's coded extent, rounded to a code of the format's bit
+     * depth; with Y alone the mean of the 2x2 main-output luma samples (the NVIDIA
+     * AQ map library). Every sample outside the extent each output is written to must keep
+     * the sentinel.
+     *
+     * With lumaViewTest the picture's luma plane is also read through a single-plane view
+     * (readPlaneThroughView) and must equal the plane byte for byte; and the filter runs a
+     * third time with Y alone: the luma read through the view must be within one code of
+     * the format's bit depth of the Y-only output wherever both are written, and, for an
+     * 8-bit picture whose main-output luma samples are codes copied from the input, equal
+     * to it wherever the mean of the four samples is not halfway between two codes.
+     */
+    TestResult runSubsampledTest(const TestCaseConfig& config);
+
     /**
      * @brief Calculate PSNR between two buffers
      */

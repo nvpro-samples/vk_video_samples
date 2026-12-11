@@ -79,12 +79,27 @@ standard set.
 | Set | Option | What it holds |
 |-----|--------|---------------|
 | Smoke | `--smoke` (the default) | One case per major category |
-| Standard | in `--all` | RGBA to YCbCr, YCbCr to RGBA, copy, clear, format conversion, linear tiling, multi-output, component order, edge cases |
+| Standard | in `--all` | RGBA to YCbCr, YCbCr to RGBA, copy, the 2x2 subsampled output, clear, format conversion, linear tiling, multi-output, component order, edge cases |
 | Regression | `--regression` | BT.2020 cases |
 | Production | `--production` | SD to 4K, full and limited range |
 | Color primaries | `--primaries` | BT.601, BT.709, BT.2020 |
 | Buffer I/O | in `--all` | A buffer input or output for RGBA to YCbCr, YCbCr to RGBA and the YCbCr copy |
 | Transfer | in `--all` | Pre- and post-transfer around the filter, and the transfer-only filter types |
+
+### The 2x2 subsampled output
+
+The Standard set's subsampled cases (TC045-TC049, TC052-TC059, TC134-TC145) write the 2x2
+subsampled output in the dispatch that writes the main output: Y only (the NVIDIA AQ map
+library's luma image), CbCr, and Y'CbCr pictures of the output format; YCBCRCOPY and
+RGBA2YCBCR; 8, 10 and 12 bits, 4:2:0, 4:2:2 and 4:4:4, 2 and 3 planes; 2x2 to 7680x4320 and
+odd extents; margins unwritten, one row and column, and to a granularity; and the picture's
+luma read alone through a single-plane view of its Y plane (TC141-TC145), as the NVIDIA AQ
+map library reads it with downsampled pictures. Each checks that the main output is
+byte-identical to the filter's without the subsampled output, every subsampled sample
+against a CPU model of the main output as read back, and that every sample outside the
+written extents is unchanged; the luma read through the view must equal the Y plane and be
+within one code of the Y-only output (equal to it at 8 bits wherever the mean of four codes
+is not halfway between two).
 
 ### Disabled cases
 

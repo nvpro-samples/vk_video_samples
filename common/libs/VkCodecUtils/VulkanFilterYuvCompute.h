@@ -630,7 +630,32 @@ public:
      * Each thread processes a **block of pixels** whose size depends on the ratio
      * between the dispatch resolution and each output's resolution.
      *
-     * ## With Y Subsampling Enabled (FLAG_ENABLE_Y_SUBSAMPLING)
+     * ## The 2x2 Subsampled Output
+     *
+     * Next to the main output the filter can write a second picture, subsampled by two in
+     * each dimension, in the same dispatch. FLAG_ENABLE_Y_SUBSAMPLING and
+     * FLAG_ENABLE_CBCR_SUBSAMPLING select its planes:
+     *
+     * | Selection | Subsampled image              | Bindings          | Users                     |
+     * |-----------|-------------------------------|-------------------|---------------------------|
+     * | Y         | single-plane luma, R8 or R16  | 9 (combined view) | NVIDIA AQ map library     |
+     * | CbCr      | Y'CbCr image, output's format | 10 (CbCr or Cb), 11 (Cr) | -                  |
+     * | Y + CbCr  | Y'CbCr image, output's format | 9, 10 (, 11)      | downsampled encode inputs |
+     *
+     * RecordCommandBuffer() takes the image as subsampledImageView; a Y'CbCr image is bound
+     * by plane (per-plane views), only the selected planes, and the others keep their
+     * contents.
+     *
+     * A reader that needs the luma alone of a Y'CbCr picture, as the NVIDIA AQ map library does
+     * in a session that also encodes with the picture, reads its Y plane through a
+     * single-plane view (VkImageResourceView::CreatePlaneView): an R8 or R16 view of
+     * VK_IMAGE_ASPECT_PLANE_0_BIT, which it binds as it binds the Y-only image. Both hold
+     * the mean of the same 2x2 main-output luma samples, rounded differently: the picture's
+     * luma is rounded to a code of the format's bit depth with round(), the Y-only luma is
+     * the mean as the luma image's store converts it (the implementation's UNORM
+     * conversion, at the 16-bit container's precision for a 10- or 12-bit format).
+     *
+     * ### Y only (the NVIDIA AQ map library)
      *
      * When the 2x2 subsampled Y output (binding 9) is enabled for Adaptive Quantization,
      * the dispatch grid is **always at half resolution** regardless of the main output format:
@@ -641,6 +666,8 @@ public:
      * ```
      *
      * This is because the subsampled Y output has the lowest resolution (always 2x2 subsampled).
+     * Each subsampled sample is the mean of the 2x2 main-output luma values before they are
+     * stored, stored at the luma image's own precision, at every block of the main output.
      *
      * **Thread processing for different main output formats:**
      *
@@ -659,7 +686,43 @@ public:
      * | RGBA2YCBCR  | ✗ NOT YET SUPPORTED  | Uses output chroma ratio (needs update)     |
      * | YCBCR2RGBA  | N/A                  | Output is RGBA, no Y subsampling needed     |
      *
-     * ## Without Y Subsampling (Standard Mode)
+     * ### CbCr selected: a Y'CbCr picture of the output format
+     *
+     * YCBCRCOPY and RGBA2YCBCR with a multi-planar output, image to image, with row and
+     * column replication. The subsampled picture is ceil(w/2) x ceil(h/2) of the input's
+     * coded extent (the picture the main output holds), with the output's format and
+     * chroma subsampling:
+     *
+     * - each sample is the mean of the 2x2 samples of the full-resolution picture it covers,
+     *   taken as the main output stores them (its samples read back from the output
+     *   format), rounded to a code of the format's bit depth, so a 10- or 12-bit sample in
+     *   a 16-bit container keeps its padding bits zero: the picture a separate dispatch
+     *   reducing the stored main output by a 2x2 box filter produces;
+     * - the full-resolution picture is clamped to the input's coded extent, luma by position
+     *   and chroma by chroma sample, so every sample past an odd edge, and every sample of a
+     *   margin, replicates the edge of the full-resolution picture;
+     * - the samples are written over the subsampled image resource's codedExtent, which
+     *   may exceed ceil(w/2) x ceil(h/2) to replicate the edges into a margin; the rest of
+     *   the image is not written.
+     *
+     * An invocation handles one chroma sample of the subsampled picture: the 2x2 output
+     * chroma samples ("units") it covers, i.e. a luma block of twice the output's chroma
+     * subsampling (4x4 for 4:2:0, 4x2 for 4:2:2, 2x2 for 4:4:4). It computes each unit as
+     * the plain filter does, writes the units inside the main output's extent to the main
+     * output, and writes the subsampled samples inside the subsampled extent:
+     *
+     * ```
+     * dispatchWidth  = max(ceil(outputWidth / (2 * chromaHorzRatio)),
+     *                      ceil(subsampledWidth / chromaHorzRatio))
+     * dispatchHeight = max(ceil(outputHeight / (2 * chromaVertRatio)),
+     *                      ceil(subsampledHeight / chromaVertRatio))
+     * ```
+     *
+     * The main output receives exactly what the filter writes without the subsampled
+     * output, so the two outputs have independent extents: each one's margin follows its
+     * own resource info.
+     *
+     * ## Without the Subsampled Output (Standard Mode)
      *
      * Without subsampled Y output, dispatch is based on the main output's chroma resolution:
      *
@@ -698,7 +761,9 @@ public:
          * @brief Enable 2x2 Y subsampling output (binding 9)
          *
          * When enabled, produces an additional output with 2x2 box-filtered luma values.
-         * Used for Adaptive Quantization (AQ) algorithms that need downsampled luma.
+         * Alone, the output is a single-plane luma image for the NVIDIA AQ map library
+         * algorithms that need downsampled luma; with FLAG_ENABLE_CBCR_SUBSAMPLING it is
+         * the luma plane of a subsampled Y'CbCr picture.
          *
          * **IMPORTANT: This affects the dispatch grid!**
          * When enabled, dispatch is ALWAYS at half resolution (width/2 × height/2),
@@ -743,6 +808,20 @@ public:
         /// The output is a buffer, laid out as FLAG_INPUT_BUFFER describes.
         FLAG_OUTPUT_BUFFER                      = (1 << 7),
 
+        /**
+         * @brief Enable 2x2 CbCr subsampling output (bindings 10, 11)
+         *
+         * The subsampled output is then a Y'CbCr image of the output's format, ceil(w/2) x
+         * ceil(h/2), whose chroma plane(s) this writes, and whose luma plane
+         * FLAG_ENABLE_Y_SUBSAMPLING adds: one dispatch writes the main output and a 2x2
+         * downsampled copy of it. Requires YCBCRCOPY or RGBA2YCBCR, a multi-planar image
+         * output and FLAG_ENABLE_ROW_COLUMN_REPLICATION_*; Init() fails with
+         * VK_ERROR_FORMAT_NOT_SUPPORTED otherwise.
+         *
+         * @see "Dispatch Grid Strategy" documentation above
+         */
+        FLAG_ENABLE_CBCR_SUBSAMPLING            = (1 << 11),
+
         // Transfer operation flags
         FLAG_PRE_TRANSFER_ENABLED               = (1 << 8),  ///< Enable pre-transfer stage
         FLAG_POST_TRANSFER_ENABLED              = (1 << 9),  ///< Enable post-transfer stage
@@ -764,7 +843,8 @@ public:
     // layer index on a 2D view.
     bool OutputDescriptorIsArray() const;
 
-    static constexpr uint32_t maxNumComputeDescr = 10;
+    // Bindings 0-11: input (0-3), output (4-7), uniform buffer (8), subsampled output (9-11).
+    static constexpr uint32_t maxNumComputeDescr = 12;
 
     static constexpr VkImageAspectFlags validPlaneAspects = VK_IMAGE_ASPECT_PLANE_0_BIT |
                                                             VK_IMAGE_ASPECT_PLANE_1_BIT |
@@ -872,6 +952,7 @@ public:
         , m_outputIsBuffer((filterFlags & FLAG_OUTPUT_BUFFER) != 0)
         , m_outputImageArray((filterFlags & FLAG_OUTPUT_IMAGE_ARRAY) != 0)
         , m_enableYSubsampling((filterFlags & FLAG_ENABLE_Y_SUBSAMPLING) != 0)
+        , m_enableCbCrSubsampling((filterFlags & FLAG_ENABLE_CBCR_SUBSAMPLING) != 0)
         , m_skipCompute((filterFlags & FLAG_SKIP_COMPUTE) != 0 ||
                         filterType == XFER_IMAGE_TO_BUFFER ||
                         filterType == XFER_BUFFER_TO_IMAGE ||
@@ -1350,6 +1431,30 @@ protected:
      */
     size_t InitRGBA2YCBCR(std::string& computeShader);
 
+    // FLAG_ENABLE_CBCR_SUBSAMPLING: the subsampled output is a Y'CbCr picture.
+    bool SubsampledOutputIsPicture() const { return m_enableCbCrSubsampling != 0; }
+
+    // The aspects of the subsampled Y'CbCr picture the shader writes.
+    VkImageAspectFlags SubsampledPictureAspects() const;
+
+    /**
+     * @brief Declares the planes of the subsampled Y'CbCr picture (bindings 9-11)
+     */
+    void GenSubsampledPictureDescriptors(std::stringstream& shaderStr) const;
+
+    /**
+     * @brief Generates main() for a filter with a subsampled Y'CbCr picture
+     *
+     * @param unitBody    GLSL statements computing one output chroma sample's luma block and
+     *                    chroma sample from `chromaPos` (the unit), as the plain filter
+     *                    computes them, into `unitY[]` (row-major) and `unitCbCr`
+     * @param lumaIsCode  The unit's luma values are already codes of the output format, so
+     *                    the main output stores them unchanged
+     * @param chromaIsCode The same for the unit's chroma
+     */
+    void GenSubsampledPictureMain(std::stringstream& shaderStr, const std::string& unitBody,
+                                  bool lumaIsCode, bool chromaIsCode) const;
+
     const FilterType                         m_filterType;
     VkFormat                                 m_inputFormat;
     VkFormat                                 m_outputFormat;
@@ -1391,6 +1496,7 @@ protected:
     uint32_t                                 m_outputIsBuffer : 1;
     uint32_t                                 m_outputImageArray : 1;   // FLAG_OUTPUT_IMAGE_ARRAY
     uint32_t                                 m_enableYSubsampling : 1; // Enable 2x2 Y subsampling output
+    uint32_t                                 m_enableCbCrSubsampling : 1; // FLAG_ENABLE_CBCR_SUBSAMPLING
     uint32_t                                 m_skipCompute : 1;        // Skip compute (transfer-only mode)
 
     struct PushConstants {
@@ -1416,6 +1522,9 @@ protected:
         uint32_t outYPitch;        // output buffer Y plane pitch
         uint32_t outCbPitch;       // output buffer Cb plane pitch
         uint32_t outCrPitch;       // output buffer Cr plane pitch
+        uint32_t subsampledLayer;  // subsampled Y'CbCr picture: image layer
+        uint32_t subsampledWidth;  // subsampled Y'CbCr picture: luma extent written
+        uint32_t subsampledHeight;
     };
 };
 

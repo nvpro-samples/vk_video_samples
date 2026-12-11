@@ -26,9 +26,12 @@
 #include <cmath>
 #include <cstring>
 #include <vector>
+#include <algorithm>
+#include <functional>
 
 #include "nvidia_utils/vulkan/ycbcrvkinfo.h"
 #include "VkCodecUtils/Helpers.h"  // For vk::DeviceUuidUtils
+#include "VkCodecUtils/VulkanShaderCompiler.h"
 
 namespace vkfilter_test {
 
@@ -625,6 +628,19 @@ TestResult FilterTestApp::runTest(const TestCaseConfig& config) {
     m_hostUploadedOptimal.clear();
 
     std::cout << "[Test] Running: " << config.name << std::endl;
+
+    if (config.subsampledOutputTest) {
+        TestResult subsampledResult = runSubsampledTest(config);
+        auto endTime = std::chrono::high_resolution_clock::now();
+        subsampledResult.executionTimeMs = std::chrono::duration<double, std::milli>(endTime - startTime).count();
+        if (!subsampledResult.passed && !subsampledResult.errorMessage.empty()) {
+            std::cout << "[SUBSAMPLED] " << config.name << ": " << subsampledResult.errorMessage << std::endl;
+        }
+        std::cout << "[Test] " << config.name << ": "
+                  << (subsampledResult.passed ? "PASSED" : (subsampledResult.unvalidated ? "UNVALIDATED" : "FAILED"))
+                  << " (" << subsampledResult.executionTimeMs << " ms)" << std::endl;
+        return subsampledResult;
+    }
     
     // Validate configuration
     if (config.inputs.empty()) {
@@ -2512,6 +2528,763 @@ double FilterTestApp::calculatePSNR16(const uint8_t* data1, const uint8_t* data2
 // =============================================================================
 // Standard Test Case Registration
 // =============================================================================
+
+// =============================================================================
+// The 2x2 subsampled output (subsampledOutputTest cases)
+// =============================================================================
+
+namespace {
+
+// A byte no filter output in these cases is expected to produce everywhere a sample
+// is not written: every sample outside an output's written extent must still hold it.
+constexpr uint8_t kSubsampledTestSentinel = 0xA5;
+
+// Tightly packed plane layout of an image of |format|, by VkFormat: the multi-planar
+// formats as calculatePlaneGeometry() lays them out, and the single-plane formats the
+// subsampled-output cases use (RGBA8, and R8/R16, the luma image of the NVIDIA
+// AQ map library).
+uint32_t rawPlaneGeometry(VkFormat format, uint32_t width, uint32_t height,
+                          PlaneBufferGeometry geometry[TransferResource::kMaxPlanes],
+                          uint32_t& bytesPerChannel) {
+    const VkMpFormatInfo* mpInfo = YcbcrVkFormatInfo(format);
+    if ((mpInfo == nullptr) || (mpInfo->planesLayout.numberOfExtraPlanes == 0)) {
+        uint32_t texelBytes = 4;
+        bytesPerChannel = 1;
+        if (format == VK_FORMAT_R8_UNORM) {
+            texelBytes = 1;
+        } else if (format == VK_FORMAT_R16_UNORM) {
+            texelBytes = 2;
+            bytesPerChannel = 2;
+        }
+        geometry[0] = {};
+        geometry[0].width = width;
+        geometry[0].height = height;
+        geometry[0].bytesPerPixel = texelBytes;
+        geometry[0].rowPitch = (VkDeviceSize)width * texelBytes;
+        geometry[0].size = geometry[0].rowPitch * height;
+        return 1;
+    }
+    const uint32_t numPlanes = mpInfo->planesLayout.numberOfExtraPlanes + 1;
+    bytesPerChannel = (GetBitsPerChannel(mpInfo->planesLayout) > 8) ? 2 : 1;
+    const uint32_t subX = 1u << mpInfo->planesLayout.secondaryPlaneSubsampledX;
+    const uint32_t subY = 1u << mpInfo->planesLayout.secondaryPlaneSubsampledY;
+    VkDeviceSize offset = 0;
+    for (uint32_t p = 0; p < numPlanes; p++) {
+        const uint32_t channels = ((p == 0) || (numPlanes == 3)) ? 1 : 2;
+        geometry[p] = {};
+        geometry[p].offset = offset;
+        geometry[p].width = (p == 0) ? width : (width / subX);
+        geometry[p].height = (p == 0) ? height : (height / subY);
+        geometry[p].bytesPerPixel = channels * bytesPerChannel;
+        geometry[p].rowPitch = (VkDeviceSize)geometry[p].width * geometry[p].bytesPerPixel;
+        geometry[p].size = geometry[p].rowPitch * geometry[p].height;
+        offset += geometry[p].size;
+    }
+    return numPlanes;
+}
+
+size_t rawImageSize(VkFormat format, uint32_t width, uint32_t height) {
+    PlaneBufferGeometry g[TransferResource::kMaxPlanes];
+    uint32_t bpc = 1;
+    const uint32_t n = rawPlaneGeometry(format, width, height, g, bpc);
+    size_t total = 0;
+    for (uint32_t p = 0; p < n; p++) {
+        total += (size_t)g[p].size;
+    }
+    return total;
+}
+
+uint32_t rawCopyRegions(VkFormat format, uint32_t width, uint32_t height, VkBufferImageCopy regions[3]) {
+    PlaneBufferGeometry g[TransferResource::kMaxPlanes];
+    uint32_t bpc = 1;
+    const uint32_t n = rawPlaneGeometry(format, width, height, g, bpc);
+    for (uint32_t p = 0; p < n; p++) {
+        regions[p] = {};
+        regions[p].bufferOffset = g[p].offset;
+        regions[p].bufferRowLength = g[p].width;
+        regions[p].bufferImageHeight = g[p].height;
+        regions[p].imageSubresource.aspectMask = (n == 1) ? (VkImageAspectFlags)VK_IMAGE_ASPECT_COLOR_BIT
+                                                          : (VkImageAspectFlags)(VK_IMAGE_ASPECT_PLANE_0_BIT << p);
+        regions[p].imageSubresource.layerCount = 1;
+        regions[p].imageExtent = { g[p].width, g[p].height, 1 };
+    }
+    return n;
+}
+
+uint32_t rawSample(const std::vector<uint8_t>& bytes, const PlaneBufferGeometry& g, uint32_t bpc,
+                   uint32_t x, uint32_t y, uint32_t channel) {
+    const size_t offset = (size_t)g.offset + (size_t)y * g.rowPitch + (size_t)x * g.bytesPerPixel +
+                          (size_t)channel * bpc;
+    return (bpc == 2) ? (uint32_t)(bytes[offset] | (bytes[offset + 1] << 8)) : bytes[offset];
+}
+
+// The pseudo-random picture of a case: every byte of an 8-bit format, and for a 10- or
+// 12-bit format MSB-aligned samples with zero padding bits, as Y'CbCr sources carry them.
+std::vector<uint8_t> randomPicture(VkFormat format, uint32_t width, uint32_t height, uint32_t seed) {
+    std::vector<uint8_t> bytes(rawImageSize(format, width, height));
+    uint32_t state = seed * 2654435761u + 12345u;
+    auto next = [&state]() {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        return state;
+    };
+    const VkMpFormatInfo* mpInfo = YcbcrVkFormatInfo(format);
+    const uint32_t bitDepth = (mpInfo != nullptr) ? GetBitsPerChannel(mpInfo->planesLayout) : 8;
+    if (bitDepth > 8) {
+        const uint16_t mask = (uint16_t)(0xFFFFu << (16u - bitDepth));
+        for (size_t i = 0; (i + 1) < bytes.size(); i += 2) {
+            const uint16_t v = (uint16_t)(next() >> 7) & mask;
+            bytes[i] = (uint8_t)(v & 0xFF);
+            bytes[i + 1] = (uint8_t)(v >> 8);
+        }
+    } else {
+        for (auto& b : bytes) {
+            b = (uint8_t)(next() >> 11);
+        }
+    }
+    return bytes;
+}
+
+}  // namespace
+
+VkResult FilterTestApp::createRawImage(VkFormat format, uint32_t width, uint32_t height, RawImage& out) {
+    out.format = format;
+    out.width = width;
+    out.height = height;
+    VkImageCreateInfo imageInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    imageInfo.imageType = VK_IMAGE_TYPE_2D;
+    imageInfo.format = format;
+    imageInfo.extent = {width, height, 1};
+    imageInfo.mipLevels = 1;
+    imageInfo.arrayLayers = 1;
+    imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+    imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+    imageInfo.usage = kTestImageUsage;
+    imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    const VkMpFormatInfo* mpInfo = YcbcrVkFormatInfo(format);
+    if ((mpInfo != nullptr) && (mpInfo->planesLayout.numberOfExtraPlanes > 0)) {
+        imageInfo.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
+    }
+    VkResult result = VkImageResource::Create(&m_vkDevCtx, &imageInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, out.image);
+    if (result != VK_SUCCESS) {
+        return result;
+    }
+    VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    return VkImageResourceView::Create(&m_vkDevCtx, out.image, range, VK_IMAGE_USAGE_STORAGE_BIT, out.view);
+}
+
+VkResult FilterTestApp::runFilterWithSentinel(VulkanFilterYuvCompute* filter,
+                                              const RawImage& in, const std::vector<uint8_t>& inBytes,
+                                              VkExtent2D inCoded,
+                                              const RawImage& out, VkExtent2D outCoded,
+                                              const RawImage* sub, VkExtent2D subCoded,
+                                              std::vector<uint8_t>& outBytes,
+                                              std::vector<uint8_t>* subBytes) {
+    const size_t outSize = rawImageSize(out.format, out.width, out.height);
+    const size_t subSize = (sub != nullptr) ? rawImageSize(sub->format, sub->width, sub->height) : 0;
+    VkSharedBaseObj<VkBufferResource> upload, sentinel, readOut, readSub;
+    VkResult result = createStagingBuffer(inBytes.size(), upload, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+    if (result == VK_SUCCESS) {
+        result = createStagingBuffer(std::max(outSize, subSize), sentinel, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+    }
+    if (result == VK_SUCCESS) {
+        result = createStagingBuffer(outSize, readOut, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+    }
+    if ((result == VK_SUCCESS) && (sub != nullptr)) {
+        result = createStagingBuffer(subSize, readSub, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+    }
+    if (result != VK_SUCCESS) {
+        return result;
+    }
+    VkDeviceSize maxSize = 0;
+    memcpy(upload->GetDataPtr(0, maxSize), inBytes.data(), inBytes.size());
+    memset(sentinel->GetDataPtr(0, maxSize), kSubsampledTestSentinel, std::max(outSize, subSize));
+
+    VkCommandBufferAllocateInfo allocInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    allocInfo.commandPool = m_commandPool;
+    allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    allocInfo.commandBufferCount = 1;
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    result = m_vkDevCtx.AllocateCommandBuffers(m_vkDevCtx.getDevice(), &allocInfo, &cmd);
+    if (result != VK_SUCCESS) {
+        return result;
+    }
+    VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    m_vkDevCtx.BeginCommandBuffer(cmd, &beginInfo);
+
+    const RawImage* images[3] = { &in, &out, sub };
+    const uint32_t numImages = (sub != nullptr) ? 3 : 2;
+    auto barrier = [&](VkImageLayout oldLayout, VkImageLayout newLayout,
+                       VkAccessFlags srcAccess, VkAccessFlags dstAccess,
+                       VkPipelineStageFlags srcStage, VkPipelineStageFlags dstStage) {
+        VkImageMemoryBarrier barriers[3];
+        for (uint32_t i = 0; i < numImages; i++) {
+            barriers[i] = VkImageMemoryBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+            barriers[i].srcAccessMask = srcAccess;
+            barriers[i].dstAccessMask = dstAccess;
+            barriers[i].oldLayout = oldLayout;
+            barriers[i].newLayout = newLayout;
+            barriers[i].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barriers[i].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barriers[i].image = images[i]->image->GetImage();
+            barriers[i].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        }
+        m_vkDevCtx.CmdPipelineBarrier(cmd, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, numImages, barriers);
+    };
+
+    barrier(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+    VkBufferImageCopy regions[3];
+    uint32_t n = rawCopyRegions(in.format, in.width, in.height, regions);
+    m_vkDevCtx.CmdCopyBufferToImage(cmd, upload->GetBuffer(), in.image->GetImage(),
+                                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, n, regions);
+    for (uint32_t i = 1; i < numImages; i++) {
+        n = rawCopyRegions(images[i]->format, images[i]->width, images[i]->height, regions);
+        m_vkDevCtx.CmdCopyBufferToImage(cmd, sentinel->GetBuffer(), images[i]->image->GetImage(),
+                                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, n, regions);
+    }
+    barrier(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+            VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+
+    VkVideoPictureResourceInfoKHR inInfo{VK_STRUCTURE_TYPE_VIDEO_PICTURE_RESOURCE_INFO_KHR};
+    inInfo.codedExtent = inCoded;
+    VkVideoPictureResourceInfoKHR outInfo{VK_STRUCTURE_TYPE_VIDEO_PICTURE_RESOURCE_INFO_KHR};
+    outInfo.codedExtent = outCoded;
+    VkVideoPictureResourceInfoKHR subInfo{VK_STRUCTURE_TYPE_VIDEO_PICTURE_RESOURCE_INFO_KHR};
+    subInfo.codedExtent = subCoded;
+    result = filter->RecordCommandBuffer(cmd, 0, in.view.get(), &inInfo, out.view.get(), &outInfo,
+                                         (sub != nullptr) ? sub->view.get() : nullptr,
+                                         (sub != nullptr) ? &subInfo : nullptr);
+
+    barrier(VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+    n = rawCopyRegions(out.format, out.width, out.height, regions);
+    m_vkDevCtx.CmdCopyImageToBuffer(cmd, out.image->GetImage(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                    readOut->GetBuffer(), n, regions);
+    if (sub != nullptr) {
+        n = rawCopyRegions(sub->format, sub->width, sub->height, regions);
+        m_vkDevCtx.CmdCopyImageToBuffer(cmd, sub->image->GetImage(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                        readSub->GetBuffer(), n, regions);
+    }
+    VkMemoryBarrier hostBarrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    hostBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    hostBarrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    m_vkDevCtx.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0,
+                                  1, &hostBarrier, 0, nullptr, 0, nullptr);
+    m_vkDevCtx.EndCommandBuffer(cmd);
+
+    if (result == VK_SUCCESS) {
+        VkFence fence = VK_NULL_HANDLE;
+        VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        m_vkDevCtx.CreateFence(m_vkDevCtx.getDevice(), &fenceInfo, nullptr, &fence);
+        VkSubmitInfo submitInfo{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        submitInfo.commandBufferCount = 1;
+        submitInfo.pCommandBuffers = &cmd;
+        result = m_vkDevCtx.QueueSubmit(m_vkDevCtx.GetComputeQueue(), 1, &submitInfo, fence);
+        if (result == VK_SUCCESS) {
+            result = m_vkDevCtx.WaitForFences(m_vkDevCtx.getDevice(), 1, &fence, VK_TRUE, UINT64_MAX);
+        }
+        m_vkDevCtx.DestroyFence(m_vkDevCtx.getDevice(), fence, nullptr);
+    }
+    m_vkDevCtx.FreeCommandBuffers(m_vkDevCtx.getDevice(), m_commandPool, 1, &cmd);
+    if (result != VK_SUCCESS) {
+        return result;
+    }
+
+    outBytes.resize(outSize);
+    memcpy(outBytes.data(), readOut->GetDataPtr(0, maxSize), outSize);
+    if (sub != nullptr) {
+        subBytes->resize(subSize);
+        memcpy(subBytes->data(), readSub->GetDataPtr(0, maxSize), subSize);
+    }
+    return VK_SUCCESS;
+}
+
+VkResult FilterTestApp::readPlaneThroughView(const RawImage& image, VkImageAspectFlagBits planeAspect,
+                                             VkFormat planeFormat, uint32_t planeWidth, uint32_t planeHeight,
+                                             std::vector<uint8_t>& bytes) {
+    const VkDevice device = m_vkDevCtx.getDevice();
+    VkSharedBaseObj<VkImageResource> imageResource = image.image;
+    VkSharedBaseObj<VkImageResourceView> planeView;
+    const VkImageSubresourceRange planeRange{(VkImageAspectFlags)planeAspect, 0, 1, 0, 1};
+    VkResult result = VkImageResourceView::CreatePlaneView(&m_vkDevCtx, imageResource, planeRange,
+                                                           VK_IMAGE_USAGE_STORAGE_BIT, planeView);
+    RawImage dst;
+    if (result == VK_SUCCESS) {
+        result = createRawImage(planeFormat, planeWidth, planeHeight, dst);
+    }
+    const size_t size = rawImageSize(planeFormat, planeWidth, planeHeight);
+    VkSharedBaseObj<VkBufferResource> readBack;
+    if (result == VK_SUCCESS) {
+        result = createStagingBuffer(size, readBack, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+    }
+    if (result != VK_SUCCESS) {
+        return result;
+    }
+
+    // The view is declared as the NVIDIA AQ map library declares its luma image.
+    const char* const qualifier = (planeFormat == VK_FORMAT_R16_UNORM) ? "r16" : "r8";
+    const std::string shader =
+        std::string("#version 450\n"
+                    "layout(local_size_x = 16, local_size_y = 16) in;\n"
+                    "layout(set = 0, binding = 0, ") + qualifier + ") uniform readonly image2D planeView;\n"
+                    "layout(set = 0, binding = 1, " + qualifier + ") uniform writeonly image2D planeCopy;\n"
+                    "void main()\n"
+                    "{\n"
+                    "    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);\n"
+                    "    if (any(greaterThanEqual(pos, imageSize(planeCopy)))) {\n"
+                    "        return;\n"
+                    "    }\n"
+                    "    imageStore(planeCopy, pos, imageLoad(planeView, pos));\n"
+                    "}\n";
+    VulkanShaderCompiler compiler;
+    VkShaderModule module = compiler.BuildGlslShader(shader.c_str(), shader.size(), VK_SHADER_STAGE_COMPUTE_BIT,
+                                                     &m_vkDevCtx);
+    if (module == VK_NULL_HANDLE) {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+
+    const VkDescriptorSetLayoutBinding bindings[2] = {
+        {0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
+    VkDescriptorSetLayoutCreateInfo setLayoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    setLayoutInfo.bindingCount = 2;
+    setLayoutInfo.pBindings = bindings;
+    VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
+    VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
+    VkDescriptorPool pool = VK_NULL_HANDLE;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    result = m_vkDevCtx.CreateDescriptorSetLayout(device, &setLayoutInfo, nullptr, &setLayout);
+    if (result == VK_SUCCESS) {
+        VkPipelineLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        layoutInfo.setLayoutCount = 1;
+        layoutInfo.pSetLayouts = &setLayout;
+        result = m_vkDevCtx.CreatePipelineLayout(device, &layoutInfo, nullptr, &pipelineLayout);
+    }
+    if (result == VK_SUCCESS) {
+        VkComputePipelineCreateInfo pipelineInfo{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        pipelineInfo.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        pipelineInfo.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        pipelineInfo.stage.module = module;
+        pipelineInfo.stage.pName = "main";
+        pipelineInfo.layout = pipelineLayout;
+        result = m_vkDevCtx.CreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline);
+    }
+    if (result == VK_SUCCESS) {
+        const VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2};
+        VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        poolInfo.maxSets = 1;
+        poolInfo.poolSizeCount = 1;
+        poolInfo.pPoolSizes = &poolSize;
+        result = m_vkDevCtx.CreateDescriptorPool(device, &poolInfo, nullptr, &pool);
+    }
+    if (result == VK_SUCCESS) {
+        VkDescriptorSetAllocateInfo setInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        setInfo.descriptorPool = pool;
+        setInfo.descriptorSetCount = 1;
+        setInfo.pSetLayouts = &setLayout;
+        result = m_vkDevCtx.AllocateDescriptorSets(device, &setInfo, &set);
+    }
+    if (result == VK_SUCCESS) {
+        const VkDescriptorImageInfo imageInfos[2] = {
+            {VK_NULL_HANDLE, planeView->GetImageView(), VK_IMAGE_LAYOUT_GENERAL},
+            {VK_NULL_HANDLE, dst.view->GetImageView(), VK_IMAGE_LAYOUT_GENERAL}};
+        VkWriteDescriptorSet writes[2];
+        for (uint32_t i = 0; i < 2; i++) {
+            writes[i] = VkWriteDescriptorSet{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            writes[i].dstSet = set;
+            writes[i].dstBinding = i;
+            writes[i].descriptorCount = 1;
+            writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+            writes[i].pImageInfo = &imageInfos[i];
+        }
+        m_vkDevCtx.UpdateDescriptorSets(device, 2, writes, 0, nullptr);
+
+        VkCommandBufferAllocateInfo allocInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        allocInfo.commandPool = m_commandPool;
+        allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        allocInfo.commandBufferCount = 1;
+        result = m_vkDevCtx.AllocateCommandBuffers(device, &allocInfo, &cmd);
+    }
+    if (result == VK_SUCCESS) {
+        VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        m_vkDevCtx.BeginCommandBuffer(cmd, &beginInfo);
+
+        // The picture, a multi-planar image that is not disjoint, changes layout as a whole.
+        VkImageMemoryBarrier barriers[2];
+        for (uint32_t i = 0; i < 2; i++) {
+            barriers[i] = VkImageMemoryBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+            barriers[i].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barriers[i].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barriers[i].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        }
+        barriers[0].srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        barriers[0].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        barriers[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        barriers[0].newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        barriers[0].image = image.image->GetImage();
+        barriers[1].srcAccessMask = 0;
+        barriers[1].dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        barriers[1].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        barriers[1].newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        barriers[1].image = dst.image->GetImage();
+        m_vkDevCtx.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
+                                      0, nullptr, 0, nullptr, 2, barriers);
+        m_vkDevCtx.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+        m_vkDevCtx.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0, 1, &set, 0, nullptr);
+        m_vkDevCtx.CmdDispatch(cmd, (planeWidth + 15) / 16, (planeHeight + 15) / 16, 1);
+
+        barriers[1].srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        barriers[1].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        barriers[1].oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        barriers[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        m_vkDevCtx.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                                      0, nullptr, 0, nullptr, 1, &barriers[1]);
+        VkBufferImageCopy regions[3];
+        const uint32_t n = rawCopyRegions(planeFormat, planeWidth, planeHeight, regions);
+        m_vkDevCtx.CmdCopyImageToBuffer(cmd, dst.image->GetImage(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                        readBack->GetBuffer(), n, regions);
+        VkMemoryBarrier hostBarrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        hostBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        hostBarrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+        m_vkDevCtx.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0,
+                                      1, &hostBarrier, 0, nullptr, 0, nullptr);
+        m_vkDevCtx.EndCommandBuffer(cmd);
+
+        VkFence fence = VK_NULL_HANDLE;
+        VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        result = m_vkDevCtx.CreateFence(device, &fenceInfo, nullptr, &fence);
+        if (result == VK_SUCCESS) {
+            VkSubmitInfo submitInfo{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+            submitInfo.commandBufferCount = 1;
+            submitInfo.pCommandBuffers = &cmd;
+            result = m_vkDevCtx.QueueSubmit(m_vkDevCtx.GetComputeQueue(), 1, &submitInfo, fence);
+            if (result == VK_SUCCESS) {
+                result = m_vkDevCtx.WaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX);
+            }
+            m_vkDevCtx.DestroyFence(device, fence, nullptr);
+        }
+        m_vkDevCtx.FreeCommandBuffers(device, m_commandPool, 1, &cmd);
+    }
+    if (pool != VK_NULL_HANDLE) {
+        m_vkDevCtx.DestroyDescriptorPool(device, pool, nullptr);
+    }
+    if (pipeline != VK_NULL_HANDLE) {
+        m_vkDevCtx.DestroyPipeline(device, pipeline, nullptr);
+    }
+    if (pipelineLayout != VK_NULL_HANDLE) {
+        m_vkDevCtx.DestroyPipelineLayout(device, pipelineLayout, nullptr);
+    }
+    if (setLayout != VK_NULL_HANDLE) {
+        m_vkDevCtx.DestroyDescriptorSetLayout(device, setLayout, nullptr);
+    }
+    m_vkDevCtx.DestroyShaderModule(device, module, nullptr);
+    if (result != VK_SUCCESS) {
+        return result;
+    }
+    VkDeviceSize maxSize = 0;
+    bytes.resize(size);
+    memcpy(bytes.data(), readBack->GetDataPtr(0, maxSize), size);
+    return VK_SUCCESS;
+}
+
+TestResult FilterTestApp::runSubsampledTest(const TestCaseConfig& config) {
+    TestResult result;
+    result.testName = config.name;
+    auto fail = [&result](const std::string& message) {
+        result.passed = false;
+        result.errorMessage = message;
+        return result;
+    };
+    if ((config.inputs.size() != 1) || (config.outputs.size() != 2)) {
+        return fail("A subsampled-output case has one input and two outputs");
+    }
+    const TestIOSlot& inSlot = config.inputs[0];
+    const TestIOSlot& outSlot = config.outputs[0];
+    const TestIOSlot& subSlot = config.outputs[1];
+    const bool picture = (config.filterFlags & VulkanFilterYuvCompute::FLAG_ENABLE_CBCR_SUBSAMPLING) != 0;
+    const bool withY = (config.filterFlags & VulkanFilterYuvCompute::FLAG_ENABLE_Y_SUBSAMPLING) != 0;
+
+    const VkFormat inFormat = toVkFormat(inSlot.format);
+    const VkFormat outFormat = toVkFormat(outSlot.format);
+    const VkMpFormatInfo* outMp = YcbcrVkFormatInfo(outFormat);
+    if ((outMp == nullptr) || (outMp->planesLayout.numberOfExtraPlanes == 0)) {
+        return fail("The main output of a subsampled-output case is a multi-planar Y'CbCr format");
+    }
+    const uint32_t outBitDepth = GetBitsPerChannel(outMp->planesLayout);
+    const VkFormat subFormat = picture ? outFormat
+                                       : ((outBitDepth > 8) ? VK_FORMAT_R16_UNORM : VK_FORMAT_R8_UNORM);
+    for (const auto& slot : {inSlot, outSlot}) {
+        if (!isFormatSupported(slot.format, ResourceType::Image, TilingMode::Optimal)) {
+            result.unvalidated = true;
+            return fail(std::string("Format not supported by this device: ") + testFormatName(slot.format));
+        }
+    }
+
+    RawImage inImage, outPlain, outWith, subImage;
+    if ((createRawImage(inFormat, inSlot.width, inSlot.height, inImage) != VK_SUCCESS) ||
+        (createRawImage(outFormat, outSlot.width, outSlot.height, outPlain) != VK_SUCCESS) ||
+        (createRawImage(outFormat, outSlot.width, outSlot.height, outWith) != VK_SUCCESS) ||
+        (createRawImage(subFormat, subSlot.width, subSlot.height, subImage) != VK_SUCCESS)) {
+        return fail("Failed to create the images");
+    }
+
+    VkSamplerYcbcrConversionCreateInfo ycbcrInfo{VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_CREATE_INFO};
+    ycbcrInfo.format = inFormat;
+    ycbcrInfo.ycbcrModel = config.ycbcrModel;
+    ycbcrInfo.ycbcrRange = config.ycbcrRange;
+    ycbcrInfo.xChromaOffset = VK_CHROMA_LOCATION_COSITED_EVEN;
+    ycbcrInfo.yChromaOffset = VK_CHROMA_LOCATION_COSITED_EVEN;
+    ycbcrInfo.chromaFilter = VK_FILTER_LINEAR;
+    const uint32_t subsampledFlags = VulkanFilterYuvCompute::FLAG_ENABLE_Y_SUBSAMPLING |
+                                     VulkanFilterYuvCompute::FLAG_ENABLE_CBCR_SUBSAMPLING;
+    VkSharedBaseObj<VulkanFilter> plainFilter, filter;
+    VkResult vkResult = VulkanFilterYuvCompute::Create(&m_vkDevCtx, m_vkDevCtx.GetComputeQueueFamilyIdx(), 0,
+                                                       config.filterType, 4, inFormat, outFormat,
+                                                       config.filterFlags & ~subsampledFlags,
+                                                       &ycbcrInfo, nullptr, nullptr, plainFilter);
+    if (vkResult == VK_SUCCESS) {
+        vkResult = VulkanFilterYuvCompute::Create(&m_vkDevCtx, m_vkDevCtx.GetComputeQueueFamilyIdx(), 0,
+                                                  config.filterType, 4, inFormat, outFormat, config.filterFlags,
+                                                  &ycbcrInfo, nullptr, nullptr, filter);
+    }
+    if (vkResult != VK_SUCCESS) {
+        return fail("Failed to create filter: " + std::to_string(vkResult));
+    }
+
+    const VkExtent2D inCoded{inSlot.codedW(), inSlot.codedH()};
+    const VkExtent2D outCoded{outSlot.codedW(), outSlot.codedH()};
+    const VkExtent2D subCoded{subSlot.codedW(), subSlot.codedH()};
+    const std::vector<uint8_t> inBytes = randomPicture(inFormat, inSlot.width, inSlot.height,
+                                                       (uint32_t)std::hash<std::string>()(config.name));
+    std::vector<uint8_t> plainBytes, mainBytes, subBytes;
+    vkResult = runFilterWithSentinel(static_cast<VulkanFilterYuvCompute*>(plainFilter.get()), inImage, inBytes, inCoded,
+                                     outPlain, outCoded, nullptr, {}, plainBytes, nullptr);
+    if (vkResult == VK_SUCCESS) {
+        vkResult = runFilterWithSentinel(static_cast<VulkanFilterYuvCompute*>(filter.get()), inImage, inBytes, inCoded,
+                                         outWith, outCoded, &subImage, subCoded, mainBytes, &subBytes);
+    }
+    if (vkResult != VK_SUCCESS) {
+        return fail("Failed to run the filter: " + std::to_string(vkResult));
+    }
+
+    // 1. The main output, written only up to its coded extent rounded up to whole chroma
+    //    samples, and the same with and without the subsampled output.
+    const uint32_t rx = 1u << outMp->planesLayout.secondaryPlaneSubsampledX;
+    const uint32_t ry = 1u << outMp->planesLayout.secondaryPlaneSubsampledY;
+    PlaneBufferGeometry mainGeom[TransferResource::kMaxPlanes];
+    uint32_t bpc = 1;
+    const uint32_t mainPlanes = rawPlaneGeometry(outFormat, outSlot.width, outSlot.height, mainGeom, bpc);
+    size_t mainWritten = 0;
+    for (uint32_t p = 0; p < mainPlanes; p++) {
+        const uint32_t chromaW = (outCoded.width + rx - 1) / rx;
+        const uint32_t chromaH = (outCoded.height + ry - 1) / ry;
+        const uint32_t writtenW = (p == 0) ? chromaW * rx : chromaW;
+        const uint32_t writtenH = (p == 0) ? chromaH * ry : chromaH;
+        const uint32_t channels = mainGeom[p].bytesPerPixel / bpc;
+        for (uint32_t y = 0; y < mainGeom[p].height; y++) {
+            for (uint32_t x = 0; x < mainGeom[p].width; x++) {
+                for (uint32_t c = 0; c < channels; c++) {
+                    const bool written = (x < writtenW) && (y < writtenH);
+                    const uint32_t sentinelValue = (bpc == 2) ? 0xA5A5u : 0xA5u;
+                    const uint32_t v = rawSample(plainBytes, mainGeom[p], bpc, x, y, c);
+                    if (!written && (v != sentinelValue)) {
+                        return fail("Main output (without the subsampled output) written outside its extent: plane " +
+                                    std::to_string(p) + " (" + std::to_string(x) + ", " + std::to_string(y) + ")");
+                    }
+                    mainWritten += written ? 1 : 0;
+                }
+            }
+        }
+    }
+    if (mainBytes != plainBytes) {
+        size_t first = 0;
+        while ((first < mainBytes.size()) && (mainBytes[first] == plainBytes[first])) {
+            first++;
+        }
+        return fail("The main output differs from the filter's without the subsampled output, first at byte " +
+                    std::to_string(first));
+    }
+
+    // 2. The subsampled output against the CPU model of the main output as read back.
+    PlaneBufferGeometry subGeom[TransferResource::kMaxPlanes];
+    uint32_t subBpc = 1;
+    const uint32_t subPlanes = rawPlaneGeometry(subFormat, subSlot.width, subSlot.height, subGeom, subBpc);
+    const uint32_t storageMax = (bpc == 2) ? 65535u : 255u;
+    const uint32_t codeStep = (bpc == 2) ? (1u << (16u - outBitDepth)) : 1u;
+    size_t samples = 0, exact = 0, margin = 0;
+    uint32_t maxDiff = 0;
+    for (uint32_t p = 0; p < subPlanes; p++) {
+        const bool lumaPlane = (p == 0);
+        const bool selected = !picture || (lumaPlane ? withY : true);
+        // Sample extents: the full-resolution picture's (clamp), and the written extent.
+        uint32_t clampW, clampH, writeW, writeH;
+        if (picture) {
+            clampW = lumaPlane ? inCoded.width  : (inCoded.width  + rx - 1) / rx;
+            clampH = lumaPlane ? inCoded.height : (inCoded.height + ry - 1) / ry;
+            writeW = lumaPlane ? subCoded.width  : (subCoded.width  + rx - 1) / rx;
+            writeH = lumaPlane ? subCoded.height : (subCoded.height + ry - 1) / ry;
+        } else {
+            // The NVIDIA AQ map library: one sample per 2x2 block of the main output.
+            clampW = mainGeom[0].width;
+            clampH = mainGeom[0].height;
+            writeW = (outCoded.width + 1) / 2;
+            writeH = (outCoded.height + 1) / 2;
+        }
+        const uint32_t channels = subGeom[p].bytesPerPixel / subBpc;
+        const uint32_t sentinelValue = (subBpc == 2) ? 0xA5A5u : 0xA5u;
+        for (uint32_t y = 0; y < subGeom[p].height; y++) {
+            for (uint32_t x = 0; x < subGeom[p].width; x++) {
+                for (uint32_t c = 0; c < channels; c++) {
+                    const uint32_t actual = rawSample(subBytes, subGeom[p], subBpc, x, y, c);
+                    if (!selected || (x >= writeW) || (y >= writeH)) {
+                        if (actual != sentinelValue) {
+                            return fail("Subsampled output written outside its extent or planes: plane " +
+                                        std::to_string(p) + " (" + std::to_string(x) + ", " + std::to_string(y) + ")");
+                        }
+                        continue;
+                    }
+                    // The four samples in the shader's order: (0,0), (1,0), (0,1), (1,1).
+                    float a[4];
+                    for (uint32_t d = 0; d < 4; d++) {
+                        const uint32_t sx = std::min(2 * x + (d & 1), clampW - 1);
+                        const uint32_t sy = std::min(2 * y + (d >> 1), clampH - 1);
+                        a[d] = (float)rawSample(mainBytes, mainGeom[p], bpc, sx, sy, c) / (float)storageMax;
+                    }
+                    uint32_t expected;
+                    uint32_t tolerance;
+                    if (picture) {
+                        const float mean = 0.25f * (((a[0] + a[1]) + a[2]) + a[3]);
+                        const float clamped = std::min(std::max(mean, 0.0f), 1.0f);
+                        const float code = std::nearbyint(clamped * (float)storageMax / (float)codeStep);
+                        expected = (uint32_t)code * codeStep;
+                        tolerance = codeStep;   // the shader's round() may break a tie the other way
+                    } else {
+                        const float mean = (((a[0] + a[1]) + a[2]) + a[3]) * 0.25f;
+                        expected = (uint32_t)std::nearbyint(mean * (float)storageMax);
+                        tolerance = 1;          // the image's own rounding
+                    }
+                    const uint32_t diff = (actual > expected) ? (actual - expected) : (expected - actual);
+                    samples++;
+                    exact += (diff == 0) ? 1 : 0;
+                    margin += (picture && ((x >= (clampW + 1) / 2) || (y >= (clampH + 1) / 2))) ? 1 : 0;
+                    maxDiff = std::max(maxDiff, diff);
+                    if (diff > tolerance) {
+                        return fail("Subsampled plane " + std::to_string(p) + " (" + std::to_string(x) + ", " +
+                                    std::to_string(y) + ") channel " + std::to_string(c) + ": got " +
+                                    std::to_string(actual) + ", expected " + std::to_string(expected));
+                    }
+                }
+            }
+        }
+    }
+    // 3. The picture's luma read alone, through a single-plane view of its Y plane, as
+    //    the NVIDIA AQ map library reads it in a session that encodes with the picture; and
+    //    against the Y-only output of the same filter.
+    std::string lumaViewSummary;
+    if (config.lumaViewTest) {
+        if (!picture || !withY) {
+            return fail("A luma-view case writes a Y'CbCr picture");
+        }
+        const VkFormat lumaFormat = (bpc == 2) ? VK_FORMAT_R16_UNORM : VK_FORMAT_R8_UNORM;
+        std::vector<uint8_t> viewBytes;
+        vkResult = readPlaneThroughView(subImage, VK_IMAGE_ASPECT_PLANE_0_BIT, lumaFormat,
+                                        subGeom[0].width, subGeom[0].height, viewBytes);
+        if (vkResult != VK_SUCCESS) {
+            return fail("Failed to read the luma plane through a plane view: " + std::to_string(vkResult));
+        }
+        if ((viewBytes.size() != subGeom[0].size) ||
+            (memcmp(viewBytes.data(), subBytes.data() + subGeom[0].offset, viewBytes.size()) != 0)) {
+            return fail("The luma read through the plane view differs from the picture's Y plane");
+        }
+
+        // The Y-only output, from the same input and main output extent.
+        const uint32_t yOnlyFlags = config.filterFlags & ~VulkanFilterYuvCompute::FLAG_ENABLE_CBCR_SUBSAMPLING;
+        VkSharedBaseObj<VulkanFilter> yOnlyFilter;
+        vkResult = VulkanFilterYuvCompute::Create(&m_vkDevCtx, m_vkDevCtx.GetComputeQueueFamilyIdx(), 0,
+                                                  config.filterType, 4, inFormat, outFormat, yOnlyFlags,
+                                                  &ycbcrInfo, nullptr, nullptr, yOnlyFilter);
+        if (vkResult != VK_SUCCESS) {
+            return fail("Failed to create the Y-only filter: " + std::to_string(vkResult));
+        }
+        const uint32_t lumaWidth = (((outSlot.width + 1) / 2) + 1) & ~1u;
+        const uint32_t lumaHeight = (((outSlot.height + 1) / 2) + 1) & ~1u;
+        const VkExtent2D lumaCoded{(outCoded.width + 1) / 2, (outCoded.height + 1) / 2};
+        RawImage yOnlyMain, yOnlyLuma;
+        if ((createRawImage(outFormat, outSlot.width, outSlot.height, yOnlyMain) != VK_SUCCESS) ||
+            (createRawImage(lumaFormat, lumaWidth, lumaHeight, yOnlyLuma) != VK_SUCCESS)) {
+            return fail("Failed to create the Y-only images");
+        }
+        std::vector<uint8_t> yOnlyMainBytes, yOnlyBytes;
+        vkResult = runFilterWithSentinel(static_cast<VulkanFilterYuvCompute*>(yOnlyFilter.get()), inImage, inBytes,
+                                         inCoded, yOnlyMain, outCoded, &yOnlyLuma, lumaCoded, yOnlyMainBytes,
+                                         &yOnlyBytes);
+        if (vkResult != VK_SUCCESS) {
+            return fail("Failed to run the Y-only filter: " + std::to_string(vkResult));
+        }
+        PlaneBufferGeometry lumaGeom[TransferResource::kMaxPlanes];
+        uint32_t lumaBpc = 1;
+        rawPlaneGeometry(lumaFormat, lumaWidth, lumaHeight, lumaGeom, lumaBpc);
+
+        // The main output's luma samples are codes of the picture's format when the filter
+        // copies them from an input of the same bit depth. At 8 bits the luma image then
+        // stores the codes' mean at the picture's own precision, and the two differ only
+        // where the mean lies halfway between two codes. A 16-bit container keeps the mean
+        // of 10- or 12-bit codes in quarter codes, which the picture rounds to codes.
+        const VkMpFormatInfo* inMp = YcbcrVkFormatInfo(inFormat);
+        const bool exactOffTies = (bpc == 1) && (config.filterType == VulkanFilterYuvCompute::YCBCRCOPY) &&
+                                  (inMp != nullptr) && (GetBitsPerChannel(inMp->planesLayout) == outBitDepth);
+        const uint32_t compareW = std::min(subCoded.width, lumaCoded.width);
+        const uint32_t compareH = std::min(subCoded.height, lumaCoded.height);
+        const uint32_t clampW = inCoded.width, clampH = inCoded.height;
+        size_t compared = 0, equal = 0, ties = 0, tiesEqual = 0;
+        uint32_t lumaMaxDiff = 0;
+        for (uint32_t y = 0; y < compareH; y++) {
+            for (uint32_t x = 0; x < compareW; x++) {
+                const uint32_t viewSample = rawSample(viewBytes, subGeom[0], subBpc, x, y, 0);
+                const uint32_t yOnly = rawSample(yOnlyBytes, lumaGeom[0], lumaBpc, x, y, 0);
+                const uint32_t diff = (viewSample > yOnly) ? (viewSample - yOnly) : (yOnly - viewSample);
+                uint32_t codeSum = 0;
+                for (uint32_t d = 0; d < 4; d++) {
+                    const uint32_t sx = std::min(2 * x + (d & 1), clampW - 1);
+                    const uint32_t sy = std::min(2 * y + (d >> 1), clampH - 1);
+                    codeSum += rawSample(mainBytes, mainGeom[0], bpc, sx, sy, 0) / codeStep;
+                }
+                const bool tie = (codeSum % 4) == 2;
+                compared++;
+                equal += (diff == 0) ? 1 : 0;
+                ties += tie ? 1 : 0;
+                tiesEqual += (tie && (diff == 0)) ? 1 : 0;
+                lumaMaxDiff = std::max(lumaMaxDiff, diff);
+                if ((diff > codeStep) || (exactOffTies && !tie && (diff != 0))) {
+                    return fail("Luma through the plane view (" + std::to_string(x) + ", " + std::to_string(y) +
+                                "): " + std::to_string(viewSample) + ", the Y-only output " + std::to_string(yOnly));
+                }
+            }
+        }
+        lumaViewSummary = "; luma through a plane view equal to the Y plane, against the Y-only output: " +
+                          std::to_string(compared) + " samples, " + std::to_string(equal) + " equal, " +
+                          std::to_string(ties) + " halfway between two codes (" + std::to_string(tiesEqual) +
+                          " of them equal), max diff " + std::to_string(lumaMaxDiff);
+    }
+
+    std::cout << "[SUBSAMPLED] " << config.name << ": main " << outCoded.width << "x" << outCoded.height
+              << " (" << mainWritten << " samples written, identical without the subsampled output), "
+              << (picture ? (withY ? "Y'CbCr" : "CbCr") : "Y (NVIDIA AQ map library)") << " "
+              << subCoded.width << "x" << subCoded.height << " of " << (inCoded.width + 1) / 2 << "x" << (inCoded.height + 1) / 2
+              << ": " << samples << " samples (" << margin << " in the margin), " << exact
+              << " equal to the model, max diff " << maxDiff << lumaViewSummary << std::endl;
+    result.passed = true;
+    return result;
+}
 
 void registerStandardTestCases(FilterTestApp& app) {
     auto tests = TestCases::getSmokeTests();
