@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <cstdlib>
 #include "VkVideoEncoder/VkEncoderConfig.h"
 #include "VkVideoEncoder/VkVideoEncoder.h"
 #include "VkCodecUtils/VulkanVideoDisplayQueue.h"
@@ -106,6 +107,14 @@ int main(int argc, const char* argv[])
             nullptr
         };
         vkDevCtxt.AddOptDeviceExtensions(unifiedImageLayoutsExtension);
+    }
+    // VVS_DEBUG_DRM_MODIFIER_LIST (VkImageResource) creates images with DRM format modifiers.
+    if (getenv("VVS_DEBUG_DRM_MODIFIER_LIST") != nullptr) {
+        static const char* const drmModifierDeviceExtension[] = {
+            VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME,
+            nullptr
+        };
+        vkDevCtxt.AddOptDeviceExtensions(drmModifierDeviceExtension);
     }
 
     /********** Start WSI instance extensions support *******************************************/

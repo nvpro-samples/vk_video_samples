@@ -15,6 +15,10 @@
 */
 
 #include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
 #include "VkCodecUtils/HelpersDispatchTable.h"
 #include "VkCodecUtils/Helpers.h"
 #include "VkCodecUtils/VulkanDeviceContext.h"
@@ -185,11 +189,209 @@ VkImageResource::~VkImageResource()
     Destroy();
 }
 
+// Debug switches for implementation tests of video picture layouts. Each names, by letters, the video
+// images it applies to: 'o' decode outputs that are not DPB pictures (the AV1 film-grain outputs
+// when the DPB and the output coincide), 'p' decode DPB pictures, 'e' encode DPB pictures.
+//   VVS_DEBUG_EXPORT_VIDEO=<letters>: the images are created exportable as OPAQUE_FD
+//     (VkExternalMemoryImageCreateInfo); their memory is allocated as usual.
+//   VVS_DEBUG_WIDEN_VIDEO=<letters>:<texels>: the images are <texels> wider.
+//   VVS_DEBUG_DRM_MODIFIER_LIST=<letters>:<modifier>[,<modifier>...]: the images are created with
+//     VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT and the modifier list (hexadecimal, in order of
+//     preference), and a format list of the image format and its plane formats.
+// Each switch prints one line per image it changes. EXPORT_VIDEO and DRM_MODIFIER_LIST apply only
+// where vkGetPhysicalDeviceImageFormatProperties2 reports the image supported with them (the
+// export exportable as OPAQUE_FD; of the modifiers, those the query accepts); otherwise the switch
+// prints one line and leaves the image as it is.
+static bool VideoImageSelected(const char* letters, const VkImageCreateInfo* pImageCreateInfo)
+{
+    const VkImageUsageFlags usage = pImageCreateInfo->usage;
+    for (const char* c = letters; (*c != '\0') && (*c != ':'); c++) {
+        if ((*c == 'o') && ((usage & VK_IMAGE_USAGE_VIDEO_DECODE_DST_BIT_KHR) != 0) &&
+            ((usage & VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR) == 0)) {
+            return true;
+        }
+        if ((*c == 'p') && ((usage & VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR) != 0)) {
+            return true;
+        }
+        if ((*c == 'e') && ((usage & VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR) != 0)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+struct DebugVideoImageInfo {
+    VkImageCreateInfo createInfo;
+    VkExternalMemoryImageCreateInfo external { VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO };
+    VkImageDrmFormatModifierListCreateInfoEXT modifierList { VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT };
+    VkImageFormatListCreateInfo formatList { VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO };
+    std::vector<uint64_t> modifiers;
+    VkFormat viewFormats[4] {};
+};
+
+// Whether the implementation supports *pCreateInfo with the structures in pQueryNext (in front of
+// the create info's own chain, which carries the video profile list) and, for an export, exportable
+// as handleType.
+static bool DebugVideoImageSupported(const VulkanDeviceContext* vkDevCtx, const VkImageCreateInfo* pCreateInfo,
+                                     const void* pQueryNext, VkExternalMemoryHandleTypeFlagBits handleType,
+                                     VkResult* pResult)
+{
+    VkPhysicalDeviceImageFormatInfo2 query { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2 };
+    query.pNext = pQueryNext;
+    query.format = pCreateInfo->format;
+    query.type = pCreateInfo->imageType;
+    query.tiling = pCreateInfo->tiling;
+    query.usage = pCreateInfo->usage;
+    query.flags = pCreateInfo->flags;
+    VkExternalImageFormatProperties external { VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES };
+    VkImageFormatProperties2 properties { VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2, &external };
+    *pResult = vkDevCtx->GetPhysicalDeviceImageFormatProperties2(vkDevCtx->getPhysicalDevice(), &query, &properties);
+    if (*pResult != VK_SUCCESS) {
+        return false;
+    }
+    return (handleType == 0) ||
+           ((external.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT) != 0);
+}
+
+// Applies the switches to *pImageCreateInfo; returns the create info to use. The structures of a
+// changed create info are never freed: VkImageResource keeps a copy of the create info.
+static const VkImageCreateInfo* ApplyDebugVideoImageSwitches(const VulkanDeviceContext* vkDevCtx,
+                                                             const VkImageCreateInfo* pImageCreateInfo)
+{
+    if ((getenv("VVS_DEBUG_EXPORT_VIDEO") == nullptr) && (getenv("VVS_DEBUG_WIDEN_VIDEO") == nullptr) &&
+        (getenv("VVS_DEBUG_DRM_MODIFIER_LIST") == nullptr)) {
+        return pImageCreateInfo;
+    }
+    DebugVideoImageInfo& info = *new DebugVideoImageInfo;
+    info.createInfo = *pImageCreateInfo;
+    bool changed = false;
+    if (const char* exportVideo = getenv("VVS_DEBUG_EXPORT_VIDEO")) {
+        if (VideoImageSelected(exportVideo, pImageCreateInfo)) {
+            VkPhysicalDeviceExternalImageFormatInfo externalQuery { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO };
+            externalQuery.pNext = info.createInfo.pNext;
+            externalQuery.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+            VkResult queryResult = VK_SUCCESS;
+            if (DebugVideoImageSupported(vkDevCtx, &info.createInfo, &externalQuery,
+                                         VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT, &queryResult)) {
+                info.external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+                info.external.pNext = info.createInfo.pNext;
+                info.createInfo.pNext = &info.external;
+                fprintf(stderr, "[VVS_DEBUG_EXPORT_VIDEO] usage 0x%x %ux%u: exportable as OPAQUE_FD\n",
+                        pImageCreateInfo->usage, pImageCreateInfo->extent.width, pImageCreateInfo->extent.height);
+                changed = true;
+            } else {
+                fprintf(stderr, "[VVS_DEBUG_EXPORT_VIDEO] usage 0x%x %ux%u: not supported exportable as OPAQUE_FD "
+                                "(vkGetPhysicalDeviceImageFormatProperties2: %d); the image is created as it is\n",
+                        pImageCreateInfo->usage, pImageCreateInfo->extent.width, pImageCreateInfo->extent.height,
+                        (int)queryResult);
+            }
+        }
+    }
+    if (const char* widen = getenv("VVS_DEBUG_WIDEN_VIDEO")) {
+        const char* texels = strchr(widen, ':');
+        if ((texels != nullptr) && VideoImageSelected(widen, pImageCreateInfo)) {
+            info.createInfo.extent.width += (uint32_t)atoi(texels + 1);
+            fprintf(stderr, "[VVS_DEBUG_WIDEN_VIDEO] usage 0x%x %ux%u: %u texels wide\n",
+                    pImageCreateInfo->usage, pImageCreateInfo->extent.width, pImageCreateInfo->extent.height,
+                    info.createInfo.extent.width);
+            changed = true;
+        }
+    }
+    if (const char* list = getenv("VVS_DEBUG_DRM_MODIFIER_LIST")) {
+        const char* modifiers = strchr(list, ':');
+        const bool modifiersEnabled =
+            (vkDevCtx->FindRequiredDeviceExtension(VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME) != nullptr);
+        if ((modifiers != nullptr) && VideoImageSelected(list, pImageCreateInfo) && !modifiersEnabled) {
+            fprintf(stderr, "[VVS_DEBUG_DRM_MODIFIER_LIST] usage 0x%x: %s is not enabled on this device; "
+                            "the image keeps its tiling\n",
+                    pImageCreateInfo->usage, VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME);
+        } else if ((modifiers != nullptr) && VideoImageSelected(list, pImageCreateInfo)) {
+            const bool mutableFormat = ((info.createInfo.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) != 0);
+            if (mutableFormat) {
+                // VUID-VkImageCreateInfo-tiling-02353
+                uint32_t count = 0;
+                info.viewFormats[count++] = info.createInfo.format;
+                const VkMpFormatInfo* mpInfo = YcbcrVkFormatInfo(info.createInfo.format);
+                if (mpInfo != nullptr) {
+                    const uint32_t planes = 1 + mpInfo->planesLayout.numberOfExtraPlanes;
+                    for (uint32_t p = 0; (p < planes) && (p < VK_MAX_NUM_IMAGE_PLANES_EXT) && (count < 4); p++) {
+                        if ((mpInfo->vkPlaneFormat[p] != VK_FORMAT_UNDEFINED) &&
+                            (mpInfo->vkPlaneFormat[p] != info.createInfo.format)) {
+                            info.viewFormats[count++] = mpInfo->vkPlaneFormat[p];
+                        }
+                    }
+                }
+                info.formatList.viewFormatCount = count;
+                info.formatList.pViewFormats = info.viewFormats;
+            }
+            // The query describes the image as it will be created: DRM-format-modifier tiling, the
+            // format list of a mutable-format image and, under EXPORT_VIDEO, the export, whose
+            // VkExternalMemoryImageCreateInfo heads the create info's chain and which the query
+            // names in VkPhysicalDeviceExternalImageFormatInfo instead.
+            const bool exported = (info.external.handleTypes != 0);
+            const void* queryChain = exported ? info.external.pNext : info.createInfo.pNext;
+            if (mutableFormat) {
+                info.formatList.pNext = queryChain;
+                queryChain = &info.formatList;
+            }
+            VkPhysicalDeviceExternalImageFormatInfo externalQuery { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO };
+            externalQuery.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+            if (exported) {
+                externalQuery.pNext = queryChain;
+                queryChain = &externalQuery;
+            }
+            VkPhysicalDeviceImageDrmFormatModifierInfoEXT modifierQuery { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT };
+            modifierQuery.pNext = queryChain;
+            modifierQuery.sharingMode = info.createInfo.sharingMode;
+            modifierQuery.queueFamilyIndexCount = info.createInfo.queueFamilyIndexCount;
+            modifierQuery.pQueueFamilyIndices = info.createInfo.pQueueFamilyIndices;
+            VkImageCreateInfo queryInfo = info.createInfo;
+            queryInfo.tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
+            uint32_t listed = 0;
+            VkResult queryResult = VK_SUCCESS;
+            for (const char* m = modifiers + 1; *m != '\0';) {
+                char* end = nullptr;
+                modifierQuery.drmFormatModifier = strtoull(m, &end, 16);
+                listed++;
+                if (DebugVideoImageSupported(vkDevCtx, &queryInfo, &modifierQuery,
+                                             exported ? VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT
+                                                      : (VkExternalMemoryHandleTypeFlagBits)0,
+                                             &queryResult)) {
+                    info.modifiers.push_back(modifierQuery.drmFormatModifier);
+                }
+                m = (*end == ',') ? (end + 1) : end;
+            }
+            if (info.modifiers.empty()) {
+                fprintf(stderr, "[VVS_DEBUG_DRM_MODIFIER_LIST] usage 0x%x %ux%u: none of the %u modifiers is "
+                                "supported (vkGetPhysicalDeviceImageFormatProperties2: %d); the image keeps its tiling\n",
+                        pImageCreateInfo->usage, pImageCreateInfo->extent.width, pImageCreateInfo->extent.height,
+                        listed, (int)queryResult);
+            } else {
+                if (mutableFormat) {
+                    info.formatList.pNext = info.createInfo.pNext;
+                    info.createInfo.pNext = &info.formatList;
+                }
+                info.modifierList.drmFormatModifierCount = (uint32_t)info.modifiers.size();
+                info.modifierList.pDrmFormatModifiers = info.modifiers.data();
+                info.modifierList.pNext = info.createInfo.pNext;
+                info.createInfo.pNext = &info.modifierList;
+                info.createInfo.tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
+                fprintf(stderr, "[VVS_DEBUG_DRM_MODIFIER_LIST] usage 0x%x %ux%u layers %u: %u of %u modifiers\n",
+                        pImageCreateInfo->usage, pImageCreateInfo->extent.width, pImageCreateInfo->extent.height,
+                        pImageCreateInfo->arrayLayers, info.modifierList.drmFormatModifierCount, listed);
+                changed = true;
+            }
+        }
+    }
+    return changed ? &info.createInfo : pImageCreateInfo;
+}
+
 VkResult VkImageResource::Create(const VulkanDeviceContext* vkDevCtx,
                                  const VkImageCreateInfo* pImageCreateInfo,
                                  VkMemoryPropertyFlags memoryPropertyFlags,
                                  VkSharedBaseObj<VkImageResource>& imageResource)
 {
+    pImageCreateInfo = ApplyDebugVideoImageSwitches(vkDevCtx, pImageCreateInfo);
     VkResult result = VK_ERROR_INITIALIZATION_FAILED;
 
     VkDevice device = vkDevCtx->getDevice();
@@ -199,8 +401,22 @@ VkResult VkImageResource::Create(const VulkanDeviceContext* vkDevCtx,
 
         result = vkDevCtx->CreateImage(device, pImageCreateInfo, nullptr, &image);
         if (result != VK_SUCCESS) {
+            if (getenv("VVS_DEBUG_DRM_MODIFIER_LIST") != nullptr) {
+                fprintf(stderr, "[VVS_DEBUG_DRM_MODIFIER_LIST] vkCreateImage: %d\n", (int)result);
+            }
             assert(!"CreateImage Failed!");
             break;
+        }
+        if ((pImageCreateInfo->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT) &&
+            (getenv("VVS_DEBUG_DRM_MODIFIER_LIST") != nullptr)) {
+            PFN_vkGetImageDrmFormatModifierPropertiesEXT getModifier =
+                (PFN_vkGetImageDrmFormatModifierPropertiesEXT)vkDevCtx->GetDeviceProcAddr(
+                    device, "vkGetImageDrmFormatModifierPropertiesEXT");
+            VkImageDrmFormatModifierPropertiesEXT modifier { VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_PROPERTIES_EXT };
+            const VkResult r = (getModifier != nullptr) ? getModifier(device, image, &modifier) : VK_ERROR_EXTENSION_NOT_PRESENT;
+            fprintf(stderr, "[VVS_DEBUG_DRM_MODIFIER_LIST] usage 0x%x: modifier 0x%llx (%d GOBs), result %d\n",
+                    pImageCreateInfo->usage, (unsigned long long)modifier.drmFormatModifier,
+                    1 << (int)(modifier.drmFormatModifier & 0xf), (int)r);
         }
 
         VkMemoryRequirements memoryRequirements = { };

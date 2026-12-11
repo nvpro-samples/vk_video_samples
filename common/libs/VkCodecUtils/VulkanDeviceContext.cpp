@@ -20,6 +20,7 @@
 
 #include <cassert>
 #include <assert.h>
+#include <cstdlib>
 #include <string.h>
 #include <array>
 #include <iostream>
@@ -1678,6 +1679,14 @@ VkResult VulkanDeviceContext::InitVulkanDecoderDevice(const char * pAppName,
     // Add the Vulkan video required device extensions
     AddReqDeviceExtensions(requiredDeviceExtension);
     AddOptDeviceExtensions(optinalDeviceExtension);
+    // VVS_DEBUG_DRM_MODIFIER_LIST (VkImageResource) creates images with DRM format modifiers.
+    if (getenv("VVS_DEBUG_DRM_MODIFIER_LIST") != nullptr) {
+        static const char* const drmModifierDeviceExtension[] = {
+            VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME,
+            nullptr
+        };
+        AddOptDeviceExtensions(drmModifierDeviceExtension);
+    }
 
     if (enableInlineSessionParameters) {
         AddReqDeviceExtension("VK_KHR_video_maintenance2");
