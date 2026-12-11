@@ -1822,6 +1822,12 @@ void EncoderConfig::ResolvePictureEdgeReplication(const VulkanDeviceContext* vkD
         // only the downsampled input pictures' margin is the application's.
         downsampledPictureRowColReplication =
             ((flags & VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITY_DOWNSAMPLED_MARGIN_READ_BIT_NV) != 0) ? 1 : 0;
+        // The NVIDIA AQ map library reads luma past the coded extent, up to the codec's alignment,
+        // from an image the filter writes with the blocks of the input picture: they reach that
+        // far only when the input picture's edges are replicated.
+        if (enableAQ) {
+            inputPictureRowColReplication = 1;
+        }
     }
     if (verbose) {
         LOG_INFO("Picture edge replication: input %u, downsampled %u (capability flags 0x%x)\n",
