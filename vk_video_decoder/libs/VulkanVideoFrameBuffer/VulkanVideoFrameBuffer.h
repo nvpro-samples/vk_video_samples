@@ -111,6 +111,8 @@ public:
         VkFormat      imageFormat;
         VkImageLayout currentImageLayout;
         uint32_t      baseArrayLayer;
+        // The image level the picture is (VVS_DEBUG_PICTURE_MIP_LEVEL).
+        uint32_t      baseMipLevel;
     };
 
     struct ImageSpec {

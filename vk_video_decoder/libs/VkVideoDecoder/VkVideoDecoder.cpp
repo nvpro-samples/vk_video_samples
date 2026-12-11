@@ -695,6 +695,17 @@ int32_t VkVideoDecoder::StartVideoSequence(VkParserDetectedVideoFormat* pVideoFo
     imageSpecDpb.createInfo.arrayLayers = m_useImageArray ? numDecodeSurfaces : 1;
     imageSpecDpb.createInfo.imageType = VK_IMAGE_TYPE_2D;
     imageSpecDpb.createInfo.mipLevels = 1;
+    // VVS_DEBUG_PICTURE_MIP_LEVEL=<k>, for implementation tests of mipmapped video pictures: the decoded
+    // pictures are level k of images whose level 0 is 2^k times the picture image's extent.
+    if (const char* pictureMipLevel = getenv("VVS_DEBUG_PICTURE_MIP_LEVEL")) {
+        const uint32_t level = (uint32_t)atoi(pictureMipLevel);
+        imageSpecDpb.createInfo.mipLevels = level + 1;
+        imageSpecDpb.createInfo.extent.width  = imageExtent.width  << level;
+        imageSpecDpb.createInfo.extent.height = imageExtent.height << level;
+        std::cout << "[VVS_DEBUG_PICTURE_MIP_LEVEL] decoded pictures at level " << level << " of "
+                  << imageSpecDpb.createInfo.extent.width << " x " << imageSpecDpb.createInfo.extent.height
+                  << " images" << std::endl;
+    }
     imageSpecDpb.createInfo.samples = VK_SAMPLE_COUNT_1_BIT;
     imageSpecDpb.createInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
     imageSpecDpb.createInfo.usage = dpbImageUsage;
@@ -726,6 +737,8 @@ int32_t VkVideoDecoder::StartVideoSequence(VkParserDetectedVideoFormat* pVideoFo
         VulkanVideoFrameBuffer::ImageSpec& imageSpecOut = imageSpecs[m_imageSpecsIndex.decodeOut];
         imageSpecOut.createInfo = imageSpecDpb.createInfo;
         imageSpecOut.createInfo.format = outImageFormat;
+        imageSpecOut.createInfo.mipLevels = 1;
+        imageSpecOut.createInfo.extent = imageExtent;
         imageSpecOut.createInfo.arrayLayers = 1;
         // Linear only when the device reports linear decode output for the profile (see the
         // linear output setup above, film-grain profiles included); otherwise a transfer copies
@@ -774,6 +787,8 @@ int32_t VkVideoDecoder::StartVideoSequence(VkParserDetectedVideoFormat* pVideoFo
         VulkanVideoFrameBuffer::ImageSpec& imageSpecFilter = imageSpecs[filterOutImageSpecsIndex];
         imageSpecFilter.createInfo = imageSpecDpb.createInfo;
         imageSpecFilter.createInfo.format = outImageFormat;
+        imageSpecFilter.createInfo.mipLevels = 1;
+        imageSpecFilter.createInfo.extent = imageExtent;
         imageSpecFilter.createInfo.arrayLayers = 1;
 
         if (m_enableDecodeComputeFilter == VK_TRUE) {
@@ -1113,11 +1128,11 @@ int VkVideoDecoder::CopyOptimalToLinearImage(VkCommandBuffer& commandBuffer,
     copyRegion[0].extent.height = displayHeight;
     copyRegion[0].extent.depth = 1;
     copyRegion[0].srcSubresource.aspectMask = VK_IMAGE_ASPECT_PLANE_0_BIT;
-    copyRegion[0].srcSubresource.mipLevel = 0;
+    copyRegion[0].srcSubresource.mipLevel = srcPictureResourceInfo.baseMipLevel;
     copyRegion[0].srcSubresource.baseArrayLayer = srcPictureResourceInfo.baseArrayLayer;
     copyRegion[0].srcSubresource.layerCount = 1;
     copyRegion[0].dstSubresource.aspectMask = VK_IMAGE_ASPECT_PLANE_0_BIT;
-    copyRegion[0].dstSubresource.mipLevel = 0;
+    copyRegion[0].dstSubresource.mipLevel = dstPictureResourceInfo.baseMipLevel;
     copyRegion[0].dstSubresource.baseArrayLayer = dstPictureResourceInfo.baseArrayLayer;
     copyRegion[0].dstSubresource.layerCount = 1;
 
@@ -1136,11 +1151,11 @@ int VkVideoDecoder::CopyOptimalToLinearImage(VkCommandBuffer& commandBuffer,
     }
     copyRegion[1].extent.depth = 1;
     copyRegion[1].srcSubresource.aspectMask = VK_IMAGE_ASPECT_PLANE_1_BIT;
-    copyRegion[1].srcSubresource.mipLevel = 0;
+    copyRegion[1].srcSubresource.mipLevel = srcPictureResourceInfo.baseMipLevel;
     copyRegion[1].srcSubresource.baseArrayLayer = srcPictureResourceInfo.baseArrayLayer;
     copyRegion[1].srcSubresource.layerCount = 1;
     copyRegion[1].dstSubresource.aspectMask = VK_IMAGE_ASPECT_PLANE_1_BIT;
-    copyRegion[1].dstSubresource.mipLevel = 0;
+    copyRegion[1].dstSubresource.mipLevel = dstPictureResourceInfo.baseMipLevel;
     copyRegion[1].dstSubresource.baseArrayLayer = dstPictureResourceInfo.baseArrayLayer;
     copyRegion[1].dstSubresource.layerCount = 1;
 
@@ -1304,7 +1319,7 @@ int VkVideoDecoder::DecodePictureWithParameters(VkParserPerFrameDecodeParameters
             {
                 // VkImageSubresourceRange   subresourceRange
                 VK_IMAGE_ASPECT_COLOR_BIT, // VkImageAspectFlags aspectMask
-                0, // uint32_t           baseMipLevel
+                0, // uint32_t           baseMipLevel, set per picture below
                 1, // uint32_t           levelCount
                 baseArrayLayer, // uint32_t           baseArrayLayer
                 1, // uint32_t           layerCount;
@@ -1341,6 +1356,7 @@ int VkVideoDecoder::DecodePictureWithParameters(VkParserPerFrameDecodeParameters
         imageBarriers[numDpbBarriers].oldLayout = dpbSetupPictureResourceInfo.currentImageLayout;
         imageBarriers[numDpbBarriers].newLayout = VK_IMAGE_LAYOUT_VIDEO_DECODE_DPB_KHR;
         imageBarriers[numDpbBarriers].image = dpbSetupPictureResourceInfo.image;
+        imageBarriers[numDpbBarriers].subresourceRange.baseMipLevel = dpbSetupPictureResourceInfo.baseMipLevel;
         imageBarriers[numDpbBarriers].dstAccessMask = VK_ACCESS_2_VIDEO_DECODE_WRITE_BIT_KHR;
         assert(imageBarriers[numDpbBarriers].image);
         numDpbBarriers++;
@@ -1390,6 +1406,7 @@ int VkVideoDecoder::DecodePictureWithParameters(VkParserPerFrameDecodeParameters
             imageBarriers[numDpbBarriers].oldLayout = pOutputPictureResourceInfo->currentImageLayout;
             imageBarriers[numDpbBarriers].newLayout = VK_IMAGE_LAYOUT_VIDEO_DECODE_DST_KHR;
             imageBarriers[numDpbBarriers].image = pOutputPictureResourceInfo->image;
+            imageBarriers[numDpbBarriers].subresourceRange.baseMipLevel = pOutputPictureResourceInfo->baseMipLevel;
             imageBarriers[numDpbBarriers].dstAccessMask = VK_ACCESS_2_VIDEO_DECODE_WRITE_BIT_KHR;
             assert(imageBarriers[numDpbBarriers].image);
             numDpbBarriers++;
@@ -1474,6 +1491,7 @@ int VkVideoDecoder::DecodePictureWithParameters(VkParserPerFrameDecodeParameters
                 imageBarriers[numDpbBarriers].oldLayout = pictureResourcesInfo[resId].currentImageLayout;
                 imageBarriers[numDpbBarriers].newLayout = VK_IMAGE_LAYOUT_VIDEO_DECODE_DPB_KHR;
                 imageBarriers[numDpbBarriers].image = pictureResourcesInfo[resId].image;
+                imageBarriers[numDpbBarriers].subresourceRange.baseMipLevel = pictureResourcesInfo[resId].baseMipLevel;
                 assert(imageBarriers[numDpbBarriers].image);
                 numDpbBarriers++;
             }
@@ -1997,7 +2015,7 @@ int VkVideoDecoder::DecodePictureWithParameters(VkParserPerFrameDecodeParameters
             filterOutBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             filterOutBarrier.image = pFrameFilterOutResourceInfo->image;
             filterOutBarrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-            filterOutBarrier.subresourceRange.baseMipLevel = 0;
+            filterOutBarrier.subresourceRange.baseMipLevel = pFrameFilterOutResourceInfo->baseMipLevel;
             filterOutBarrier.subresourceRange.levelCount = 1;
             filterOutBarrier.subresourceRange.baseArrayLayer = 0;
             filterOutBarrier.subresourceRange.layerCount = 1;
@@ -2022,6 +2040,7 @@ int VkVideoDecoder::DecodePictureWithParameters(VkParserPerFrameDecodeParameters
         // own layout tracking -- which still believes the layer is in VIDEO_DECODE_DPB_KHR --
         // stays true and later frames can keep referencing the layer without a transition.
         const uint32_t inLayer = inputImageView->GetImageSubresourceRange().baseArrayLayer;
+        const uint32_t inLevel = inputImageView->GetImageSubresourceRange().baseMipLevel;
         const VkImage  inImage = inputImageView->GetImageResource()->GetImage();
         {
             VkImageMemoryBarrier2 inB{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
@@ -2034,7 +2053,7 @@ int VkVideoDecoder::DecodePictureWithParameters(VkParserPerFrameDecodeParameters
             inB.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             inB.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             inB.image = inImage;
-            inB.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, inLayer, 1 };
+            inB.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, inLevel, 1, inLayer, 1 };
             VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
             di.imageMemoryBarrierCount = 1;
             di.pImageMemoryBarriers = &inB;
@@ -2064,7 +2083,7 @@ int VkVideoDecoder::DecodePictureWithParameters(VkParserPerFrameDecodeParameters
             outB.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             outB.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             outB.image = inImage;
-            outB.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, inLayer, 1 };
+            outB.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, inLevel, 1, inLayer, 1 };
             VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
             di.imageMemoryBarrierCount = 1;
             di.pImageMemoryBarriers = &outB;
@@ -2084,7 +2103,7 @@ int VkVideoDecoder::DecodePictureWithParameters(VkParserPerFrameDecodeParameters
             imgBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             imgBarrier.image = outputImageView->GetImageResource()->GetImage();
             imgBarrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-            imgBarrier.subresourceRange.baseMipLevel = 0;
+            imgBarrier.subresourceRange.baseMipLevel = outputImageView->GetImageSubresourceRange().baseMipLevel;
             imgBarrier.subresourceRange.levelCount = 1;
             imgBarrier.subresourceRange.baseArrayLayer = 0;
             imgBarrier.subresourceRange.layerCount = 1;

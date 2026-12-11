@@ -3985,7 +3985,7 @@ VkResult VulkanFilterYuvCompute::RecordCommandBuffer(VkCommandBuffer cmdBuf,
         imgBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         imgBarrier.image = outImageView->GetImageResource()->GetImage();
         imgBarrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        imgBarrier.subresourceRange.baseMipLevel = 0;
+        imgBarrier.subresourceRange.baseMipLevel = outImageView->GetImageSubresourceRange().baseMipLevel;
         imgBarrier.subresourceRange.levelCount = 1;
         imgBarrier.subresourceRange.baseArrayLayer = 0;
         imgBarrier.subresourceRange.layerCount = 1;
@@ -3994,6 +3994,7 @@ VkResult VulkanFilterYuvCompute::RecordCommandBuffer(VkCommandBuffer cmdBuf,
         uint32_t numBarriers = 1;
         if (SubsampledOutputIsPicture()) {
             imgBarriers[1].image = subsampledImageView->GetImageResource()->GetImage();
+            imgBarriers[1].subresourceRange.baseMipLevel = subsampledImageView->GetImageSubresourceRange().baseMipLevel;
             numBarriers = 2;
         }
         VkDependencyInfo depInfo{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
