@@ -1123,7 +1123,8 @@ public:
     // 1: replicate the last row and column to the padding area;
     // 2: replicate only one row and one column to the padding area;
     // 3: (default) auto: 1 where the implementation reads the padding area as it is in the
-    //    image, 0 where it replicates the edges itself (ResolvePictureEdgeReplication()).
+    //    image, 0 where it replicates the edges itself; the input picture's 1 with the NVIDIA
+    //    AQ map library, which reads its padding area too (ResolvePictureEdgeReplication()).
     uint32_t enablePictureRowColReplication : 2;
     // The resolved modes (0, 1 or 2) for the encode input picture and the downsampled pictures.
     uint32_t inputPictureRowColReplication : 2;

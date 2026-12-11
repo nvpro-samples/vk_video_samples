@@ -6266,6 +6266,14 @@ VkResult VkVideoEncoder::AcquireDownsampledInputPicture(VkCommandBuffer cmdBuf,
             std::min(vk::alignedSize(pDownsampledPictureInfo->codedExtent.width,  2u), imageExtent.width),
             std::min(vk::alignedSize(pDownsampledPictureInfo->codedExtent.height, 2u), imageExtent.height) };
     }
+    // The NVIDIA AQ map library reads the luma over m_aqLumaExtent, past the coded extent,
+    // whatever the implementation reads there: the filter writes all of it, replicating the
+    // edge, as it writes the library's own luma image without downsampled pictures.
+    if (m_aqReadsDownsampledPictures) {
+        filterOutputInfo.codedExtent = {
+            std::min(std::max(filterOutputInfo.codedExtent.width,  m_aqLumaExtent.width),  imageExtent.width),
+            std::min(std::max(filterOutputInfo.codedExtent.height, m_aqLumaExtent.height), imageExtent.height) };
+    }
     return VK_SUCCESS;
 }
 #endif  // VK_VIDEO_SAMPLES_COMPUTE_FILTER_SUPPORTED
