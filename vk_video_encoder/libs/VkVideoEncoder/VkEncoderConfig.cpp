@@ -173,6 +173,14 @@ namespace {
     }
 }
 
+// The default of --qpMapRateLimited applies to the maps of the NVIDIA AQ map library; a build
+// without the library has only map files, which the default leaves exact.
+#ifdef NV_AQ_GPU_LIB_SUPPORTED
+#define QP_MAP_RATE_LIMITED_DEFAULT_HELP "-1: for the maps of the NVIDIA AQ map library, not for map files (default)"
+#else
+#define QP_MAP_RATE_LIMITED_DEFAULT_HELP "-1: not for map files (default)"
+#endif
+
 static void printHelp(VkVideoCodecOperationFlagBitsKHR codec)
 {
     LOG_INFO("Usage : EncodeApp \n\
@@ -224,6 +232,10 @@ static void printHelp(VkVideoCodecOperationFlagBitsKHR codec)
     --maxQp                         <integer> : Maximum QP value in the range [0, 51] \n\
     --qpMap                         <string>  : select quantization map type : deltaQpMap or emphasisMap \n\
     --qpMapFileName                 <string>  : quantization map file name \n\
+    --qpMapRateLimited              <integer> : Mark the delta maps rate-limited, so rate control keeps\n\
+                                        the bitrate (VK_NV_video_encode_rate_limited_quantization_map).\n"
+    "                                        " QP_MAP_RATE_LIMITED_DEFAULT_HELP "\n\
+                                         0: never; 1: always, where the profile limits a delta sign\n\
     --gopFrameCount                 <integer> : Number of frames in the GOP; by default the device's\n\
                                                 preferred value, or, when the device states none,\n\
                                                 the codec's default (H.264 30, H.265 16, AV1 60).\n\
@@ -919,6 +931,12 @@ int EncoderConfig::ParseArguments(int argc, const char *argv[])
                 return -1;
             }
             enableQpMap = true;
+        } else if (args[i] == "--qpMapRateLimited") {
+            if ((++i >= argc) || !parseInt(args[i], qpMapRateLimited) ||
+                (qpMapRateLimited < -1) || (qpMapRateLimited > 1)) {
+                LOG_ERROR("invalid parameter for %s (-1, 0 or 1)\n", args[i - 1].c_str());
+                return -1;
+            }
         } else if (args[i] == "--qpMapFileName") {
             if (++i >= argc) {
                 LOG_ERROR("Invaid paramter for %s\n", args[i - 1].c_str());
@@ -1819,6 +1837,35 @@ void EncoderConfig::ResolvePictureEdgeReplication(const VulkanDeviceContext* vkD
 // the encoder and the local definitions when the extension is published.
 static_assert(VK_NV_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_SPEC_VERSION == 1,
               "the encoder implements VK_NV_video_encode_downsampled_pictures specification version 1");
+
+void EncoderConfig::ResolveRateLimitedQpMap(const VulkanDeviceContext* vkDevCtx)
+{
+    useRateLimitedQpMap = false;
+    const bool requested = (qpMapRateLimited == 1) || ((qpMapRateLimited == -1) && enableAQ);
+    if (!enableQpMap || (qpMapMode != DELTA_QP_MAP) || !requested) {
+        return;
+    }
+    const bool featureSupported = VulkanVideoCapabilities::IsVideoEncodeRateLimitedQuantizationMapSupported(vkDevCtx);
+    // A profile that reports no sign applies a rate-limited map exactly, so marking the maps
+    // changes nothing there.
+    const VkVideoEncodeRateLimitedQuantizationMapFlagsNV limitedSigns =
+        featureSupported ? rateLimitedQuantizationMapCapabilities.rateLimitedDeltaFlags : 0;
+    const bool profileSupported = (limitedSigns != 0);
+    useRateLimitedQpMap = profileSupported;
+    if ((qpMapRateLimited == 1) && !profileSupported) {
+        LOG_ERROR("Rate-limited delta maps requested, but %s; the maps are exact\n",
+                  featureSupported ? "the video profile limits no delta sign"
+                                   : "VK_NV_video_encode_rate_limited_quantization_map is not available");
+    }
+    if (verbose) {
+        const bool negative = (limitedSigns & VK_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_LIMIT_NEGATIVE_DELTAS_BIT_NV) != 0;
+        const bool positive = (limitedSigns & VK_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_LIMIT_POSITIVE_DELTAS_BIT_NV) != 0;
+        LOG_INFO("Rate-limited delta maps: feature %s, profile limits %s deltas, %s\n",
+                 featureSupported ? "supported" : "not supported",
+                 (negative && positive) ? "negative and positive" : negative ? "negative" : positive ? "positive" : "no",
+                 useRateLimitedQpMap ? "used" : "not used");
+    }
+}
 
 VkResult EncoderConfig::ResolveDownsampledPictures(const VulkanDeviceContext* vkDevCtx)
 {

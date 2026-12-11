@@ -428,6 +428,15 @@ The encoder supports the following AQ-related parameters:
 
 - `--aqDumpDir <string>`: Directory for AQ dump files (default: `./aqDump`)
 
+- `--qpMapRateLimited <integer>`: Whether the delta maps the NVIDIA AQ map library generates
+  are rate-limited (`VK_NV_video_encode_rate_limited_quantization_map`): rate control then
+  keeps the session's bitrate, and the maps redistribute bits within it.
+  - `-1` = rate-limited for the library's maps, exact for `--qpMapFileName` maps (default)
+  - `0` = exact, `1` = rate-limited
+  - Used where the device enables the extension and the profile reports a delta sign in
+    `rateLimitedDeltaFlags` (rate control may attenuate deltas of that sign toward zero);
+    elsewhere the maps are exact
+
 **AQ Mode Behavior:**
 - **Spatial Only**: Set `--spatialAQStrength` to a value in [-1.0, 1.0] and leave `--temporalAQStrength` as default (< -1.0)
 - **Temporal Only**: Set `--temporalAQStrength` to a value in [-1.0, 1.0] and leave `--spatialAQStrength` as default (< -1.0)

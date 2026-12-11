@@ -2557,6 +2557,14 @@ VkResult VulkanVideoEncoderExtImpl::Initialize(
         };
         m_vkDevCtx.AddOptDeviceExtensions(unifiedImageLayoutsExtension);
     }
+    // Rate-limited delta maps (--qpMapRateLimited), where the device reports them.
+    if (m_encoderConfig->enableQpMap) {
+        static const char* const rateLimitedQuantizationMapExtension[] = {
+            VK_NV_VIDEO_ENCODE_RATE_LIMITED_QUANTIZATION_MAP_EXTENSION_NAME,
+            nullptr
+        };
+        m_vkDevCtx.AddOptDeviceExtensions(rateLimitedQuantizationMapExtension);
+    }
 
     result = InitVulkanDevice(videoCodecOperation,
         VkVideoEncoderConfig{

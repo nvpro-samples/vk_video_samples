@@ -174,6 +174,7 @@ public:
                                VkVideoCodecOperationFlagBitsKHR codec = VK_VIDEO_CODEC_OPERATION_NONE_KHR)
             : encodeInfo{ VK_STRUCTURE_TYPE_VIDEO_ENCODE_INFO_KHR, pNext}
             , quantizationMapInfo()
+            , rateLimitedQpMapInfo()
             , intraRefreshInfo()
             , frameInputOrderNum(uint64_t(-1))
             , frameEncodeInputOrderNum(uint64_t(-1))
@@ -237,6 +238,7 @@ public:
 
         VkVideoEncodeInfoKHR                               encodeInfo;
         VkVideoEncodeQuantizationMapInfoKHR                quantizationMapInfo;
+        VkVideoEncodeRateLimitedQuantizationMapInfoNV      rateLimitedQpMapInfo;
         VkVideoEncodeIntraRefreshInfoKHR                   intraRefreshInfo;
         uint64_t                                           frameInputOrderNum;          // == encoder input order in sequence
         uint64_t                                           frameEncodeInputOrderNum;    // == encoder input order sequence number

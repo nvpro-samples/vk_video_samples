@@ -133,7 +133,8 @@ VkResult EncoderConfigH265::InitDeviceCapabilities(const VulkanDeviceContext* vk
                                                                  quantizationMapCapabilities,
                                                                  h265QuantizationMapCapabilities,
                                                                  intraRefreshCapabilities,
-                                                                 &downsampledPicturesCapabilities);
+                                                                 &downsampledPicturesCapabilities,
+                                                                 &rateLimitedQuantizationMapCapabilities);
     if (result != VK_SUCCESS) {
         LOG_S_ERROR << "[" << __FILE__ << ":" << __LINE__ << "]: "
                   << "Could not get Video Encode Capabilities for HEVC. VkResult: " << result
