@@ -4969,7 +4969,7 @@ VkImageLayout VkVideoEncoder::TransitionImageLayout(VkCommandBuffer cmdBuf,
             {
                 // VkImageSubresourceRange   subresourceRange
                 VK_IMAGE_ASPECT_COLOR_BIT, // VkImageAspectFlags aspectMask
-                0, // uint32_t           baseMipLevel
+                imageView->GetImageSubresourceRange().baseMipLevel, // uint32_t baseMipLevel
                 1, // uint32_t           levelCount
                 baseArrayLayer, // uint32_t           baseArrayLayer
                 1, // uint32_t           layerCount;
@@ -5603,7 +5603,7 @@ void VkVideoEncoder::ReleaseImageToForeignQueue(VkCommandBuffer cmdBuf,
             {
                 // Must match the acquire's subresource range exactly.
                 VK_IMAGE_ASPECT_COLOR_BIT, // VkImageAspectFlags aspectMask
-                0,              // uint32_t baseMipLevel
+                imageView->GetImageSubresourceRange().baseMipLevel, // uint32_t baseMipLevel
                 1,              // uint32_t levelCount
                 baseArrayLayer, // uint32_t baseArrayLayer
                 1,              // uint32_t layerCount
@@ -5741,7 +5741,7 @@ VkImageLayout VkVideoEncoder::RestoreStagedInputLayout(VkCommandBuffer cmdBuf,
             {
                 // Must match the acquire's subresource range exactly.
                 VK_IMAGE_ASPECT_COLOR_BIT, // VkImageAspectFlags aspectMask
-                0,              // uint32_t baseMipLevel
+                imageView->GetImageSubresourceRange().baseMipLevel, // uint32_t baseMipLevel
                 1,              // uint32_t levelCount
                 baseArrayLayer, // uint32_t baseArrayLayer
                 1,              // uint32_t layerCount
@@ -5811,11 +5811,11 @@ VkResult VkVideoEncoder::CopyLinearToOptimalImage(VkCommandBuffer& commandBuffer
     copyRegion[0].extent.height = copyImageExtent.height;
     copyRegion[0].extent.depth  = 1;
     copyRegion[0].srcSubresource.aspectMask = VK_IMAGE_ASPECT_PLANE_0_BIT;
-    copyRegion[0].srcSubresource.mipLevel = 0;
+    copyRegion[0].srcSubresource.mipLevel = srcImageView->GetImageSubresourceRange().baseMipLevel;
     copyRegion[0].srcSubresource.baseArrayLayer = srcCopyArrayLayer;
     copyRegion[0].srcSubresource.layerCount = 1;
     copyRegion[0].dstSubresource.aspectMask = VK_IMAGE_ASPECT_PLANE_0_BIT;
-    copyRegion[0].dstSubresource.mipLevel = 0;
+    copyRegion[0].dstSubresource.mipLevel = dstImageView->GetImageSubresourceRange().baseMipLevel;
     copyRegion[0].dstSubresource.baseArrayLayer = dstCopyArrayLayer;
     copyRegion[0].dstSubresource.layerCount = 1;
     copyRegion[1].extent.width = copyRegion[0].extent.width;
@@ -5830,11 +5830,11 @@ VkResult VkVideoEncoder::CopyLinearToOptimalImage(VkCommandBuffer& commandBuffer
 
     copyRegion[1].extent.depth = 1;
     copyRegion[1].srcSubresource.aspectMask = VK_IMAGE_ASPECT_PLANE_1_BIT;
-    copyRegion[1].srcSubresource.mipLevel = 0;
+    copyRegion[1].srcSubresource.mipLevel = srcImageView->GetImageSubresourceRange().baseMipLevel;
     copyRegion[1].srcSubresource.baseArrayLayer = srcCopyArrayLayer;
     copyRegion[1].srcSubresource.layerCount = 1;
     copyRegion[1].dstSubresource.aspectMask = VK_IMAGE_ASPECT_PLANE_1_BIT;
-    copyRegion[1].dstSubresource.mipLevel = 0;
+    copyRegion[1].dstSubresource.mipLevel = dstImageView->GetImageSubresourceRange().baseMipLevel;
     copyRegion[1].dstSubresource.baseArrayLayer = dstCopyArrayLayer;
     copyRegion[1].dstSubresource.layerCount = 1;
 
@@ -5924,11 +5924,11 @@ VkResult VkVideoEncoder::CopyLinearToLinearImage(VkCommandBuffer& commandBuffer,
     copyRegion.extent.height = copyImageExtent.height;
     copyRegion.extent.depth  = 1;
     copyRegion.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    copyRegion.srcSubresource.mipLevel = 0;
+    copyRegion.srcSubresource.mipLevel = srcImageView->GetImageSubresourceRange().baseMipLevel;
     copyRegion.srcSubresource.baseArrayLayer = srcCopyArrayLayer;
     copyRegion.srcSubresource.layerCount = 1;
     copyRegion.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    copyRegion.dstSubresource.mipLevel = 0;
+    copyRegion.dstSubresource.mipLevel = dstImageView->GetImageSubresourceRange().baseMipLevel;
     copyRegion.dstSubresource.baseArrayLayer = dstCopyArrayLayer;
     copyRegion.dstSubresource.layerCount = 1;
 

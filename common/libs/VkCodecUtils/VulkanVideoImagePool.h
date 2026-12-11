@@ -266,10 +266,12 @@ public:
     static VkResult Create(const VulkanDeviceContext* vkDevCtx,
                            VkSharedBaseObj<VulkanVideoImagePool>& imagePool);
 
-    // The extent the pool's images are created with, set by Configure().
+    // The extent of the pool's pictures, set by Configure(): the images' extent, or that of the
+    // level the pictures are (VVS_DEBUG_PICTURE_MIP_LEVEL).
     VkExtent2D GetImageExtent() const
     {
-        return { m_imageCreateInfo.extent.width, m_imageCreateInfo.extent.height };
+        const uint32_t level = (m_imageCreateInfo.mipLevels > 1) ? (m_imageCreateInfo.mipLevels - 1) : 0;
+        return { m_imageCreateInfo.extent.width >> level, m_imageCreateInfo.extent.height >> level };
     }
 
     // Creates the images as images for downsampled pictures of the given factors

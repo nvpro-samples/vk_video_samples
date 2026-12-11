@@ -31,6 +31,7 @@
 #include <atomic>       // validation-error counter
 #include "VkCodecUtils/VulkanDeviceContext.h"
 #include "Logger.h"
+#include "vulkan_ycbcr_image_mipmaps_nv.h"
 #ifdef VIDEO_DISPLAY_QUEUE_SUPPORT
 #include "VkShell/Shell.h"
 #endif // VIDEO_DISPLAY_QUEUE_SUPPORT
@@ -1234,6 +1235,24 @@ VkResult VulkanDeviceContext::CreateVulkanDevice(int32_t numDecodeQueues,
             pAfterYcbcr = &unifiedImageLayoutsFeatures;
         }
 
+        // VVS_DEBUG_PICTURE_MIP_LEVEL (VulkanVideoImagePool, VkVideoDecoder) creates mipmapped
+        // Y'CbCr pictures, which need VK_NV_ycbcr_image_mipmaps.
+        // The extension is requested only where the device reports it, and its feature structure
+        // chained only once it is enabled; without it the switch fails device creation.
+        VkPhysicalDeviceYcbcrImageMipmapsFeaturesNV ycbcrImageMipmapsFeatures {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_YCBCR_IMAGE_MIPMAPS_FEATURES_NV, pAfterYcbcr, VK_FALSE };
+        if (getenv("VVS_DEBUG_PICTURE_MIP_LEVEL") != nullptr) {
+            if (FindDeviceExtension(VK_NV_YCBCR_IMAGE_MIPMAPS_EXTENSION_NAME) == nullptr) {
+                std::cerr << "VVS_DEBUG_PICTURE_MIP_LEVEL: " << VK_NV_YCBCR_IMAGE_MIPMAPS_EXTENSION_NAME
+                          << " is not supported by the device" << std::endl;
+                return VK_ERROR_EXTENSION_NOT_PRESENT;
+            }
+            if (FindRequiredDeviceExtension(VK_NV_YCBCR_IMAGE_MIPMAPS_EXTENSION_NAME) == nullptr) {
+                m_reqDeviceExtensions.push_back(VK_NV_YCBCR_IMAGE_MIPMAPS_EXTENSION_NAME);
+            }
+            pAfterYcbcr = &ycbcrImageMipmapsFeatures;
+        }
+
         // Required for creating YCbCr samplers used with multi-planar video formats
         VkPhysicalDeviceSamplerYcbcrConversionFeatures samplerYcbcrFeatures { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES,
                                                                                pAfterYcbcr,
@@ -1276,6 +1295,10 @@ VkResult VulkanDeviceContext::CreateVulkanDevice(int32_t numDecodeQueues,
             return VK_ERROR_FEATURE_NOT_PRESENT;
         }
 
+        if ((getenv("VVS_DEBUG_PICTURE_MIP_LEVEL") != nullptr) && !ycbcrImageMipmapsFeatures.ycbcrImageMipmaps) {
+            std::cerr << "VVS_DEBUG_PICTURE_MIP_LEVEL: ycbcrImageMipmaps is not supported" << std::endl;
+            return VK_ERROR_FEATURE_NOT_PRESENT;
+        }
         devInfo.pNext = &deviceFeatures;
 
         // Video/compute/transfer keep the existing tolerance: a role with no
@@ -1318,6 +1341,13 @@ VkResult VulkanDeviceContext::CreateVulkanDevice(int32_t numDecodeQueues,
 
     } else {
 
+        // VVS_DEBUG_PICTURE_MIP_LEVEL needs VK_NV_ycbcr_image_mipmaps enabled with its feature;
+        // the enabled extensions and features of an imported device are its creator's and cannot
+        // be read back, so the switch is refused there.
+        if (getenv("VVS_DEBUG_PICTURE_MIP_LEVEL") != nullptr) {
+            std::cerr << "VVS_DEBUG_PICTURE_MIP_LEVEL: not available on an imported VkDevice" << std::endl;
+            return VK_ERROR_FEATURE_NOT_PRESENT;
+        }
         m_device = vkDevice;
         m_importedDeviceHandle = true;
         // The creator chose the imported device's features; descriptor buffers are not assumed.

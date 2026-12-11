@@ -702,13 +702,13 @@ VkResult VulkanPerDrawContext::RecordCommandBuffer(VkCommandBuffer cmdBuffer,
         setImageLayout(m_vkDevCtx, cmdBuffer, inputImageToDrawFrom->image,
                        decodeOutputLayout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                        VK_PIPELINE_STAGE_2_NONE_KHR, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                       VK_IMAGE_ASPECT_COLOR_BIT);
+                       VK_IMAGE_ASPECT_COLOR_BIT, inputImageToDrawFrom->baseMipLevel);
     } else {
         for (uint32_t planeIndx = 0; (planeIndx < (uint32_t)pFormatInfo->planesLayout.numberOfExtraPlanes + 1); planeIndx++) {
             setImageLayout(m_vkDevCtx, cmdBuffer, inputImageToDrawFrom->image,
                        decodeOutputLayout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                        VK_PIPELINE_STAGE_2_NONE_KHR, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                       (VK_IMAGE_ASPECT_PLANE_0_BIT_KHR << planeIndx));
+                       (VK_IMAGE_ASPECT_PLANE_0_BIT_KHR << planeIndx), inputImageToDrawFrom->baseMipLevel);
         }
     }
     // Now we start a renderpass. Any draw command has to be recorded in a renderpass
@@ -827,13 +827,13 @@ VkResult VulkanPerDrawContext::RecordCommandBuffer(VkCommandBuffer cmdBuffer,
             setImageLayout(m_vkDevCtx, cmdBuffer, inputImageToDrawFrom->image,
                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, decodeOutputLayout,
                            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_2_NONE_KHR,
-                           VK_IMAGE_ASPECT_COLOR_BIT);
+                           VK_IMAGE_ASPECT_COLOR_BIT, inputImageToDrawFrom->baseMipLevel);
         } else {
             for (uint32_t planeIndx = 0; (planeIndx < (uint32_t)pFormatInfo->planesLayout.numberOfExtraPlanes + 1); planeIndx++) {
                 setImageLayout(m_vkDevCtx, cmdBuffer, inputImageToDrawFrom->image,
                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, decodeOutputLayout,
                            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_2_NONE_KHR,
-                           (VK_IMAGE_ASPECT_PLANE_0_BIT_KHR << planeIndx));
+                           (VK_IMAGE_ASPECT_PLANE_0_BIT_KHR << planeIndx), inputImageToDrawFrom->baseMipLevel);
             }
         }
     }
@@ -948,7 +948,8 @@ void setImageLayout(const VulkanDeviceContext* vkDevCtx,
                     VkCommandBuffer cmdBuffer, VkImage image,
                     VkImageLayout oldImageLayout, VkImageLayout newImageLayout,
                     VkPipelineStageFlags srcStages,
-                    VkPipelineStageFlags destStages, VkImageAspectFlags aspectMask)
+                    VkPipelineStageFlags destStages, VkImageAspectFlags aspectMask,
+                    uint32_t baseMipLevel)
 {
     VkImageMemoryBarrier2KHR imageMemoryBarrier = VkImageMemoryBarrier2KHR();
     imageMemoryBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR;
@@ -963,7 +964,7 @@ void setImageLayout(const VulkanDeviceContext* vkDevCtx,
     imageMemoryBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     imageMemoryBarrier.image = image;
     imageMemoryBarrier.subresourceRange.aspectMask = aspectMask;
-    imageMemoryBarrier.subresourceRange.baseMipLevel = 0;
+    imageMemoryBarrier.subresourceRange.baseMipLevel = baseMipLevel;
     imageMemoryBarrier.subresourceRange.levelCount = 1;
     imageMemoryBarrier.subresourceRange.baseArrayLayer = 0;
     imageMemoryBarrier.subresourceRange.layerCount = 1;

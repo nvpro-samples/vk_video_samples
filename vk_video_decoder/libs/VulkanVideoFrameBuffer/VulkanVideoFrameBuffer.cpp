@@ -147,6 +147,8 @@ public:
             // A viewless image is single-layer by construction; layer 0 is the only one.
             pPictureResourceInfo->baseArrayLayer = m_imageViewState[imageTypeIdx].view ?
                     m_imageViewState[imageTypeIdx].view->GetImageSubresourceRange().baseArrayLayer : 0;
+            pPictureResourceInfo->baseMipLevel = m_imageViewState[imageTypeIdx].view ?
+                    m_imageViewState[imageTypeIdx].view->GetImageSubresourceRange().baseMipLevel : 0;
         }
 
         if (VK_IMAGE_LAYOUT_MAX_ENUM != newImageLayout) {
@@ -986,7 +988,7 @@ VkResult NvPerFrameDecodeResources::CreateImage( const VulkanDeviceContext* vkDe
         if (!imageViewArrayParent) {
 
             uint32_t baseArrayLayer = imageArrayParent ? imageIndex : 0;
-            VkImageSubresourceRange subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, baseArrayLayer, 1 };
+            VkImageSubresourceRange subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, pImageSpec->createInfo.mipLevels - 1, 1, baseArrayLayer, 1 };
             if (pImageSpec->ycbcrConversion != VK_NULL_HANDLE) {
                 // Pass storage usage as planeUsageOverride so per-plane storage
                 // views are created alongside the combined sampled view.
@@ -1014,7 +1016,7 @@ VkResult NvPerFrameDecodeResources::CreateImage( const VulkanDeviceContext* vkDe
 
             m_imageViewState[pImageSpec->imageTypeIdx].view = imageViewArrayParent;
 
-            VkImageSubresourceRange subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, imageIndex, 1 };
+            VkImageSubresourceRange subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, pImageSpec->createInfo.mipLevels - 1, 1, imageIndex, 1 };
             result = VkImageResourceView::Create(vkDevCtx, imageResource,
                                                  subresourceRange,
                                                  m_imageViewState[pImageSpec->imageTypeIdx].singleLevelView);
@@ -1204,7 +1206,7 @@ int32_t NvPerFrameDecodeImageSet::init(const VulkanDeviceContext* vkDevCtx,
             assert(m_imageSpecs[imageTypeIdx].imageArray);
             // Create an image view that has the same number of layers as the image.
             // In that scenario, while specifying the resource, the API must specifically choose the image layer.
-            VkImageSubresourceRange subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, numImages };
+            VkImageSubresourceRange subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, m_imageSpecs[imageTypeIdx].createInfo.mipLevels - 1, 1, 0, numImages };
             VkResult result = VkImageResourceView::Create(vkDevCtx, m_imageSpecs[imageTypeIdx].imageArray,
                                                           subresourceRange,
                                                           m_imageSpecs[imageTypeIdx].imageViewArray);

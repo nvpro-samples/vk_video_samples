@@ -17,6 +17,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <iostream>
 #include <mutex>
 #include <vector>
@@ -98,7 +100,7 @@ VkResult VulkanVideoImagePoolNode::CreateImage( const VulkanDeviceContext* vkDev
 
         uint32_t baseArrayLayer = imageArrayParent ? imageIndex : 0;
         if (!imageViewArrayParent) {
-            VkImageSubresourceRange subresourceRange = { aspectMask, 0, 1, baseArrayLayer, 1 };
+            VkImageSubresourceRange subresourceRange = { aspectMask, pImageCreateInfo->mipLevels - 1, 1, baseArrayLayer, 1 };
             result = VkImageResourceView::Create(vkDevCtx, imageResource,
                                                  subresourceRange,
                                                  m_imageResourceView);
@@ -121,8 +123,8 @@ VkResult VulkanVideoImagePoolNode::CreateImage( const VulkanDeviceContext* vkDev
     m_pictureResourceInfo.sType = VK_STRUCTURE_TYPE_VIDEO_PICTURE_RESOURCE_INFO_KHR;
     m_pictureResourceInfo.codedOffset.x = 0;
     m_pictureResourceInfo.codedOffset.y = 0;
-    m_pictureResourceInfo.codedExtent.width = pImageCreateInfo->extent.width;
-    m_pictureResourceInfo.codedExtent.height = pImageCreateInfo->extent.height;
+    m_pictureResourceInfo.codedExtent.width = pImageCreateInfo->extent.width >> (pImageCreateInfo->mipLevels - 1);
+    m_pictureResourceInfo.codedExtent.height = pImageCreateInfo->extent.height >> (pImageCreateInfo->mipLevels - 1);
     m_pictureResourceInfo.imageViewBinding = m_imageResourceView->GetImageView();
 
     return result;
@@ -396,6 +398,21 @@ VkResult VulkanVideoImagePool::Configure(const VulkanDeviceContext*        vkDev
     m_imageCreateInfo.format = imageFormat;
     m_imageCreateInfo.extent = { maxImageExtent.width, maxImageExtent.height, 1 };
     m_imageCreateInfo.mipLevels = 1;
+    // VVS_DEBUG_PICTURE_MIP_LEVEL=<k>, for implementation tests of mipmapped video pictures: the encode
+    // input pictures are level k of images whose level 0 is 2^k times the pool's extent. The
+    // downsampled-picture pool, DPB pools and linear or modifier images stay single-level.
+    if ((getenv("VVS_DEBUG_PICTURE_MIP_LEVEL") != nullptr) &&
+        ((imageUsage & VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR) != 0) &&
+        ((imageUsage & VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR) == 0) &&
+        (m_downsampledPictureImageInfo.downsampleFactors == 0) && !useLinearImage &&
+        (drmFormatModifier == 0) && !useImageArray) {
+        const uint32_t level = (uint32_t)atoi(getenv("VVS_DEBUG_PICTURE_MIP_LEVEL"));
+        m_imageCreateInfo.mipLevels = level + 1;
+        m_imageCreateInfo.extent.width  = maxImageExtent.width  << level;
+        m_imageCreateInfo.extent.height = maxImageExtent.height << level;
+        printf("[VVS_DEBUG_PICTURE_MIP_LEVEL] encode input pictures at level %u of %u x %u images\n", level,
+               m_imageCreateInfo.extent.width, m_imageCreateInfo.extent.height);
+    }
     m_imageCreateInfo.arrayLayers = useImageArray ? numImages : 1;
     m_imageCreateInfo.samples = VK_SAMPLE_COUNT_1_BIT;
     if (drmFormatModifier != 0) {
@@ -508,7 +525,7 @@ VkResult VulkanVideoImagePool::Configure(const VulkanDeviceContext*        vkDev
         assert(m_imageArray);
         // Create an image view that has the same number of layers as the image.
         // In that scenario, while specifying the resource, the API must specifically choose the image layer.
-        VkImageSubresourceRange subresourceRange = { aspectMask, 0, 1, 0, numImages };
+        VkImageSubresourceRange subresourceRange = { aspectMask, m_imageCreateInfo.mipLevels - 1, 1, 0, numImages };
         VkResult result = VkImageResourceView::Create(vkDevCtx, m_imageArray,
                                                       subresourceRange,
                                                       m_imageViewArray);
