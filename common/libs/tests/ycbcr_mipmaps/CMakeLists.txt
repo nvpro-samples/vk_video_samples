@@ -45,6 +45,31 @@ foreach(IMAGE_FORMAT r8ui rg8ui r16ui rg16ui)
     list(APPEND SHADER_OUTPUTS ${SHADER_OUTPUT})
 endforeach()
 
+# The edge test: the same reduction through the texture unit, and conventional mip generation with
+# its Y'CbCr mode.
+foreach(IMAGE_FORMAT r8 rg8 r16 rg16)
+    set(SHADER_OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/downsample_sampled_${IMAGE_FORMAT}.inc)
+    add_custom_command(
+        OUTPUT ${SHADER_OUTPUT}
+        COMMAND ${VK_YCBCR_MIP_TEST_GLSLC} -fshader-stage=compute --target-env=vulkan1.1
+                -DIMAGE_FORMAT=${IMAGE_FORMAT} -mfmt=num -o ${SHADER_OUTPUT}
+                ${CMAKE_CURRENT_SOURCE_DIR}/shaders/downsample_sampled.comp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/downsample_sampled.comp
+        COMMENT "Compiling downsample_sampled.comp for ${IMAGE_FORMAT}")
+    list(APPEND SHADER_OUTPUTS ${SHADER_OUTPUT})
+endforeach()
+foreach(IMAGE_FORMAT r8ui rg8ui r16ui rg16ui)
+    set(SHADER_OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/mipgen_${IMAGE_FORMAT}.inc)
+    add_custom_command(
+        OUTPUT ${SHADER_OUTPUT}
+        COMMAND ${VK_YCBCR_MIP_TEST_GLSLC} -fshader-stage=compute --target-env=vulkan1.1
+                -DIMAGE_FORMAT=${IMAGE_FORMAT} -mfmt=num -o ${SHADER_OUTPUT}
+                ${CMAKE_CURRENT_SOURCE_DIR}/shaders/mipgen.comp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/mipgen.comp
+        COMMENT "Compiling mipgen.comp for ${IMAGE_FORMAT}")
+    list(APPEND SHADER_OUTPUTS ${SHADER_OUTPUT})
+endforeach()
+
 add_executable(${PROJECT_NAME} src/main.cpp ${SHADER_OUTPUTS})
 
 target_include_directories(${PROJECT_NAME} PRIVATE
