@@ -16,6 +16,8 @@
 
 #include "TestCases.h"
 
+#include <algorithm>
+
 namespace vkfilter_test {
 namespace TestCases {
 
@@ -419,6 +421,270 @@ TestCaseConfig TC043_YCbCrCopy_NV16() {
 
 TestCaseConfig TC044_YCbCrCopy_YUV444() {
     return createYCbCrCopy("TC044_YCbCrCopy_YUV444", TestFormat::YUV444);
+}
+
+// =============================================================================
+// 2x2 Subsampled Output Tests (FilterTestApp::runSubsampledTest)
+// =============================================================================
+
+// How far past the picture an output is written, as the encoder writes its pictures
+// (--pictureRowColReplication): not at all, one row and column, or up to the
+// granularity, bounded by the image.
+enum class SubsampledMargin { Unwritten, OneRowAndColumn, ToGranularity };
+
+static uint32_t alignUp(uint32_t value, uint32_t alignment) {
+    return ((value + alignment - 1) / alignment) * alignment;
+}
+
+// A picture of coded extent codedWidth x codedHeight in images aligned to |granularity|,
+// written by |filterType| into the main output and, in the same dispatch, into the 2x2
+// subsampled output whose planes |subsampledFlags| selects. The main output and the
+// subsampled picture (ceil(w/2) x ceil(h/2), in an image rounded up to whole chroma
+// samples and to the granularity) are each written with |margin|.
+static TestCaseConfig createSubsampled(const char* name,
+                                       VulkanFilterYuvCompute::FilterType filterType,
+                                       TestFormat inFormat, TestFormat outFormat,
+                                       uint32_t codedWidth, uint32_t codedHeight,
+                                       uint32_t granularity, uint32_t subsampledFlags,
+                                       SubsampledMargin margin) {
+    TestCaseConfig config;
+    config.name = name;
+    config.filterType = filterType;
+    config.ycbcrModel = VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709;
+    config.ycbcrRange = VK_SAMPLER_YCBCR_RANGE_ITU_FULL;
+    config.filterFlags = subsampledFlags | VulkanFilterYuvCompute::FLAG_ENABLE_ROW_COLUMN_REPLICATION_ALL;
+    config.subsampledOutputTest = true;
+
+    auto written = [margin, granularity](uint32_t coded, uint32_t image) {
+        switch (margin) {
+            case SubsampledMargin::OneRowAndColumn:         return std::min(coded + 1, image);
+            case SubsampledMargin::ToGranularity: return std::min(alignUp(coded, granularity), image);
+            default:                            return coded;
+        }
+    };
+
+    const uint32_t imageWidth  = alignUp(codedWidth,  std::max(granularity, 2u));
+    const uint32_t imageHeight = alignUp(codedHeight, std::max(granularity, 2u));
+    TestIOSlot input{};
+    input.format = inFormat;
+    input.width = imageWidth;
+    input.height = imageHeight;
+    input.codedWidth = codedWidth;
+    input.codedHeight = codedHeight;
+    input.generateTestPattern = true;
+    config.inputs.push_back(input);
+
+    TestIOSlot output = input;
+    output.format = outFormat;
+    output.codedWidth = written(codedWidth, imageWidth);
+    output.codedHeight = written(codedHeight, imageHeight);
+    output.generateTestPattern = false;
+    output.validateOutput = true;
+    config.outputs.push_back(output);
+
+    TestIOSlot subsampled = output;
+    if ((subsampledFlags & VulkanFilterYuvCompute::FLAG_ENABLE_CBCR_SUBSAMPLING) != 0) {
+        const uint32_t pictureWidth  = (codedWidth  + 1) / 2;
+        const uint32_t pictureHeight = (codedHeight + 1) / 2;
+        subsampled.width  = alignUp(alignUp(pictureWidth,  2), std::max(granularity, 1u));
+        subsampled.height = alignUp(alignUp(pictureHeight, 2), std::max(granularity, 1u));
+        subsampled.codedWidth  = written(pictureWidth,  subsampled.width);
+        subsampled.codedHeight = written(pictureHeight, subsampled.height);
+    } else {
+        // The NVIDIA AQ map library's luma image: one sample per 2x2 block of the main output.
+        subsampled.width  = alignUp((imageWidth  + 1) / 2, 2);
+        subsampled.height = alignUp((imageHeight + 1) / 2, 2);
+        subsampled.codedWidth  = (output.codedWidth  + 1) / 2;
+        subsampled.codedHeight = (output.codedHeight + 1) / 2;
+    }
+    config.outputs.push_back(subsampled);
+    return config;
+}
+
+static constexpr uint32_t kSubsampleY = VulkanFilterYuvCompute::FLAG_ENABLE_Y_SUBSAMPLING;
+static constexpr uint32_t kSubsampleCbCr = VulkanFilterYuvCompute::FLAG_ENABLE_CBCR_SUBSAMPLING;
+static constexpr uint32_t kSubsampleYCbCr = kSubsampleY | kSubsampleCbCr;
+
+// Y only: the luma image of the NVIDIA AQ map library.
+TestCaseConfig TC045_Subsampled_Y_NV12() {
+    return createSubsampled("TC045_Subsampled_Y_NV12", VulkanFilterYuvCompute::YCBCRCOPY,
+                            TestFormat::NV12, TestFormat::NV12, 1920, 1080, 2, kSubsampleY, SubsampledMargin::Unwritten);
+}
+
+// 10-bit, an odd picture whose main output is written up to its 16-aligned image.
+TestCaseConfig TC046_Subsampled_Y_P010_Odd() {
+    return createSubsampled("TC046_Subsampled_Y_P010_Odd", VulkanFilterYuvCompute::YCBCRCOPY,
+                            TestFormat::P010, TestFormat::P010, 1921, 1081, 16, kSubsampleY,
+                            SubsampledMargin::ToGranularity);
+}
+
+// CbCr only: the luma plane of the subsampled image keeps its contents.
+TestCaseConfig TC047_Subsampled_CbCr_NV12_OddHalf() {
+    return createSubsampled("TC047_Subsampled_CbCr_NV12_OddHalf", VulkanFilterYuvCompute::YCBCRCOPY,
+                            TestFormat::NV12, TestFormat::NV12, 1922, 1082, 16, kSubsampleCbCr,
+                            SubsampledMargin::Unwritten);
+}
+
+// Y'CbCr: the downsampled pictures of the encoder.
+TestCaseConfig TC048_Subsampled_YCbCr_NV12() {
+    return createSubsampled("TC048_Subsampled_YCbCr_NV12", VulkanFilterYuvCompute::YCBCRCOPY,
+                            TestFormat::NV12, TestFormat::NV12, 1920, 1080, 2, kSubsampleYCbCr,
+                            SubsampledMargin::Unwritten);
+}
+
+// The smallest picture: 2x2, subsampled to one luma and one chroma sample.
+TestCaseConfig TC049_Subsampled_YCbCr_NV12_2x2() {
+    return createSubsampled("TC049_Subsampled_YCbCr_NV12_2x2", VulkanFilterYuvCompute::YCBCRCOPY,
+                            TestFormat::NV12, TestFormat::NV12, 2, 2, 2, kSubsampleYCbCr,
+                            SubsampledMargin::Unwritten);
+}
+
+// 1922x1082 in 1936x1088 images, 961x541 in 976x544: both written up to the granularity.
+TestCaseConfig TC052_Subsampled_YCbCr_NV12_MarginGranularity() {
+    return createSubsampled("TC052_Subsampled_YCbCr_NV12_MarginGranularity", VulkanFilterYuvCompute::YCBCRCOPY,
+                            TestFormat::NV12, TestFormat::NV12, 1922, 1082, 16, kSubsampleYCbCr,
+                            SubsampledMargin::ToGranularity);
+}
+
+// The same, one row and column past each picture.
+TestCaseConfig TC053_Subsampled_YCbCr_NV12_MarginOne() {
+    return createSubsampled("TC053_Subsampled_YCbCr_NV12_MarginOne", VulkanFilterYuvCompute::YCBCRCOPY,
+                            TestFormat::NV12, TestFormat::NV12, 1922, 1082, 16, kSubsampleYCbCr,
+                            SubsampledMargin::OneRowAndColumn);
+}
+
+// The same, no margin: the rest of both images keeps its contents.
+TestCaseConfig TC054_Subsampled_YCbCr_NV12_MarginNone() {
+    return createSubsampled("TC054_Subsampled_YCbCr_NV12_MarginNone", VulkanFilterYuvCompute::YCBCRCOPY,
+                            TestFormat::NV12, TestFormat::NV12, 1922, 1082, 16, kSubsampleYCbCr,
+                            SubsampledMargin::Unwritten);
+}
+
+// 10-bit, odd in both dimensions, a 64-sample granularity: 961x541 written to 1024x576.
+TestCaseConfig TC055_Subsampled_YCbCr_P010_Odd_Margin64() {
+    return createSubsampled("TC055_Subsampled_YCbCr_P010_Odd_Margin64", VulkanFilterYuvCompute::YCBCRCOPY,
+                            TestFormat::P010, TestFormat::P010, 1921, 1081, 64, kSubsampleYCbCr,
+                            SubsampledMargin::ToGranularity);
+}
+
+// 12-bit: the mean rounds to a multiple of 16 in the 16-bit container.
+TestCaseConfig TC056_Subsampled_YCbCr_P012() {
+    return createSubsampled("TC056_Subsampled_YCbCr_P012", VulkanFilterYuvCompute::YCBCRCOPY,
+                            TestFormat::P012, TestFormat::P012, 1920, 1080, 2, kSubsampleYCbCr,
+                            SubsampledMargin::Unwritten);
+}
+
+// Three planes; 258x130, the smallest picture for which H.264 and AV1 report downsampled
+// pictures: 129x65.
+TestCaseConfig TC057_Subsampled_YCbCr_I420_Floor() {
+    return createSubsampled("TC057_Subsampled_YCbCr_I420_Floor", VulkanFilterYuvCompute::YCBCRCOPY,
+                            TestFormat::I420, TestFormat::I420, 258, 130, 2, kSubsampleYCbCr,
+                            SubsampledMargin::OneRowAndColumn);
+}
+
+// 4:2:2: an invocation covers a 4x2 luma block; 683x384, odd in width.
+TestCaseConfig TC058_Subsampled_YCbCr_NV16_OddHalfWidth() {
+    return createSubsampled("TC058_Subsampled_YCbCr_NV16_OddHalfWidth", VulkanFilterYuvCompute::YCBCRCOPY,
+                            TestFormat::NV16, TestFormat::NV16, 1366, 768, 16, kSubsampleYCbCr,
+                            SubsampledMargin::ToGranularity);
+}
+
+// 8K: 3840x2160.
+TestCaseConfig TC059_Subsampled_YCbCr_NV12_8K() {
+    return createSubsampled("TC059_Subsampled_YCbCr_NV12_8K", VulkanFilterYuvCompute::YCBCRCOPY,
+                            TestFormat::NV12, TestFormat::NV12, 7680, 4320, 2, kSubsampleYCbCr,
+                            SubsampledMargin::Unwritten);
+}
+
+// 4:4:4: an invocation covers a 2x2 luma block; odd in both dimensions.
+TestCaseConfig TC134_Subsampled_YCbCr_YUV444_Odd() {
+    return createSubsampled("TC134_Subsampled_YCbCr_YUV444_Odd", VulkanFilterYuvCompute::YCBCRCOPY,
+                            TestFormat::YUV444, TestFormat::YUV444, 1921, 1081, 16, kSubsampleYCbCr,
+                            SubsampledMargin::ToGranularity);
+}
+
+// 4:2:2, 10-bit, odd in both dimensions.
+TestCaseConfig TC135_Subsampled_YCbCr_P210_Odd() {
+    return createSubsampled("TC135_Subsampled_YCbCr_P210_Odd", VulkanFilterYuvCompute::YCBCRCOPY,
+                            TestFormat::P210, TestFormat::P210, 1365, 767, 16, kSubsampleYCbCr,
+                            SubsampledMargin::OneRowAndColumn);
+}
+
+// RGBA input: the output's samples are converted values, which the subsampled picture
+// takes as the output stores them.
+TestCaseConfig TC136_Subsampled_YCbCr_RGBA_to_NV12_Odd() {
+    return createSubsampled("TC136_Subsampled_YCbCr_RGBA_to_NV12_Odd", VulkanFilterYuvCompute::RGBA2YCBCR,
+                            TestFormat::RGBA8, TestFormat::NV12, 1921, 1081, 32, kSubsampleYCbCr,
+                            SubsampledMargin::ToGranularity);
+}
+
+TestCaseConfig TC137_Subsampled_YCbCr_RGBA_to_P010() {
+    return createSubsampled("TC137_Subsampled_YCbCr_RGBA_to_P010", VulkanFilterYuvCompute::RGBA2YCBCR,
+                            TestFormat::RGBA8, TestFormat::P010, 1920, 1080, 2, kSubsampleYCbCr,
+                            SubsampledMargin::Unwritten);
+}
+
+// 4:4:4 to 4:2:0: the output's chroma is an average of the input's.
+TestCaseConfig TC138_Subsampled_YCbCr_YUV444_to_NV12() {
+    return createSubsampled("TC138_Subsampled_YCbCr_YUV444_to_NV12", VulkanFilterYuvCompute::YCBCRCOPY,
+                            TestFormat::YUV444, TestFormat::NV12, 1366, 768, 2, kSubsampleYCbCr,
+                            SubsampledMargin::OneRowAndColumn);
+}
+
+// Three planes to two.
+TestCaseConfig TC139_Subsampled_YCbCr_I420_to_NV12_Odd() {
+    return createSubsampled("TC139_Subsampled_YCbCr_I420_to_NV12_Odd", VulkanFilterYuvCompute::YCBCRCOPY,
+                            TestFormat::I420, TestFormat::NV12, 1922, 1082, 16, kSubsampleYCbCr,
+                            SubsampledMargin::ToGranularity);
+}
+
+// Y only from RGBA input (the NVIDIA AQ map library with an RGBA source).
+TestCaseConfig TC140_Subsampled_Y_RGBA_to_NV12() {
+    return createSubsampled("TC140_Subsampled_Y_RGBA_to_NV12", VulkanFilterYuvCompute::RGBA2YCBCR,
+                            TestFormat::RGBA8, TestFormat::NV12, 1920, 1080, 2, kSubsampleY,
+                            SubsampledMargin::Unwritten);
+}
+
+// The luma of a Y'CbCr picture read alone through a single-plane view of its Y plane, as
+// the NVIDIA AQ map library reads it in a session that encodes with the picture, against the
+// Y-only output of the same filter.
+static TestCaseConfig createLumaView(const char* name, VulkanFilterYuvCompute::FilterType filterType,
+                                     TestFormat inFormat, TestFormat outFormat,
+                                     uint32_t codedWidth, uint32_t codedHeight,
+                                     uint32_t granularity, SubsampledMargin margin) {
+    TestCaseConfig config = createSubsampled(name, filterType, inFormat, outFormat, codedWidth, codedHeight,
+                                             granularity, kSubsampleYCbCr, margin);
+    config.lumaViewTest = true;
+    return config;
+}
+
+TestCaseConfig TC141_Subsampled_LumaView_NV12() {
+    return createLumaView("TC141_Subsampled_LumaView_NV12", VulkanFilterYuvCompute::YCBCRCOPY,
+                          TestFormat::NV12, TestFormat::NV12, 1920, 1080, 2, SubsampledMargin::Unwritten);
+}
+
+// Odd in both dimensions, the picture written up to a 16-sample granularity.
+TestCaseConfig TC142_Subsampled_LumaView_NV12_Odd_Margin16() {
+    return createLumaView("TC142_Subsampled_LumaView_NV12_Odd_Margin16", VulkanFilterYuvCompute::YCBCRCOPY,
+                          TestFormat::NV12, TestFormat::NV12, 1921, 1081, 16, SubsampledMargin::ToGranularity);
+}
+
+// 10-bit: the luma image keeps the mean in quarter codes, the picture rounds it to codes.
+TestCaseConfig TC143_Subsampled_LumaView_P010_Odd() {
+    return createLumaView("TC143_Subsampled_LumaView_P010_Odd", VulkanFilterYuvCompute::YCBCRCOPY,
+                          TestFormat::P010, TestFormat::P010, 1921, 1081, 16, SubsampledMargin::OneRowAndColumn);
+}
+
+// RGBA input: the main output's luma samples are converted values.
+TestCaseConfig TC144_Subsampled_LumaView_RGBA_to_NV12() {
+    return createLumaView("TC144_Subsampled_LumaView_RGBA_to_NV12", VulkanFilterYuvCompute::RGBA2YCBCR,
+                          TestFormat::RGBA8, TestFormat::NV12, 1280, 720, 2, SubsampledMargin::Unwritten);
+}
+
+// Three planes to two, a 32-sample granularity.
+TestCaseConfig TC145_Subsampled_LumaView_I420_to_NV12() {
+    return createLumaView("TC145_Subsampled_LumaView_I420_to_NV12", VulkanFilterYuvCompute::YCBCRCOPY,
+                          TestFormat::I420, TestFormat::NV12, 1366, 768, 32, SubsampledMargin::ToGranularity);
 }
 
 // =============================================================================
@@ -1501,6 +1767,33 @@ std::vector<TestCaseConfig> getAllStandardTests() {
         TC042_YCbCrCopy_I420(),
         TC043_YCbCrCopy_NV16(),
         TC044_YCbCrCopy_YUV444(),
+
+        // 2x2 subsampled output
+        TC045_Subsampled_Y_NV12(),
+        TC046_Subsampled_Y_P010_Odd(),
+        TC047_Subsampled_CbCr_NV12_OddHalf(),
+        TC048_Subsampled_YCbCr_NV12(),
+        TC049_Subsampled_YCbCr_NV12_2x2(),
+        TC052_Subsampled_YCbCr_NV12_MarginGranularity(),
+        TC053_Subsampled_YCbCr_NV12_MarginOne(),
+        TC054_Subsampled_YCbCr_NV12_MarginNone(),
+        TC055_Subsampled_YCbCr_P010_Odd_Margin64(),
+        TC056_Subsampled_YCbCr_P012(),
+        TC057_Subsampled_YCbCr_I420_Floor(),
+        TC058_Subsampled_YCbCr_NV16_OddHalfWidth(),
+        TC059_Subsampled_YCbCr_NV12_8K(),
+        TC134_Subsampled_YCbCr_YUV444_Odd(),
+        TC135_Subsampled_YCbCr_P210_Odd(),
+        TC136_Subsampled_YCbCr_RGBA_to_NV12_Odd(),
+        TC137_Subsampled_YCbCr_RGBA_to_P010(),
+        TC138_Subsampled_YCbCr_YUV444_to_NV12(),
+        TC139_Subsampled_YCbCr_I420_to_NV12_Odd(),
+        TC140_Subsampled_Y_RGBA_to_NV12(),
+        TC141_Subsampled_LumaView_NV12(),
+        TC142_Subsampled_LumaView_NV12_Odd_Margin16(),
+        TC143_Subsampled_LumaView_P010_Odd(),
+        TC144_Subsampled_LumaView_RGBA_to_NV12(),
+        TC145_Subsampled_LumaView_I420_to_NV12(),
         
         // YCbCr Clear
         TC050_YCbCrClear_NV12(),

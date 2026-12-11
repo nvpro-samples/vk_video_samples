@@ -117,6 +117,34 @@ TestCaseConfig TC042_YCbCrCopy_I420();
 TestCaseConfig TC043_YCbCrCopy_NV16();
 TestCaseConfig TC044_YCbCrCopy_YUV444();
 
+// The filter's 2x2 subsampled output (runSubsampledTest): Y only (the NVIDIA AQ map library),
+// CbCr, and Y'CbCr (downsampled encode input pictures)
+TestCaseConfig TC045_Subsampled_Y_NV12();
+TestCaseConfig TC046_Subsampled_Y_P010_Odd();
+TestCaseConfig TC047_Subsampled_CbCr_NV12_OddHalf();
+TestCaseConfig TC048_Subsampled_YCbCr_NV12();
+TestCaseConfig TC049_Subsampled_YCbCr_NV12_2x2();
+TestCaseConfig TC052_Subsampled_YCbCr_NV12_MarginGranularity();
+TestCaseConfig TC053_Subsampled_YCbCr_NV12_MarginOne();
+TestCaseConfig TC054_Subsampled_YCbCr_NV12_MarginNone();
+TestCaseConfig TC055_Subsampled_YCbCr_P010_Odd_Margin64();
+TestCaseConfig TC056_Subsampled_YCbCr_P012();
+TestCaseConfig TC057_Subsampled_YCbCr_I420_Floor();
+TestCaseConfig TC058_Subsampled_YCbCr_NV16_OddHalfWidth();
+TestCaseConfig TC059_Subsampled_YCbCr_NV12_8K();
+TestCaseConfig TC134_Subsampled_YCbCr_YUV444_Odd();
+TestCaseConfig TC135_Subsampled_YCbCr_P210_Odd();
+TestCaseConfig TC136_Subsampled_YCbCr_RGBA_to_NV12_Odd();
+TestCaseConfig TC137_Subsampled_YCbCr_RGBA_to_P010();
+TestCaseConfig TC138_Subsampled_YCbCr_YUV444_to_NV12();
+TestCaseConfig TC139_Subsampled_YCbCr_I420_to_NV12_Odd();
+TestCaseConfig TC140_Subsampled_Y_RGBA_to_NV12();
+TestCaseConfig TC141_Subsampled_LumaView_NV12();
+TestCaseConfig TC142_Subsampled_LumaView_NV12_Odd_Margin16();
+TestCaseConfig TC143_Subsampled_LumaView_P010_Odd();
+TestCaseConfig TC144_Subsampled_LumaView_RGBA_to_NV12();
+TestCaseConfig TC145_Subsampled_LumaView_I420_to_NV12();
+
 // =============================================================================
 // YCbCr Clear Tests
 // =============================================================================
