@@ -69,7 +69,8 @@ public:
                                                VkVideoEncodeCodecCapabilitiesKHR& videoCodecCapabilities,
                                                VkVideoEncodeQuantizationMapCapabilitiesKHR& quantizationMapCapabilities,
                                                VkVideoEncodeCodecQuantizationMapCapabilitiesKHR& codecQuantizationMapCapabilities,
-                                               VkVideoEncodeIntraRefreshCapabilitiesKHR& intraRefreshCapabilities) {
+                                               VkVideoEncodeIntraRefreshCapabilitiesKHR& intraRefreshCapabilities,
+                                               VkVideoEncodeDownsampledPicturesCapabilitiesNV* pDownsampledPicturesCapabilities = nullptr) {
 
         // Only chain the intra-refresh capabilities when the physical device actually
         // exposes VK_KHR_video_encode_intra_refresh. Chaining a struct whose extension the
@@ -80,7 +81,18 @@ public:
         intraRefreshCapabilities = VkVideoEncodeIntraRefreshCapabilitiesKHR { VK_STRUCTURE_TYPE_VIDEO_ENCODE_INTRA_REFRESH_CAPABILITIES_KHR, nullptr };
         const bool hasIntraRefresh =
             (vkDevCtx->FindDeviceExtension(VK_KHR_VIDEO_ENCODE_INTRA_REFRESH_EXTENSION_NAME) != nullptr);
-        codecQuantizationMapCapabilities = VkVideoEncodeCodecQuantizationMapCapabilitiesKHR { VK_STRUCTURE_TYPE_VIDEO_ENCODE_CODEC_QUANTIZATION_MAP_CAPABILITIES_KHR, hasIntraRefresh ? &intraRefreshCapabilities : nullptr };
+        // VK_NV_video_encode_downsampled_pictures follows the same rule: chained only
+        // when the device exposes the extension; left zero-initialised otherwise, which
+        // reads as "downsampled pictures are not usable with this profile".
+        void* pAfterCodecQuantizationMap = hasIntraRefresh ? static_cast<void*>(&intraRefreshCapabilities) : nullptr;
+        if (pDownsampledPicturesCapabilities != nullptr) {
+            *pDownsampledPicturesCapabilities = VkVideoEncodeDownsampledPicturesCapabilitiesNV { VK_STRUCTURE_TYPE_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_CAPABILITIES_NV, nullptr };
+            if (vkDevCtx->FindDeviceExtension(VK_NV_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_EXTENSION_NAME) != nullptr) {
+                pDownsampledPicturesCapabilities->pNext = pAfterCodecQuantizationMap;
+                pAfterCodecQuantizationMap = pDownsampledPicturesCapabilities;
+            }
+        }
+        codecQuantizationMapCapabilities = VkVideoEncodeCodecQuantizationMapCapabilitiesKHR { VK_STRUCTURE_TYPE_VIDEO_ENCODE_CODEC_QUANTIZATION_MAP_CAPABILITIES_KHR, pAfterCodecQuantizationMap };
         quantizationMapCapabilities = VkVideoEncodeQuantizationMapCapabilitiesKHR { VK_STRUCTURE_TYPE_VIDEO_ENCODE_QUANTIZATION_MAP_CAPABILITIES_KHR, &codecQuantizationMapCapabilities };
         videoCodecCapabilities  = VkVideoEncodeCodecCapabilitiesKHR { VK_STRUCTURE_TYPE_VIDEO_ENCODE_CODEC_CAPABILITIES_KHR, &quantizationMapCapabilities };
         videoEncodeCapabilities = VkVideoEncodeCapabilitiesKHR { VK_STRUCTURE_TYPE_VIDEO_ENCODE_CAPABILITIES_KHR, &videoCodecCapabilities };
@@ -99,13 +111,20 @@ public:
                                                                        const VkVideoCoreProfile& videoProfile,
                                                                        uint32_t qualityLevel,
                                                                        VkVideoEncodeQualityLevelPropertiesKHR& qualityLevelProperties,
-                                                                       VkVideoEncodeCodecQualityLevelPropertiesKHR& codecQualityLevelProperties)
+                                                                       VkVideoEncodeCodecQualityLevelPropertiesKHR& codecQualityLevelProperties,
+                                                                       VkVideoEncodeQualityLevelDownsampledPicturesPropertiesNV* pDownsampledPicturesProperties = nullptr)
     {
         VkPhysicalDeviceVideoEncodeQualityLevelInfoKHR qualityLevelInfo = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_ENCODE_QUALITY_LEVEL_INFO_KHR,
                                                                             nullptr,
                                                                             videoProfile.GetProfile(),
                                                                             qualityLevel};
         codecQualityLevelProperties = VkVideoEncodeCodecQualityLevelPropertiesKHR { VK_STRUCTURE_TYPE_VIDEO_ENCODE_CODEC_QUALITY_LEVEL_PROPERTIES_KHR };
+        if (pDownsampledPicturesProperties != nullptr) {
+            *pDownsampledPicturesProperties = VkVideoEncodeQualityLevelDownsampledPicturesPropertiesNV { VK_STRUCTURE_TYPE_VIDEO_ENCODE_QUALITY_LEVEL_DOWNSAMPLED_PICTURES_PROPERTIES_NV };
+            if (vkDevCtx->FindDeviceExtension(VK_NV_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_EXTENSION_NAME) != nullptr) {
+                codecQualityLevelProperties.pNext = pDownsampledPicturesProperties;
+            }
+        }
         qualityLevelProperties = VkVideoEncodeQualityLevelPropertiesKHR { VK_STRUCTURE_TYPE_VIDEO_ENCODE_QUALITY_LEVEL_PROPERTIES_KHR, &codecQualityLevelProperties };
         VkResult result = vkDevCtx->GetPhysicalDeviceVideoEncodeQualityLevelPropertiesKHR(vkDevCtx->getPhysicalDevice(),
                             &qualityLevelInfo, &qualityLevelProperties);
@@ -555,6 +574,36 @@ public:
         vkDevCtx->GetPhysicalDeviceFeatures2(vkDevCtx->getPhysicalDevice(),
                                              &deviceFeatures);
         return (videoMaintenance2Features.videoMaintenance2 == VK_TRUE);
+    }
+
+    // True only when VK_NV_video_encode_downsampled_pictures is enabled on the device
+    // and reports the videoEncodeDownsampledPictures feature. The feature structure is
+    // chained only for an enabled extension (VUID-VkPhysicalDeviceFeatures2-pNext-pNext).
+    static bool IsVideoEncodeDownsampledPicturesSupported(const VulkanDeviceContext* vkDevCtx)
+    {
+        if (vkDevCtx->FindRequiredDeviceExtension(VK_NV_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_EXTENSION_NAME) == nullptr) {
+            return false;
+        }
+        VkPhysicalDeviceVideoEncodeDownsampledPicturesFeaturesNV downsampledPicturesFeatures {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_FEATURES_NV, nullptr, VK_FALSE };
+        VkPhysicalDeviceFeatures2 deviceFeatures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &downsampledPicturesFeatures};
+        vkDevCtx->GetPhysicalDeviceFeatures2(vkDevCtx->getPhysicalDevice(), &deviceFeatures);
+        return (downsampledPicturesFeatures.videoEncodeDownsampledPictures == VK_TRUE);
+    }
+
+    // True only when VK_KHR_unified_image_layouts is enabled on the device and reports
+    // unifiedImageLayoutsVideo: video coding may then access images in GENERAL.
+    static bool IsUnifiedImageLayoutsVideoSupported(const VulkanDeviceContext* vkDevCtx)
+    {
+        if (vkDevCtx->FindRequiredDeviceExtension(VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME) == nullptr) {
+            return false;
+        }
+        VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR unifiedImageLayoutsFeatures {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR, nullptr, VK_FALSE, VK_FALSE };
+        VkPhysicalDeviceFeatures2 deviceFeatures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &unifiedImageLayoutsFeatures};
+        vkDevCtx->GetPhysicalDeviceFeatures2(vkDevCtx->getPhysicalDevice(), &deviceFeatures);
+        return (unifiedImageLayoutsFeatures.unifiedImageLayouts == VK_TRUE) &&
+               (unifiedImageLayoutsFeatures.unifiedImageLayoutsVideo == VK_TRUE);
     }
 
     static bool IsVideoEncodeIntraRefreshSupported(const VulkanDeviceContext* vkDevCtx)

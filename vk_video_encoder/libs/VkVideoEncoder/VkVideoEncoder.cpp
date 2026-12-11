@@ -1968,11 +1968,11 @@ VkResult VkVideoEncoder::StageInputFrame(VkSharedBaseObj<VkVideoEncodeFrameInfo>
                                       VK_IMAGE_LAYOUT_GENERAL);
         }
 
-        if (m_encoderConfig->enablePictureRowColReplication == 1) {
+        if (m_encoderConfig->inputPictureRowColReplication == 1) {
             // replicate the last row and column to the padding area
             dstPictureResourceInfo.codedExtent.width = m_encoderConfig->encodeAlignedWidth;
             dstPictureResourceInfo.codedExtent.height = m_encoderConfig->encodeAlignedHeight;
-        } else if (m_encoderConfig->enablePictureRowColReplication == 2) {
+        } else if (m_encoderConfig->inputPictureRowColReplication == 2) {
             // replicate only one row and one column to the padding area
             if (dstPictureResourceInfo.codedExtent.width < m_encoderConfig->encodeAlignedWidth) {
                 dstPictureResourceInfo.codedExtent.width += 1;
@@ -1980,6 +1980,14 @@ VkResult VkVideoEncoder::StageInputFrame(VkSharedBaseObj<VkVideoEncodeFrameInfo>
             if (dstPictureResourceInfo.codedExtent.height < m_encoderConfig->encodeAlignedHeight) {
                 dstPictureResourceInfo.codedExtent.height += 1;
             }
+        } else if (m_encoderConfig->enablePictureRowColReplication == 3) {
+            // auto, where the implementation replicates the edges itself: it does so past the
+            // coded extent rounded up to whole 4:2:0 chroma samples. Up to there the picture is
+            // written here: an odd last column or row, and the part of the coded extent the
+            // input does not cover when the coded extent was raised to minCodedExtent.
+            dstPictureResourceInfo.codedExtent = {
+                std::min(vk::alignedSize(m_encoderConfig->encodeWidth,  2u), m_encoderConfig->encodeAlignedWidth),
+                std::min(vk::alignedSize(m_encoderConfig->encodeHeight, 2u), m_encoderConfig->encodeAlignedHeight) };
         } else {
             // row and column replication is disabled. Don't touch the image padding area.
             dstPictureResourceInfo.codedExtent = copyImageExtent;
@@ -1992,7 +2000,9 @@ VkResult VkVideoEncoder::StageInputFrame(VkSharedBaseObj<VkVideoEncodeFrameInfo>
         // Get image view for filter (nullptr if no pool)
         VkSharedBaseObj<VkImageResourceView> subsampledImageView;
 #ifdef NV_AQ_GPU_LIB_SUPPORTED
-        // Get subsampled Y image if pool is available (ref-counted in encodeFrameInfo)
+        // Get subsampled Y image if pool is available (ref-counted in encodeFrameInfo). With
+        // downsampled pictures there is no such pool: the NVIDIA AQ map library reads the luma
+        // of the picture.
         if (m_inputSubsampledImagePool != nullptr) {
             bool success = m_inputSubsampledImagePool->GetAvailableImage(encodeFrameInfo->subsampledImageResource,
                                                                          VK_IMAGE_LAYOUT_GENERAL);
@@ -2011,16 +2021,50 @@ VkResult VkVideoEncoder::StageInputFrame(VkSharedBaseObj<VkVideoEncodeFrameInfo>
         }
 #endif // NV_AQ_GPU_LIB_SUPPORTED
 
+        // VK_NV_video_encode_downsampled_pictures: the filter's subsampled output is this
+        // frame's downsampled input picture, written in the same dispatch as the encode input.
+        VkVideoPictureResourceInfoKHR downsampledFilterOutputInfo { VK_STRUCTURE_TYPE_VIDEO_PICTURE_RESOURCE_INFO_KHR };
+        const VkVideoPictureResourceInfoKHR* pSubsampledPictureInfo = nullptr;
+        if (m_downsampledImagePool != nullptr) {
+            result = AcquireDownsampledInputPicture(cmdBuf, encodeFrameInfo, subsampledImageView,
+                                                    downsampledFilterOutputInfo);
+            if (result != VK_SUCCESS) {
+                return result;
+            }
+            pSubsampledPictureInfo = &downsampledFilterOutputInfo;
+#ifdef NV_AQ_GPU_LIB_SUPPORTED
+            if (m_aqReadsDownsampledPictures) {
+                result = AcquireDownsampledLuma(encodeFrameInfo);
+                if (result != VK_SUCCESS) {
+                    return result;
+                }
+            }
+#endif // NV_AQ_GPU_LIB_SUPPORTED
+        }
+
         result = m_inputComputeFilter->RecordCommandBuffer(cmdBuf,
                                                            encodeFrameInfo->inputCmdBuffer->GetNodePoolIndex(),
                                                            linearInputImageView.get(),
                                                            &srcPictureResourceInfo,
                                                            srcEncodeImageView.get(),
                                                            &dstPictureResourceInfo,
-                                                           subsampledImageView.get()); // nullptr if no pool
+                                                           subsampledImageView.get(), // nullptr if no pool
+                                                           pSubsampledPictureInfo);
 
         if (result != VK_SUCCESS) {
             return result;
+        }
+
+        // The encode reads the downsampled picture in VIDEO_ENCODE_SRC_KHR, as it reads the input
+        // (see the hand-off of the filter's output below), and nothing else writes it while a
+        // DPB image holds it. The filter's trailing barrier makes its writes available. With
+        // the NVIDIA AQ map library the picture stays in GENERAL: the library reads its luma
+        // after this dispatch, and again as the previous or next picture of other frames,
+        // while the picture is encoded or held by a DPB image; the encode reads it in GENERAL
+        // too (unifiedImageLayoutsVideo, EncoderConfig::ResolveDownsampledPictures).
+        if ((encodeFrameInfo->downsampledImageResource != nullptr) && !m_aqReadsDownsampledPictures) {
+            TransitionImageLayout(cmdBuf, subsampledImageView, VK_IMAGE_LAYOUT_GENERAL,
+                                  VK_IMAGE_LAYOUT_VIDEO_ENCODE_SRC_KHR);
         }
 
         // What ACTUALLY ran, for SubmitStagedInputFrame. Recorded after the
@@ -2039,9 +2083,13 @@ VkResult VkVideoEncoder::StageInputFrame(VkSharedBaseObj<VkVideoEncodeFrameInfo>
         // opinion about what its consumer needs. This library does: the
         // consumer is vkCmdEncodeVideoKHR, and GENERAL satisfies
         // VUID-vkCmdEncodeVideoKHR-pEncodeInfo-10811 only when the
-        // unifiedImageLayoutsVideo feature is enabled. This library never
-        // enables it, so without this barrier the filter arm would encode out
-        // of GENERAL, in violation of the spec.
+        // unifiedImageLayoutsVideo feature is enabled. The encode input does
+        // not require the feature: the encoder requests it only for the
+        // downsampled pictures the NVIDIA AQ map library reads, and an
+        // embedder's device need not enable it. So the input is moved to
+        // VIDEO_ENCODE_SRC here; without this barrier the filter arm would
+        // encode out of GENERAL on a device without the feature, in violation
+        // of the spec.
         //
         // AFTER THE RECORD, NOT INSIDE THE BLOCK ABOVE: the dispatch is what
         // fills the image, so a transition placed with the acquire would
@@ -3278,6 +3326,14 @@ VkResult VkVideoEncoder::InitEncoder(VkSharedBaseObj<EncoderConfig>& encoderConf
         return VK_ERROR_FEATURE_NOT_PRESENT;
     }
 
+    // VK_NV_video_encode_downsampled_pictures: settle whether this session supplies
+    // downsampled pictures before anything is sized from the decision.
+    result = encoderConfig->ResolveDownsampledPictures(m_vkDevCtx);
+    if (result != VK_SUCCESS) {
+        return result;
+    }
+    encoderConfig->ResolvePictureEdgeReplication(m_vkDevCtx);
+
     if (encoderConfig->useDpbArray == false &&
         (encoderConfig->videoCapabilities.flags & VK_VIDEO_CAPABILITY_SEPARATE_REFERENCE_IMAGES_BIT_KHR) == 0) {
         LOG_S_INFO << "Separate DPB was requested, but the implementation does not support it!" << std::endl;
@@ -3762,6 +3818,15 @@ VkResult VkVideoEncoder::InitEncoder(VkSharedBaseObj<EncoderConfig>& encoderConf
             sessionCreateFlags |= VK_VIDEO_SESSION_CREATE_ALLOW_ENCODE_EMPHASIS_MAP_BIT_KHR;
         }
     }
+    // The session's downsample factors: the input compute filter produces 2x2 pictures.
+    VkVideoEncodeDownsampledPicturesSessionCreateInfoNV downsampledSessionCreateInfo {
+        VK_STRUCTURE_TYPE_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_SESSION_CREATE_INFO_NV, nullptr,
+        VK_VIDEO_ENCODE_DOWNSAMPLE_FACTOR_2X2_BIT_NV };
+    if (m_encoderConfig->useDownsampledPictures) {
+        sessionCreateFlags |= VK_VIDEO_SESSION_CREATE_ALLOW_ENCODE_DOWNSAMPLED_PICTURES_BIT_NV;
+        downsampledSessionCreateInfo.pNext = sessionCreateInfoChain;
+        sessionCreateInfoChain = &downsampledSessionCreateInfo;
+    }
 
     VkVideoEncodeSessionIntraRefreshCreateInfoKHR intraRefreshCreateInfo{};
     if (m_encoderConfig->enableIntraRefresh) {
@@ -3961,7 +4026,7 @@ VkResult VkVideoEncoder::InitEncoder(VkSharedBaseObj<EncoderConfig>& encoderConf
     });
 
     // The input images extend to pictureAccessGranularity, the area the encoder may read: the
-    // filter replicates the last row and column into it (enablePictureRowColReplication), and
+    // filter replicates the last row and column into it (inputPictureRowColReplication), and
     // texels outside an image are not part of it, so they must lie inside the image. They also
     // hold whole chroma samples where the granularity does not provide them.
     const VkExtent2D inputImageExtent = ChromaAlignedExtent(m_imageInFormat, {
@@ -4171,6 +4236,16 @@ VkResult VkVideoEncoder::InitEncoder(VkSharedBaseObj<EncoderConfig>& encoderConf
         return result;
     }
 
+    // With IMPLEMENTATION the implementation keeps the downsampled reference pictures of each
+    // DPB picture in the downsampled reference storage of its DPB image, which it sizes from the
+    // image's own creation parameters. Creating the DPB images with the session's factors is all
+    // the encoder does for it.
+    if (encoderConfig->useDownsampledPictures &&
+        (encoderConfig->downsampledReferenceSource ==
+            VK_VIDEO_ENCODE_DOWNSAMPLED_REFERENCE_SOURCE_IMPLEMENTATION_BIT_NV)) {
+        m_dpbImagePool->SetDownsampleFactors(VK_VIDEO_ENCODE_DOWNSAMPLE_FACTOR_2X2_BIT_NV);
+    }
+
     const uint32_t numEncodeImagesInFlight = std::max<uint32_t>(m_holdRefFramesInQueue + m_holdRefFramesInQueue * m_encoderConfig->gopStructure.GetConsecutiveBFrameCount(), 4);
     const uint32_t asyncAssemblySlack = m_encoderConfig->asyncAssembly ? m_encoderConfig->numBitstreamBuffersToPreallocate : 0;
     const uint32_t maxEncodeQueueDepth = std::max<uint32_t>(maxDpbPicturesCount, maxActiveReferencePicturesCount) + numEncodeImagesInFlight + asyncAssemblySlack;
@@ -4344,6 +4419,13 @@ VkResult VkVideoEncoder::InitEncoder(VkSharedBaseObj<EncoderConfig>& encoderConf
         const bool dumpAq = !m_encoderConfig->aqDumpDir.empty();
         config.enableBufferDumping = dumpAq;
         config.enableRawFilesDumping = dumpAq;
+        // The raw dump copies the NVIDIA AQ map library's luma image as a single-plane image
+        // (the color aspect). The luma the library reads with downsampled pictures is a plane
+        // of a Y'CbCr image, which that copy cannot address, so the raw dump is left out; the
+        // library's results (maps, costs) are dumped in either case.
+        if (encoderConfig->useDownsampledPictures) {
+            config.enableRawFilesDumping = false;
+        }
         config.outputDumpDir = dumpAq ? m_encoderConfig->aqDumpDir.c_str() : nullptr;
         // Use input order for dump filenames (nvpro encoder expects input order, not encode order)
         config.dumpFilenameOrdering = nvenc_aq::EncodeAqAnalyzes::AQConfig::AQ_DUMP_FILENAME_INPUT_ORDER;
@@ -4499,6 +4581,13 @@ VkResult VkVideoEncoder::InitEncoder(VkSharedBaseObj<EncoderConfig>& encoderConf
             filterFlags |= VulkanFilterYuvCompute::FLAG_ENABLE_Y_SUBSAMPLING;
         }
 #endif // NV_AQ_GPU_LIB_SUPPORTED
+        // VK_NV_video_encode_downsampled_pictures: the filter writes each encode input picture
+        // and, in the same dispatch, its 2x2 downsampled picture, luma and chroma, as its
+        // subsampled output. The NVIDIA AQ map library then reads the picture's luma plane.
+        if (encoderConfig->useDownsampledPictures) {
+            filterFlags |= VulkanFilterYuvCompute::FLAG_ENABLE_Y_SUBSAMPLING |
+                           VulkanFilterYuvCompute::FLAG_ENABLE_CBCR_SUBSAMPLING;
+        }
         // Enable row/column replication
         filterFlags |= VulkanFilterYuvCompute::FLAG_ENABLE_ROW_COLUMN_REPLICATION_ALL;
 
@@ -4550,13 +4639,6 @@ VkResult VkVideoEncoder::InitEncoder(VkSharedBaseObj<EncoderConfig>& encoderConf
 
 #ifdef NV_AQ_GPU_LIB_SUPPORTED
         if (m_aqAnalyzes) {
-            // Allocate subsampled image pool for the new filter capability
-            result = VulkanVideoImagePool::Create(m_vkDevCtx, m_inputSubsampledImagePool);
-            if (result != VK_SUCCESS) {
-                LOG_ERROR("InitEncoder: Failed to create inputSubsampledImagePool.\n");
-                return result;
-            }
-
             // Subsampled dimensions: half of input dimensions
             VkExtent2D subsampledExtent {
                 (std::max(m_maxCodedExtent.width, encoderConfig->input.width) + 1) / 2,
@@ -4567,6 +4649,22 @@ VkResult VkVideoEncoder::InitEncoder(VkSharedBaseObj<EncoderConfig>& encoderConf
             const uint32_t subsampledExtentAlign = 32;
             subsampledExtent.width = vk::alignedSize(subsampledExtent.width, subsampledExtentAlign);
             subsampledExtent.height = vk::alignedSize(subsampledExtent.height, subsampledExtentAlign);
+
+            // With downsampled pictures the filter's subsampled output is the picture, and the
+            // NVIDIA AQ map library reads its luma (AcquireDownsampledLuma) over the extent of
+            // the luma image it reads without them.
+            m_aqReadsDownsampledPictures = encoderConfig->useDownsampledPictures;
+            m_aqLumaExtent = subsampledExtent;
+        }
+
+        if (m_aqAnalyzes && !m_aqReadsDownsampledPictures) {
+            // Allocate subsampled image pool for the new filter capability
+            result = VulkanVideoImagePool::Create(m_vkDevCtx, m_inputSubsampledImagePool);
+            if (result != VK_SUCCESS) {
+                LOG_ERROR("InitEncoder: Failed to create inputSubsampledImagePool.\n");
+                return result;
+            }
+            const VkExtent2D subsampledExtent = m_aqLumaExtent;
 
             // Determine format based on input bit depth
             const VkMpFormatInfo* inputMpInfo = YcbcrVkFormatInfo(encoderConfig->input.vkFormat);
@@ -4597,6 +4695,13 @@ VkResult VkVideoEncoder::InitEncoder(VkSharedBaseObj<EncoderConfig>& encoderConf
             }
         }
 #endif // NV_AQ_GPU_LIB_SUPPORTED
+
+        if (encoderConfig->useDownsampledPictures) {
+            result = InitDownsampledPictures(imageExtent, inImageUsage);
+            if (result != VK_SUCCESS) {
+                return result;
+            }
+        }
     } else
 #endif  // VK_VIDEO_SAMPLES_COMPUTE_FILTER_SUPPORTED
     {
@@ -5981,6 +6086,205 @@ bool VkVideoEncoder::HandleCtrlCmd(VkSharedBaseObj<VkVideoEncodeFrameInfo>& enco
     return sendRateControlCmd;
 }
 
+#ifdef VK_VIDEO_SAMPLES_COMPUTE_FILTER_SUPPORTED
+VkResult VkVideoEncoder::InitDownsampledPictures(const VkExtent2D& inputImageExtent,
+                                                 VkImageUsageFlags inputImageUsage)
+{
+    // The input compute filter writes the pictures as its subsampled output (InitEncoder sets
+    // its flags); this creates the images it writes them into.
+    VkResult result = VulkanVideoImagePool::Create(m_vkDevCtx, m_downsampledImagePool);
+    if (result != VK_SUCCESS) {
+        LOG_ERROR("InitEncoder: Failed to create downsampledImagePool.\n");
+        return result;
+    }
+
+    // ceil(w/2) x ceil(h/2) of the largest input, rounded up to whole chroma samples and to
+    // the granularity up to which the implementation may read past the coded extent, so
+    // that the margin lies inside the image, where the filter can pad it as it pads the
+    // input picture (AcquireDownsampledInputPicture).
+    const VkExtent2D granularity = m_encoderConfig->downsampledPicturesCapabilities.downsampledPictureGranularity;
+    VkExtent2D downsampledExtent {
+        vk::alignedSize(vk::alignedSize((inputImageExtent.width  + 1) / 2, 2u), std::max(granularity.width,  1u)),
+        vk::alignedSize(vk::alignedSize((inputImageExtent.height + 1) / 2, 2u), std::max(granularity.height, 1u))
+    };
+    // The NVIDIA AQ map library reads the luma over the extent of its own luma image, which the
+    // images therefore cover.
+    if (m_aqReadsDownsampledPictures) {
+        downsampledExtent.width  = std::max(downsampledExtent.width,  m_aqLumaExtent.width);
+        downsampledExtent.height = std::max(downsampledExtent.height, m_aqLumaExtent.height);
+    }
+    m_downsampledImagePool->SetDownsampleFactors(VK_VIDEO_ENCODE_DOWNSAMPLE_FACTOR_2X2_BIT_NV);
+
+    // A reduced picture is held by its frame from the filter to the encode; the implementation
+    // copies whatever it keeps of it. The NVIDIA AQ map library holds the pictures of the frames
+    // it analyzes as well, as many as the luma images it holds without them.
+    const uint32_t numAqImages = m_aqReadsDownsampledPictures ? (m_encoderConfig->numInputImages + 4) : 0;
+    const uint32_t numImages = std::min<uint32_t>(
+        (uint32_t)(m_inputImagePool->size() + m_dpbImagePool->size() + numAqImages),
+        (uint32_t)VulkanVideoImagePool::maxImages);
+
+    // The compute filter writes the pictures (and the NVIDIA AQ map library reads their luma) on the
+    // compute queue; the encodes read them on the video encode queue, the picture's own encode
+    // only. The images are shared by both
+    // families (VK_SHARING_MODE_CONCURRENT), as the encode input images the filter writes are:
+    // an EXCLUSIVE image would need a release and an acquire for every use on the other family.
+    const std::vector<uint32_t> downsampledQueueFamilies {
+        (uint32_t)m_vkDevCtx->GetVideoEncodeQueueFamilyIdx(),
+        (uint32_t)m_vkDevCtx->GetComputeQueueFamilyIdx() };
+    result = m_downsampledImagePool->Configure(m_vkDevCtx,
+                                               numImages,
+                                               m_imageInFormat,
+                                               downsampledExtent,
+                                               inputImageUsage | VK_IMAGE_USAGE_STORAGE_BIT,
+                                               downsampledQueueFamilies,
+                                               VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                                               nullptr,
+                                               VK_IMAGE_ASPECT_COLOR_BIT,
+                                               false,   // useImageArray
+                                               false,   // useImageViewArray
+                                               false);  // useLinear
+    if (result != VK_SUCCESS) {
+        LOG_ERROR("InitEncoder: Failed to Configure downsampledImagePool.\n");
+        return result;
+    }
+
+    m_downsampledLumaViews.assign(m_downsampledImagePool->size(), VkSharedBaseObj<VkImageResourceView>());
+
+    if (m_verbose) {
+        LOG_INFO("Downsampled pictures: %u x %u pool of %u, box filter, reference source 0x%x%s\n",
+                 downsampledExtent.width, downsampledExtent.height, numImages,
+                 m_encoderConfig->downsampledReferenceSource,
+                 m_aqReadsDownsampledPictures ? ", luma read by the NVIDIA AQ map library" : "");
+    }
+    return VK_SUCCESS;
+}
+
+#ifdef NV_AQ_GPU_LIB_SUPPORTED
+VkResult VkVideoEncoder::AcquireDownsampledLuma(VkSharedBaseObj<VkVideoEncodeFrameInfo>& encodeFrameInfo)
+{
+    // The NVIDIA AQ map library reads the luma of the frame's downsampled picture, as the filter
+    // writes it, through an R8 or R16 view of the picture's Y plane, made once per pool image.
+    VkSharedBaseObj<VulkanVideoImagePoolNode>& picture = encodeFrameInfo->downsampledImageResource;
+    const int32_t index = picture->GetImageIndex();
+    if ((index < 0) || ((size_t)index >= m_downsampledLumaViews.size())) {
+        assert(!"Downsampled picture outside its pool");
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    if (m_downsampledLumaViews[index] == nullptr) {
+        VkSharedBaseObj<VkImageResourceView> pictureView;
+        picture->GetImageView(pictureView);
+        VkSharedBaseObj<VkImageResource> imageResource = pictureView->GetImageResource();
+        VkImageSubresourceRange lumaRange = pictureView->GetImageSubresourceRange();
+        lumaRange.aspectMask = VK_IMAGE_ASPECT_PLANE_0_BIT;
+        lumaRange.levelCount = 1;
+        lumaRange.layerCount = 1;
+        const VkResult result = VkImageResourceView::CreatePlaneView(m_vkDevCtx, imageResource, lumaRange,
+                                                                     VK_IMAGE_USAGE_STORAGE_BIT,
+                                                                     m_downsampledLumaViews[index]);
+        if (result != VK_SUCCESS) {
+            LOG_ERROR("Failed to create the luma view of a downsampled picture (%d)\n", result);
+            return result;
+        }
+    }
+
+    // The NVIDIA AQ map library takes its luma as a pool node, which it keeps while it
+    // analyzes this frame and the frames that read it as their previous or next picture. This
+    // node holds the picture (its companion), so the picture is not reused while the library
+    // may read it.
+    VkResult result = VulkanVideoImagePoolNode::CreateExternal(m_vkDevCtx, m_downsampledLumaViews[index],
+                                                               VK_IMAGE_LAYOUT_GENERAL,
+                                                               encodeFrameInfo->subsampledImageResource);
+    if (result != VK_SUCCESS) {
+        return result;
+    }
+    encodeFrameInfo->subsampledImageResource->GetPictureResourceInfo()->codedExtent = m_aqLumaExtent;
+    encodeFrameInfo->subsampledImageResource->SetCompanion(picture);
+    return VK_SUCCESS;
+}
+#endif // NV_AQ_GPU_LIB_SUPPORTED
+
+VkResult VkVideoEncoder::AcquireDownsampledInputPicture(VkCommandBuffer cmdBuf,
+                                                        VkSharedBaseObj<VkVideoEncodeFrameInfo>& encodeFrameInfo,
+                                                        VkSharedBaseObj<VkImageResourceView>& downsampledImageView,
+                                                        VkVideoPictureResourceInfoKHR& filterOutputInfo)
+{
+    bool success = m_downsampledImagePool->GetAvailableImage(encodeFrameInfo->downsampledImageResource,
+                                                             VK_IMAGE_LAYOUT_GENERAL);
+    if (!success || (encodeFrameInfo->downsampledImageResource == nullptr)) {
+        assert(!"No downsampled picture available");
+        return VK_ERROR_OUT_OF_POOL_MEMORY;
+    }
+
+    encodeFrameInfo->downsampledImageResource->GetImageView(downsampledImageView);
+
+    // The picture the encode reads: ceil(w/2) x ceil(h/2) of its coded extent.
+    VkVideoPictureResourceInfoKHR* pDownsampledPictureInfo =
+        encodeFrameInfo->downsampledImageResource->GetPictureResourceInfo();
+    pDownsampledPictureInfo->codedOffset = { 0, 0 };
+    pDownsampledPictureInfo->codedExtent = { (m_encoderConfig->encodeWidth + 1) / 2,
+                                             (m_encoderConfig->encodeHeight + 1) / 2 };
+
+    // The filter overwrites every texel it covers; the previous contents are discarded.
+    TransitionImageLayout(cmdBuf, downsampledImageView,
+                          VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+
+    // The margin past the coded extent follows downsampledPictureRowColReplication: 1
+    // replicates the last row and column up to the granularity the implementation reads to,
+    // 2 one row and column, 0 leaves it unwritten. By default it replicates where the
+    // implementation reads the margin as it is: when it reports DOWNSAMPLED_MARGIN_READ; elsewhere the
+    // implementation replicates the edges past the chroma-aligned extent itself. The filter
+    // writes the picture up to the extent given here, independently of the input picture's,
+    // and clamps its source to the full-resolution picture, so the margin replicates the
+    // edge. The encode still receives the true coded extent.
+    const VkExtent2D granularity = m_encoderConfig->downsampledPicturesCapabilities.downsampledPictureGranularity;
+    const VkExtent2D imageExtent = m_downsampledImagePool->GetImageExtent();
+    const uint32_t replication = m_encoderConfig->downsampledPictureRowColReplication;
+    filterOutputInfo = *pDownsampledPictureInfo;
+    if (replication == 1) {
+        filterOutputInfo.codedExtent = {
+            std::min(vk::alignedSize(pDownsampledPictureInfo->codedExtent.width,  std::max(granularity.width,  1u)), imageExtent.width),
+            std::min(vk::alignedSize(pDownsampledPictureInfo->codedExtent.height, std::max(granularity.height, 1u)), imageExtent.height) };
+    } else if (replication == 2) {
+        filterOutputInfo.codedExtent = {
+            std::min(pDownsampledPictureInfo->codedExtent.width  + 1, imageExtent.width),
+            std::min(pDownsampledPictureInfo->codedExtent.height + 1, imageExtent.height) };
+    } else if (m_encoderConfig->enablePictureRowColReplication == 3) {
+        // auto, where the implementation replicates the edges itself: from the coded extent
+        // rounded up to whole 4:2:0 chroma samples, so an odd last column or row is written here.
+        filterOutputInfo.codedExtent = {
+            std::min(vk::alignedSize(pDownsampledPictureInfo->codedExtent.width,  2u), imageExtent.width),
+            std::min(vk::alignedSize(pDownsampledPictureInfo->codedExtent.height, 2u), imageExtent.height) };
+    }
+    return VK_SUCCESS;
+}
+#endif  // VK_VIDEO_SAMPLES_COMPUTE_FILTER_SUPPORTED
+
+void VkVideoEncoder::ChainDownsampledPictures(VkSharedBaseObj<VkVideoEncodeFrameInfo>& encodeFrameInfo)
+{
+    // The implementation keeps the downsampled reference pictures with the DPB pictures (the
+    // IMPLEMENTATION source), so the encode gets this frame's downsampled input picture and
+    // nothing per DPB slot.
+    // Every reference must have been encoded in the same downsampled picture mode (with or without
+    // the structure, and with the same reference source), so the encoder starts or stops
+    // specifying downsampled pictures only at an IDR picture, which uses no references.
+    if (encodeFrameInfo->downsampledImageResource == nullptr) {
+        return;
+    }
+
+    encodeFrameInfo->downsampledPicturesInfo.pNext = nullptr;
+    // The session's factors, 2x2 alone: one picture.
+    encodeFrameInfo->downsampledPicturesInfo.downsampleFactors = VK_VIDEO_ENCODE_DOWNSAMPLE_FACTOR_2X2_BIT_NV;
+    encodeFrameInfo->downsampledPicturesInfo.downsampledInputPictureCount = 1;
+    encodeFrameInfo->downsampledPicturesInfo.pDownsampledInputPictures =
+        encodeFrameInfo->downsampledImageResource->GetPictureResourceInfo();
+    encodeFrameInfo->downsampledPicturesInfo.filterClass = m_encoderConfig->downsamplingFilterClass;
+    encodeFrameInfo->downsampledPicturesInfo.referenceSource = m_encoderConfig->downsampledReferenceSource;
+    // The filter writes every plane of the picture.
+    encodeFrameInfo->downsampledPicturesInfo.components = VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURE_COMPONENT_LUMA_BIT_NV |
+                                                          VK_VIDEO_ENCODE_DOWNSAMPLED_PICTURE_COMPONENT_CHROMA_BIT_NV;
+    vk::ChainNextVkStruct(encodeFrameInfo->encodeInfo, encodeFrameInfo->downsampledPicturesInfo);
+}
+
 VkResult VkVideoEncoder::RecordVideoCodingCmd(VkSharedBaseObj<VkVideoEncodeFrameInfo>& encodeFrameInfo,
                                               uint32_t frameIdx, uint32_t ofTotalFrames)
 {
@@ -6008,6 +6312,10 @@ VkResult VkVideoEncoder::RecordVideoCodingCmd(VkSharedBaseObj<VkVideoEncodeFrame
                                                VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
 
     VkCommandBuffer cmdBuf = encodeCmdBuffer->BeginCommandBufferRecording(beginInfo);
+
+    if (m_downsampledImagePool != nullptr) {
+        ChainDownsampledPictures(encodeFrameInfo);
+    }
 
     // ******* Record the video commands *************
     VkVideoBeginCodingInfoKHR encodeBeginInfo { VK_STRUCTURE_TYPE_VIDEO_BEGIN_CODING_INFO_KHR };
@@ -7248,6 +7556,8 @@ int32_t VkVideoEncoder::DeinitEncoder()
     m_linearInputImagePool    = nullptr;
     m_inputImagePool          = nullptr;
     m_dpbImagePool            = nullptr;
+    m_downsampledLumaViews.clear();
+    m_downsampledImagePool    = nullptr;
 
 #ifdef NV_AQ_GPU_LIB_SUPPORTED
     m_aqAnalyzes =  nullptr;

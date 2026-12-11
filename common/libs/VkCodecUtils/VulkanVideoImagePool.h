@@ -272,6 +272,15 @@ public:
         return { m_imageCreateInfo.extent.width, m_imageCreateInfo.extent.height };
     }
 
+    // Creates the images as images for downsampled pictures of the given factors
+    // (VkVideoEncodeDownsampledPictureImageCreateInfoNV): encode input images that hold downsampled
+    // input pictures of those factors, or DPB images that keep downsampled reference storage for
+    // them. Call before Configure(); the default creates ordinary images.
+    void SetDownsampleFactors(VkVideoEncodeDownsampleFactorFlagsNV downsampleFactors)
+    {
+        m_downsampledPictureImageInfo.downsampleFactors = downsampleFactors;
+    }
+
     // For a pool whose images are written on one queue family and read on
     // another.
     //
@@ -357,6 +366,9 @@ private:
     std::vector<uint32_t>                 m_queueFamilyIndices;
     VkVideoCoreProfile                    m_videoProfile;
     VkImageCreateInfo                     m_imageCreateInfo;
+    VkVideoEncodeDownsampledPictureImageCreateInfoNV m_downsampledPictureImageInfo {
+        VK_STRUCTURE_TYPE_VIDEO_ENCODE_DOWNSAMPLED_PICTURE_IMAGE_CREATE_INFO_NV, nullptr,
+        (VkVideoEncodeDownsampleFactorFlagBitsNV)0 };
     VkMemoryPropertyFlags                 m_requiredMemProps;
     uint32_t                              m_poolSize;
     uint32_t                              m_nextNodeToUse;

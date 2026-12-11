@@ -388,6 +388,10 @@ VkResult VulkanVideoImagePool::Configure(const VulkanDeviceContext*        vkDev
     // Image create info for the images
     m_imageCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     m_imageCreateInfo.pNext = pVideoProfile ? m_videoProfile.GetProfileListInfo() : nullptr;
+    if (m_downsampledPictureImageInfo.downsampleFactors != 0) {
+        m_downsampledPictureImageInfo.pNext = m_imageCreateInfo.pNext;
+        m_imageCreateInfo.pNext = &m_downsampledPictureImageInfo;
+    }
     m_imageCreateInfo.imageType = VK_IMAGE_TYPE_2D;
     m_imageCreateInfo.format = imageFormat;
     m_imageCreateInfo.extent = { maxImageExtent.width, maxImageExtent.height, 1 };

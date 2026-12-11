@@ -181,7 +181,11 @@ class TestEncodeSamples:
             return out
 
         assert (strip(control["extra_args"], "--tuningMode") ==
-                strip(ull["extra_args"], "--tuningMode"))
+                strip(ull["extra_args"], "--tuningMode",
+                      "--downsampledPictures"))
+        # The ULL arm turns the pictures off explicitly: left to the
+        # encoder, it would use them wherever the profile prefers them.
+        assert ull["extra_args"][-2:] == ["--downsampledPictures", "0"]
         assert control["source_filepath"] == ull["source_filepath"]
         assert (control["rate_control_check"]["target_bitrate"] ==
                 ull["rate_control_check"]["target_bitrate"])

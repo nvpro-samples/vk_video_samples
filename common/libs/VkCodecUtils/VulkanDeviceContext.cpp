@@ -1202,6 +1202,28 @@ VkResult VulkanDeviceContext::CreateVulkanDevice(int32_t numDecodeQueues,
             pAfterYcbcr = &storage16BitFeatures;
         }
 
+        // VK_NV_video_encode_downsampled_pictures is optional and, like intra refresh,
+        // requested by the encoder alone: chain its feature structure only when the
+        // extension is enabled. Querying it here also enables it at device creation.
+        VkPhysicalDeviceVideoEncodeDownsampledPicturesFeaturesNV downsampledPicturesFeatures {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_FEATURES_NV,
+            pAfterYcbcr,
+            VK_FALSE };
+        if (FindRequiredDeviceExtension(VK_NV_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_EXTENSION_NAME) != nullptr) {
+            pAfterYcbcr = &downsampledPicturesFeatures;
+        }
+
+        // VK_KHR_unified_image_layouts, requested by the encoder for the NVIDIA AQ map library with
+        // downsampled pictures (the encode then reads them in GENERAL), follows the same rule.
+        VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR unifiedImageLayoutsFeatures {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR,
+            pAfterYcbcr,
+            VK_FALSE,
+            VK_FALSE };
+        if (FindRequiredDeviceExtension(VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME) != nullptr) {
+            pAfterYcbcr = &unifiedImageLayoutsFeatures;
+        }
+
         // Required for creating YCbCr samplers used with multi-planar video formats
         VkPhysicalDeviceSamplerYcbcrConversionFeatures samplerYcbcrFeatures { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES,
                                                                                pAfterYcbcr,

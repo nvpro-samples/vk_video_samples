@@ -73,6 +73,7 @@ int main(int argc, const char* argv[])
         VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME,
         VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME,
         VK_KHR_VIDEO_MAINTENANCE_1_EXTENSION_NAME,
+        VK_NV_VIDEO_ENCODE_DOWNSAMPLED_PICTURES_EXTENSION_NAME,
         nullptr
     };
 
@@ -94,6 +95,15 @@ int main(int argc, const char* argv[])
             nullptr
         };
         vkDevCtxt.AddOptDeviceExtensions(quantizationMapExtension);
+    }
+    // The NVIDIA AQ map library with downsampled pictures: the encode reads the pictures in
+    // GENERAL (EncoderConfig::ResolveDownsampledPictures).
+    if (encoderConfig->AdaptiveQuantizationMayReadDownsampledPictures()) {
+        static const char* const unifiedImageLayoutsExtension[] = {
+            VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME,
+            nullptr
+        };
+        vkDevCtxt.AddOptDeviceExtensions(unifiedImageLayoutsExtension);
     }
 
     /********** Start WSI instance extensions support *******************************************/
