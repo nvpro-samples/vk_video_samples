@@ -50,7 +50,7 @@ public:
             return false;
         }
 
-        if (sessionCreateFlags != m_flags) {
+        if (sessionCreateFlags != m_createInfo.flags) {
             return false;
         }
 
@@ -92,6 +92,7 @@ public:
 
     VkVideoSessionKHR GetVideoSession() const { return m_videoSession; }
     uint32_t GetMaxDpbSlots() const { return m_createInfo.maxDpbSlots; }
+    VkExtent2D GetMaxCodedExtent() const { return m_createInfo.maxCodedExtent; }
 
     operator VkVideoSessionKHR() const {
         assert(m_videoSession != VK_NULL_HANDLE);
@@ -103,7 +104,7 @@ private:
     VulkanVideoSession(const VulkanDeviceContext* vkDevCtx,
                        VkVideoCoreProfile* pVideoProfile,
                        const void* sessionCreateInfoChain)
-       : m_flags(), m_profile(*pVideoProfile), m_vkDevCtx(vkDevCtx),
+       : m_profile(*pVideoProfile), m_vkDevCtx(vkDevCtx),
          m_createInfo{ VK_STRUCTURE_TYPE_VIDEO_SESSION_CREATE_INFO_KHR, sessionCreateInfoChain },
          m_videoSession(VkVideoSessionKHR()), m_memoryBound{}
     {
@@ -129,7 +130,6 @@ public:
     }
 
 private:
-    VkVideoSessionCreateFlagsKHR           m_flags;
     VkVideoCoreProfile                     m_profile;
     const VulkanDeviceContext*             m_vkDevCtx;
     VkVideoSessionCreateInfoKHR            m_createInfo;

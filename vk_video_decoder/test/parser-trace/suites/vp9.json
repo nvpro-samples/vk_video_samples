@@ -11,6 +11,7 @@
       "headers": "../streams/vp9-libvpx-altref-64x64.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/vp9-libvpx-altref-64x64.trace",
+      "packet_golden": "../golden/packet/vp9-libvpx-altref-64x64.trace",
       "adapter_known": []
     },
     {
@@ -35,6 +36,7 @@
       "headers": "../streams/vp9-libvpx-profile2-10bit-64x64.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/vp9-libvpx-profile2-10bit-64x64.trace",
+      "packet_golden": "../golden/packet/vp9-libvpx-profile2-10bit-64x64.trace",
       "adapter_known": []
     },
     {
@@ -45,6 +47,7 @@
       "headers": "../streams/vp9-libvpx-tiles-cyclic-aq-512x64.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/vp9-libvpx-tiles-cyclic-aq-512x64.trace",
+      "packet_golden": "../golden/packet/vp9-libvpx-tiles-cyclic-aq-512x64.trace",
       "adapter_known": []
     },
     {
@@ -53,6 +56,7 @@
       "decode_samples": "../../../../tests/decode_samples.json",
       "md5": "../golden/md5/vp9-decode-samples.md5",
       "adapter_md5": "../golden/md5/adapter-vp9-decode-samples.md5",
+      "packet_md5": "../golden/md5/packet-vp9-decode-samples.md5",
       "adapter_known": []
     }
   ]

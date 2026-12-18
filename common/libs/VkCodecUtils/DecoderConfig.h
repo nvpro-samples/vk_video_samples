@@ -86,6 +86,17 @@ struct DecoderConfig {
         syncTestBitstreamCopy = false;
         syncTestGpuOnlyBitstream = false;
         preferDistinctOutput = false;
+        decodeSurfaces = 0;
+        contextDpb = false;
+        decodeSurfaceStatus = false;
+        contextDestroyCheck = false;
+        contextStressIterations = 0;
+        contextConfigureAsVa = -1;
+        contextForceRecreateAt = -1;
+        surfaceSharing = false;
+        surfaceMemoryReport = false;
+        surfaceAccessReader = false;
+        importDmaBuf = false;
         selectVideoWithComputeQueue = false;
         noDeviceFallback = false;
         outputy4m = true; // by default, use Y4M
@@ -96,6 +107,9 @@ struct DecoderConfig {
         exportPreferSmallestBlockHeight = true;
         inlineSessionParameters = false;
         crcOutputFileName.clear();
+        packetTraceFileName.clear();
+        packetRecordFileName.clear();
+        packetReplayFileName.clear();
         help = false;
     }
 
@@ -247,6 +261,123 @@ struct DecoderConfig {
                 "option the decoder takes COINCIDE. Tests the distinct output path",
                 [this](const char **args, const ProgramArgs &a) {
                     preferDistinctOutput = true;
+                    return true;
+                }},
+            {"--decodeSurfaces", nullptr, 1,
+                "Decode into surfaces of a decode device instead of the frame buffer's images, and "
+                "copy each picture into the frame buffer for display and output: implicit (surfaces "
+                "the decoder creates per picture, each at its picture's size) or explicit (surfaces "
+                "made with CreateSurfaces at the sequence's size, profile-independent where the "
+                "device has VK_KHR_video_maintenance1) or imported (explicit surfaces exported as "
+                "dma-bufs with a DRM format modifier and imported again). context decodes with a "
+                "decode context of a decode device (IDecodeDevice::CreateContext) and no frame "
+                "buffer: each picture is written into its implicit surface with no copy, and the "
+                "display queue shows the surfaces; with --noPresent only. context-explicit is "
+                "context with the player's own surfaces, as a VA-API client has: the player creates "
+                "a surface per picture with CreateSurfaces, at the size the decoder gives, and the "
+                "packets name them. Not with the compute filter",
+                [this](const char **args, const ProgramArgs &a) {
+                    if (strcmp(args[0], "implicit") == 0) {
+                        decodeSurfaces = 1;
+                    } else if (strcmp(args[0], "explicit") == 0) {
+                        decodeSurfaces = 2;
+                    } else if (strcmp(args[0], "imported") == 0) {
+                        decodeSurfaces = 3;
+                    } else if (strcmp(args[0], "context") == 0) {
+                        decodeSurfaces = 4;
+                    } else if (strcmp(args[0], "context-explicit") == 0) {
+                        decodeSurfaces = 5;
+                    } else {
+                        std::cerr << "--decodeSurfaces takes implicit, explicit, imported, context or context-explicit"
+                                  << std::endl;
+                        return false;
+                    }
+                    return true;
+                }},
+            {"--contextDpb", nullptr, 0,
+                "With --decodeSurfaces: keep the DPB in one array image, a layer per DPB slot, and "
+                "copy each picture into its surface, as a device without separate reference images "
+                "does",
+                [this](const char **args, const ProgramArgs &a) {
+                    contextDpb = true;
+                    return true;
+                }},
+            {"--contextDestroyCheck", nullptr, 0,
+                "With --decodeSurfaces context-explicit: at the end, destroy the decode context, then "
+                "wait for and query every surface it decoded from another thread, and print the "
+                "results",
+                [this](const char **args, const ProgramArgs &a) {
+                    contextDestroyCheck = true;
+                    return true;
+                }},
+            {"--contextStressTest", nullptr, 1,
+                "With --decodeSurfaces context or context-explicit: before the stream, run N cycles "
+                "of a second decode context that is created, configured, configured again with a "
+                "sequence update of another size and destroyed, while another thread submits "
+                "transfer work on the same decode queue, and print the results",
+                [this](const char **args, const ProgramArgs &a) {
+                    contextStressIterations = static_cast<uint32_t>(std::atoi(args[0]));
+                    return true;
+                }},
+            {"--contextConfigureAsVa", nullptr, 1,
+                "With --decodeSurfaces context or context-explicit: configure the context as a VA-API "
+                "client does: with the given number of DPB slots (0 for the client that does not "
+                "know), no largest coded extent, and, for VP9 and AV1, a sequence update with the "
+                "picture's size before each picture whose size differs from the last one configured",
+                [this](const char **args, const ProgramArgs &a) {
+                    contextConfigureAsVa = std::atoi(args[0]);
+                    return contextConfigureAsVa >= 0;
+                }},
+            {"--contextForceRecreateAt", nullptr, 1,
+                "With --decodeSurfaces context or context-explicit: before the N-th picture, configure "
+                "the context with a sequence update larger than its session, which recreates the "
+                "session; the pictures that reference a picture decoded before are refused. Prints "
+                "the recreation and, at the end, the number of refused pictures",
+                [this](const char **args, const ProgramArgs &a) {
+                    contextForceRecreateAt = std::atoi(args[0]);
+                    return contextForceRecreateAt >= 0;
+                }},
+            {"--surfaceSharing", nullptr, 0,
+                "With --decodeSurfaces implicit, explicit, imported or context-explicit: create the "
+                "surfaces shared (VK_SHARING_MODE_CONCURRENT) by every queue family of the device "
+                "that decodes, encodes, computes or transfers",
+                [this](const char **args, const ProgramArgs &a) {
+                    surfaceSharing = true;
+                    return true;
+                }},
+            {"--surfaceMemoryReport", nullptr, 0,
+                "With --decodeSurfaces: before the stream, create NV12 and P010 surfaces at 1920x1088 "
+                "and 3840x2160, exclusive to decode and shared as --surfaceSharing shares them, and "
+                "print each image's memory requirements",
+                [this](const char **args, const ProgramArgs &a) {
+                    surfaceMemoryReport = true;
+                    return true;
+                }},
+            {"--importDmaBuf", nullptr, 0,
+                "With --decodeSurfaces imported: export and import the surfaces as dma-bufs with a DRM "
+                "format modifier even where the device lists no video format with modifier tiling",
+                [this](const char **args, const ProgramArgs &a) {
+                    importDmaBuf = true;
+                    return true;
+                }},
+            {"--surfaceAccessReader", nullptr, 0,
+                "With --decodeSurfaces context-explicit and --surfaceSharing: another thread reads "
+                "each decoded picture on a compute queue, as an encode session reads a surface, "
+                "through IDecodeDevice::GetSurfaceAccess and SetSurfaceAccess, and writes every "
+                "second picture back with the bytes it read, as an upload; the decodes that follow "
+                "use the surfaces again. Prints the CRC of each picture it read and a summary",
+                [this](const char **args, const ProgramArgs &a) {
+                    surfaceAccessReader = true;
+                    return true;
+                }},
+            {"--decodeSurfaceStatus", nullptr, 0,
+                "With --decodeSurfaces: after each decode, wait for the surfaces it wrote and print "
+                "what IDecodeDevice::QuerySurface reported before the wait, what WaitSurface "
+                "returned, and the decode result and query status QuerySurface reports after it; "
+                "at the end, the number of surfaces per query status. Each decode is waited for "
+                "before the next is submitted",
+                [this](const char **args, const ProgramArgs &a) {
+                    decodeSurfaceStatus = true;
                     return true;
                 }},
             {"--enableHwLoadBalancing", nullptr, 0,
@@ -490,6 +621,24 @@ struct DecoderConfig {
                     inlineSessionParameters = true;
                     return true;
                 }},
+            {"--packetTrace", nullptr, 1,
+                "Write the packet trace: what the parser hands the decoder, as canonical text",
+                [this](const char **args, const ProgramArgs &) {
+                    packetTraceFileName = args[0];
+                    return true;
+                }},
+            {"--packetRecord", nullptr, 1,
+                "Write the packet record: every item the parser hands the decoder, for --packetReplay",
+                [this](const char **args, const ProgramArgs &) {
+                    packetRecordFileName = args[0];
+                    return true;
+                }},
+            {"--packetReplay", nullptr, 1,
+                "Decode from a packet record made with the same build and input instead of parsing the input",
+                [this](const char **args, const ProgramArgs &) {
+                    packetReplayFileName = args[0];
+                    return true;
+                }},
         };
 
         for (int i = 1; i < argc; i++) {
@@ -561,6 +710,10 @@ struct DecoderConfig {
     }
 
     std::string crcOutputFileName;
+    // The decode packet's trace, record and replay (vk_video_decoder/libs/VkVideoPacket).
+    std::string packetTraceFileName;
+    std::string packetRecordFileName;
+    std::string packetReplayFileName;
     std::string appName;
     vk::DeviceUuidUtils deviceUUID;
     int initialWidth;
@@ -604,6 +757,19 @@ struct DecoderConfig {
     uint32_t syncTestBitstreamCopy : 1;
     uint32_t syncTestGpuOnlyBitstream : 1;
     uint32_t preferDistinctOutput : 1;
+    // --decodeSurfaces: 0 the frame buffer's images, 1 implicit, 2 explicit, 3 imported surfaces,
+    // 4 a decode context with no frame buffer, 5 that context with the player's own surfaces.
+    uint32_t decodeSurfaces : 3;
+    uint32_t contextDpb : 1;
+    uint32_t decodeSurfaceStatus : 1;
+    uint32_t contextDestroyCheck : 1;
+    uint32_t contextStressIterations;
+    int32_t contextConfigureAsVa;
+    int32_t contextForceRecreateAt;
+    bool surfaceSharing;
+    bool surfaceMemoryReport;
+    bool surfaceAccessReader;
+    bool importDmaBuf;
     uint32_t selectVideoWithComputeQueue : 1;
     uint32_t noDeviceFallback : 1;
     uint32_t outputy4m : 1;

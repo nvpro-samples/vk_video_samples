@@ -13,6 +13,7 @@
       "headers": "../streams/h264-x264-high-bpyramid-64x64.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/h264-x264-high-bpyramid-64x64.trace",
+      "packet_golden": "../golden/packet/h264-x264-high-bpyramid-64x64.trace",
       "adapter_known": []
     },
     {
@@ -23,6 +24,7 @@
       "headers": "../streams/h264-x264-baseline-64x64.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/h264-x264-baseline-64x64.trace",
+      "packet_golden": "../golden/packet/h264-x264-baseline-64x64.trace",
       "adapter_known": []
     },
     {
@@ -33,6 +35,7 @@
       "headers": "../streams/h264-x264-mbaff-64x64.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/h264-x264-mbaff-64x64.trace",
+      "packet_golden": "../golden/packet/h264-x264-mbaff-64x64.trace",
       "adapter_known": []
     },
     {
@@ -43,6 +46,7 @@
       "headers": "../streams/h264-x264-cqm-weightp-slices-64x64.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/h264-x264-cqm-weightp-slices-64x64.trace",
+      "packet_golden": "../golden/packet/h264-x264-cqm-weightp-slices-64x64.trace",
       "adapter_known": []
     },
     {
@@ -53,6 +57,7 @@
       "headers": "../streams/h264-level21-then-level2-352x288.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/h264-level21-then-level2-352x288.trace",
+      "packet_golden": "../golden/packet/h264-level21-then-level2-352x288.trace",
       "adapter_known": []
     },
     {
@@ -68,6 +73,7 @@
       "decode_samples": "../../../../tests/decode_samples.json",
       "md5": "../golden/md5/h264-decode-samples.md5",
       "adapter_md5": "../golden/md5/adapter-h264-decode-samples.md5",
+      "packet_md5": "../golden/md5/packet-h264-decode-samples.md5",
       "adapter_known": []
     },
     {
@@ -85,6 +91,7 @@
       "format": "bytestream",
       "md5": "../golden/md5/h264-itu-avcv1.md5",
       "adapter_md5": "../golden/md5/adapter-h264-itu-avcv1.md5",
+      "packet_md5": "../golden/md5/packet-h264-itu-avcv1.md5",
       "adapter_known": [
         "nonexisting"
       ]
@@ -103,6 +110,7 @@
       "format": "bytestream",
       "md5": "../golden/md5/h264-itu-frext.md5",
       "adapter_md5": "../golden/md5/adapter-h264-itu-frext.md5",
+      "packet_md5": "../golden/md5/packet-h264-itu-frext.md5",
       "adapter_known": []
     }
   ]

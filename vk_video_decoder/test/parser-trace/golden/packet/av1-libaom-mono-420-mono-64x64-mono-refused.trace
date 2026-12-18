@@ -1,0 +1,57 @@
+packet-trace version=1 codec=av1
+params kind=av1-sequence vps=-1 sps=-1 pps=-1 update=0 crc=81c9ecf3
+seq codec=av1 width=64 height=64 display=[0,0,64,64] chroma=1 bitDepth=8 profile=0 minDecodeSurfaces=9 maxDpbSlots=9 flags=progressive result=-1
+params kind=av1-sequence vps=-1 sps=-1 pps=-1 update=1 crc=ab755c7b
+seq codec=av1 width=64 height=64 display=[0,0,64,64] chroma=2 bitDepth=8 profile=0 minDecodeSurfaces=9 maxDpbSlots=9 flags=progressive result=17
+pic index=0 target=P0 output=-
+  picture flags=progressive|ref width=64 height=64
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=ab755c7b pps=- inline=0
+  info bytes=876 crc=d2862aed
+  av1 frame_type=0 order_hint=0 refresh=0xff primary_ref=7 order_hints=[0,0,0,0,0,0,0,0] flags=error_resilient tiles=1 tile_offsets=[26] tile_sizes=[1130]
+  setup frame_type=0 order_hint=0 sign_bias=0x0 saved=[0,0,0,0,0,0,0,0] flags=- extent=64x64
+  names refs=[-,-,-,-,-,-,-]
+  bits size=1156 firstSlice=0 slices=1 crc=2c882b9c
+  result status=0 inSlot=1 released=[]
+disp pic=P0 ts=0
+pic index=1 target=P1 output=-
+  picture flags=progressive|ref width=64 height=64
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=ab755c7b pps=- inline=0
+  info bytes=876 crc=a402c896
+  av1 frame_type=1 order_hint=1 refresh=0x2 primary_ref=6 order_hints=[0,0,0,0,0,0,0,0] flags=- tiles=1 tile_offsets=[20] tile_sizes=[290]
+  setup frame_type=1 order_hint=1 sign_bias=0x0 saved=[0,0,0,0,0,0,0,0] flags=- extent=64x64
+  ref pic=P0 flags=- frame_type=0 order_hint=0 sign_bias=0x0 saved=[0,0,0,0,0,0,0,0] flags=- extent=64x64
+  ref pic=P0 flags=- frame_type=0 order_hint=0 sign_bias=0x0 saved=[0,0,0,0,0,0,0,0] flags=- extent=64x64
+  ref pic=P0 flags=- frame_type=0 order_hint=0 sign_bias=0x0 saved=[0,0,0,0,0,0,0,0] flags=- extent=64x64
+  ref pic=P0 flags=- frame_type=0 order_hint=0 sign_bias=0x0 saved=[0,0,0,0,0,0,0,0] flags=- extent=64x64
+  ref pic=P0 flags=- frame_type=0 order_hint=0 sign_bias=0x0 saved=[0,0,0,0,0,0,0,0] flags=- extent=64x64
+  ref pic=P0 flags=- frame_type=0 order_hint=0 sign_bias=0x0 saved=[0,0,0,0,0,0,0,0] flags=- extent=64x64
+  ref pic=P0 flags=- frame_type=0 order_hint=0 sign_bias=0x0 saved=[0,0,0,0,0,0,0,0] flags=- extent=64x64
+  ref pic=P0 flags=- frame_type=0 order_hint=0 sign_bias=0x0 saved=[0,0,0,0,0,0,0,0] flags=- extent=64x64
+  names refs=[P0,P0,P0,P0,P0,P0,P0]
+  bits size=310 firstSlice=0 slices=1 crc=f15e85f8
+  result status=0 inSlot=1 released=[]
+disp pic=P1 ts=333333
+pic index=2 target=P2 output=-
+  picture flags=progressive|ref width=64 height=64
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=ab755c7b pps=- inline=0
+  info bytes=876 crc=1df36e82
+  av1 frame_type=1 order_hint=2 refresh=0x4 primary_ref=3 order_hints=[0,0,0,0,1,0,0,0] flags=- tiles=1 tile_offsets=[20] tile_sizes=[246]
+  setup frame_type=1 order_hint=2 sign_bias=0x0 saved=[0,0,0,0,1,0,0,0] flags=- extent=64x64
+  ref pic=P0 flags=- frame_type=0 order_hint=0 sign_bias=0x0 saved=[0,0,0,0,0,0,0,0] flags=- extent=64x64
+  ref pic=P0 flags=- frame_type=0 order_hint=0 sign_bias=0x0 saved=[0,0,0,0,0,0,0,0] flags=- extent=64x64
+  ref pic=P0 flags=- frame_type=0 order_hint=0 sign_bias=0x0 saved=[0,0,0,0,0,0,0,0] flags=- extent=64x64
+  ref pic=P0 flags=- frame_type=0 order_hint=0 sign_bias=0x0 saved=[0,0,0,0,0,0,0,0] flags=- extent=64x64
+  ref pic=P0 flags=- frame_type=0 order_hint=0 sign_bias=0x0 saved=[0,0,0,0,0,0,0,0] flags=- extent=64x64
+  ref pic=P0 flags=- frame_type=0 order_hint=0 sign_bias=0x0 saved=[0,0,0,0,0,0,0,0] flags=- extent=64x64
+  ref pic=P0 flags=- frame_type=0 order_hint=0 sign_bias=0x0 saved=[0,0,0,0,0,0,0,0] flags=- extent=64x64
+  ref pic=P1 flags=- frame_type=1 order_hint=1 sign_bias=0x0 saved=[0,0,0,0,0,0,0,0] flags=- extent=64x64
+  names refs=[P0,P0,P0,P1,P0,P0,P0]
+  bits size=266 firstSlice=0 slices=1 crc=40ed965b
+  result status=0 inSlot=1 released=[]
+disp pic=P2 ts=666666
+params kind=av1-sequence vps=-1 sps=-1 pps=-1 update=2 crc=81c9ecf3
+seq codec=av1 width=64 height=64 display=[0,0,64,64] chroma=1 bitDepth=8 profile=0 minDecodeSurfaces=9 maxDpbSlots=9 flags=update|reconfigureFormat|progressive result=-1
+eos pictures=3 displayed=3

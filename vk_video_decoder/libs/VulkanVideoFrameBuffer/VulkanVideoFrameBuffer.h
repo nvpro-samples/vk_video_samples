@@ -21,7 +21,8 @@
 #include <stdint.h>
 
 #include "VkCodecUtils/VkVideoRefCountBase.h"
-#include "vkvideo_parser/VulkanVideoParser.h"
+#include "vkvideo_parser/PictureBufferBase.h"
+#include "vkvideo_parser/VulkanVideoParserParams.h"
 #include "vulkan_interfaces.h"
 #include "VkCodecUtils/VkImageResource.h"
 #include "VkCodecUtils/VulkanDecodedFrame.h"
@@ -51,7 +52,7 @@ struct DecodedFrameRelease {
 
 class VkParserVideoPictureParameters;
 
-class VulkanVideoFrameBuffer : public IVulkanVideoFrameBufferParserCb {
+class VulkanVideoFrameBuffer : public VkVideoRefCountBase {
 public:
 
     static constexpr size_t maxImages = 32;
@@ -157,6 +158,10 @@ public:
     virtual int32_t QueuePictureForDecode(int8_t picId, VkParserDecodePictureInfo* pDecodePictureInfo,
                                           ReferencedObjectsInfo* pReferencedObjectsInfo,
                                           FrameSynchronizationInfo* pFrameSynchronizationInfo) = 0;
+    // A free picture for the parser's next picture, with one reference; nullptr when none is free.
+    virtual vkPicBuffBase* ReservePictureBuffer() = 0;
+    // Queues a decoded picture for display, in display order. Returns picId, or -1.
+    virtual int32_t QueueDecodedPictureForDisplay(int8_t picId, VulkanVideoDisplayPictureInfo* pDispInfo) = 0;
     virtual int32_t DequeueDecodedPicture(VulkanDecodedFrame* pDecodedFrame) = 0;
     virtual int32_t ReleaseDisplayedPicture(DecodedFrameRelease** pDecodedFramesRelease, uint32_t numFramesToRelease) = 0;
     virtual int32_t GetImageResourcesByIndex(uint32_t numResources, const int8_t* referenceSlotIndexes, uint8_t imageTypeIdx,

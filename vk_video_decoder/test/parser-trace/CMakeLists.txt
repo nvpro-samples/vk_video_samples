@@ -22,12 +22,16 @@ add_executable(vk-video-parser-crafted src/ParserCrafted.cpp src/TraceClient.cpp
 # The parser fuzz target without libFuzzer: it runs fuzz inputs from files, and the seed inputs it
 # derives from streams, with any compiler.
 add_executable(vk-video-parser-fuzz-replay src/ParserFuzz.cpp src/StreamInput.cpp src/TraceClient.cpp)
-# The decoder sample's parser adapter, compiled in: it makes no Vulkan call, so it runs with no
-# loader and no device as the parser does.
-add_executable(vk-video-adapter-trace src/AdapterTrace.cpp src/StreamInput.cpp src/TraceClient.cpp
-               ${VK_VIDEO_DECODER_LIBS_SOURCE_ROOT}/VkVideoParser/VulkanVideoParser.cpp)
+# The packet parser over a recording decoder: it makes no Vulkan call, so it runs with no loader and
+# no device as the parser does.
+add_executable(vk-video-adapter-trace src/AdapterTrace.cpp src/StreamInput.cpp src/TraceClient.cpp)
 target_compile_definitions(vk-video-adapter-trace PRIVATE VK_NO_PROTOTYPES)
+# The decode context's DPB slot mapper, as the decoder runs it, and the packet recorder.
+target_link_libraries(vk-video-adapter-trace PRIVATE vkvideo-dpb vkvideo-packet)
 target_include_directories(vk-video-adapter-trace PRIVATE ${VULKAN_VIDEO_APIS_INCLUDE})
+# The packet trace of a packet record.
+add_executable(vk-video-packet-dump src/PacketDump.cpp)
+target_link_libraries(vk-video-packet-dump PRIVATE vkvideo-packet)
 
 # The libFuzzer targets fuzz_parser_<codec>, for clang. Configure the build so its flags instrument
 # the parser for the fuzzer and the sanitizers, without assertions, which stop at the parser's
@@ -55,7 +59,8 @@ foreach(tool ${PROJECT_NAME} vk-video-parser-crafted vk-video-adapter-trace vk-v
     target_link_libraries(${tool} PRIVATE ${VULKAN_VIDEO_PARSER_STATIC_LIB})
 endforeach()
 
-install(TARGETS ${PROJECT_NAME} vk-video-parser-crafted vk-video-adapter-trace vk-video-parser-fuzz-replay RUNTIME DESTINATION bin)
+install(TARGETS ${PROJECT_NAME} vk-video-parser-crafted vk-video-adapter-trace vk-video-parser-fuzz-replay vk-video-packet-dump
+        RUNTIME DESTINATION bin)
 
 # WHAT THIS GATES. Every stream in suites/<codec>.json that is available runs through the parser,
 # and these checks apply:
@@ -85,7 +90,7 @@ foreach(codec Av1 H264 H265 Vp9)
     set_tests_properties(ParserTrace${codec} PROPERTIES LABELS "device-free")
 endforeach()
 
-# The adapter slot trace: vk-video-adapter-trace runs the decoder sample's parser adapter over
+# The adapter slot trace: vk-video-adapter-trace runs the packet parser with a recording decoder over
 # the same suites, and scripts/slot_oracle.py checks each decode's DPB slots, Std reference
 # information and begin-coding list against the DPB slot rules of the Vulkan specification. The
 # trace equals the stream's adapter_golden (or its md5 the set's adapter_md5 list), and the oracle's
@@ -98,6 +103,62 @@ foreach(codec Av1 H264 H265 Vp9)
                      --tool $<TARGET_FILE:vk-video-adapter-trace>
                      --suite ${CMAKE_CURRENT_SOURCE_DIR}/suites/${suite}.json)
     set_tests_properties(AdapterTrace${codec} PROPERTIES LABELS "device-free")
+endforeach()
+
+# The packet trace: what the parser hands the decode context, as canonical text with pictures
+# named in decode order, equals the stream's packet_golden (or its md5 the set's packet_md5 list).
+# The same run writes the packet record, and vk-video-packet-dump's trace of the record equals the
+# trace: the record holds every structure the replay hands the decoder.
+foreach(codec Av1 H264 H265 Vp9)
+    string(TOLOWER ${codec} suite)
+    add_test(NAME PacketTrace${codec}
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/parser_trace_suite.py --mode packet
+                     --tool $<TARGET_FILE:vk-video-adapter-trace> --dump $<TARGET_FILE:vk-video-packet-dump>
+                     --suite ${CMAKE_CURRENT_SOURCE_DIR}/suites/${suite}.json)
+    set_tests_properties(PacketTrace${codec} PROPERTIES LABELS "device-free")
+endforeach()
+
+# The packet equivalence check, which compares two producers' packet traces of one stream, on the
+# packet goldens rewritten as another producer writes the same packets, or with a real difference.
+add_test(NAME PacketEquivalence
+         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/packet_equivalence_test.py
+                 ${CMAKE_CURRENT_SOURCE_DIR}/golden/packet)
+set_tests_properties(PacketEquivalence PROPERTIES LABELS "device-free")
+
+# The H.264 and H.265 packets the parser builds have their Std flags words' unused bits zero: no
+# bit is set that no named member covers. Uninitialized storage shows here in a Debug build.
+file(GLOB std_flags_streams CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/streams/h264-*.h264
+     ${CMAKE_CURRENT_SOURCE_DIR}/streams/h265-*.h265)
+foreach(stream ${std_flags_streams})
+    get_filename_component(name ${stream} NAME_WE)
+    get_filename_component(extension ${stream} EXT)
+    string(SUBSTRING ${extension} 1 -1 codec)
+    add_test(NAME AdapterTraceStdFlags.${name}
+             COMMAND $<TARGET_FILE:vk-video-adapter-trace> --codec ${codec} --format bytestream -i ${stream} -o ${CMAKE_CURRENT_BINARY_DIR}/std-flags-${name}.trace
+                     --check-std-flags)
+    set_tests_properties(AdapterTraceStdFlags.${name} PROPERTIES LABELS "device-free")
+endforeach()
+
+# A context configured with no DPB slot count, as a VA-API client gives for H.265, VP9 and AV1,
+# takes the session's slots and maps every picture as with the stream's count.
+foreach(dpb_zero_stream h264-x264-high-bpyramid-64x64.h264 h265-x265-bpyramid-cra-64x64.h265
+        av1-libaom-altref-aq-64x64.ivf vp9-libvpx-altref-64x64.ivf)
+    get_filename_component(name ${dpb_zero_stream} NAME_WE)
+    get_filename_component(extension ${dpb_zero_stream} EXT)
+    string(SUBSTRING ${name} 0 3 prefix)
+    if(prefix STREQUAL "h26")
+        string(SUBSTRING ${name} 0 4 dpb_zero_codec)
+        set(dpb_zero_format bytestream)
+    else()
+        set(dpb_zero_codec ${prefix})
+        set(dpb_zero_format ivf)
+    endif()
+    add_test(NAME AdapterTraceDpbSlotsZero.${name}
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/dpb_slots_zero_test.py
+                     --tool $<TARGET_FILE:vk-video-adapter-trace> --codec ${dpb_zero_codec} --format ${dpb_zero_format}
+                     --stream ${CMAKE_CURRENT_SOURCE_DIR}/streams/${dpb_zero_stream}
+                     --out ${CMAKE_CURRENT_BINARY_DIR}/dpb-slots-zero-${name})
+    set_tests_properties(AdapterTraceDpbSlotsZero.${name} PROPERTIES LABELS "device-free")
 endforeach()
 
 # The picture pool keeps giving out free pictures while one stays held for 2000 decodes, as a

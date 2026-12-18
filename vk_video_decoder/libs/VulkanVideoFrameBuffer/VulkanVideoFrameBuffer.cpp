@@ -131,12 +131,16 @@ public:
         m_imageViewState[imageTypeIdx].recreateImage = true;
     }
 
+    // An image marked for recreation, for a larger size or another format, is recreated when the
+    // picture is next written. Until then a reader, a reference of a later picture, gets the image the
+    // picture was decoded into (keepImageToRecreate).
     bool GetImageSetNewLayout(uint8_t imageTypeIdx, VkImageLayout newImageLayout,
                               VkVideoPictureResourceInfoKHR* pPictureResource,
-                              VulkanVideoFrameBuffer::PictureResourceInfo* pPictureResourceInfo) {
+                              VulkanVideoFrameBuffer::PictureResourceInfo* pPictureResourceInfo,
+                              bool keepImageToRecreate = false) {
 
 
-        if (m_imageViewState[imageTypeIdx].recreateImage || !ImageExist(imageTypeIdx)) {
+        if (!ImageExist(imageTypeIdx) || (m_imageViewState[imageTypeIdx].recreateImage && !keepImageToRecreate)) {
             return false;
         }
 
@@ -244,11 +248,13 @@ public:
         return m_numImages;
     }
 
+    // reference: the picture is read as a reference, and keeps the image it was decoded into.
     VkResult GetImageSetNewLayout(const VulkanDeviceContext* vkDevCtx,
                                   uint32_t imageIndex, uint8_t imageTypeIdx,
                                   VkImageLayout newImageLayout,
                                   VkVideoPictureResourceInfoKHR* pPictureResource = nullptr,
-                                  VulkanVideoFrameBuffer::PictureResourceInfo* pPictureResourceInfo = nullptr) {
+                                  VulkanVideoFrameBuffer::PictureResourceInfo* pPictureResourceInfo = nullptr,
+                                  bool reference = false) {
 
         VkResult result = VK_SUCCESS;
         if (pPictureResource) {
@@ -265,7 +271,8 @@ public:
         bool validImage = m_perFrameDecodeResources[imageIndex].GetImageSetNewLayout(imageTypeIdx,
                                                                                      newImageLayout,
                                                                                      pPictureResource,
-                                                                                     pPictureResourceInfo);
+                                                                                     pPictureResourceInfo,
+                                                                                     reference);
 
         if (!validImage) {
             result = m_perFrameDecodeResources[imageIndex].CreateImage(
@@ -772,7 +779,8 @@ public:
                                      referenceSlotIndexes[resId], imageTypeIdx,
                                      newImageLayerLayout,
                                      &pPictureResources[resId],
-                                     &pPictureResourcesInfo[resId]);
+                                     &pPictureResourcesInfo[resId],
+                                     true);
 
                 assert(result == VK_SUCCESS);
                 if (result != VK_SUCCESS) {

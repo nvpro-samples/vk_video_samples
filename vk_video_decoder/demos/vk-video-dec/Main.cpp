@@ -70,6 +70,14 @@ int main(int argc, const char **argv)
                 ((videoStreamDemuxer != nullptr) ? videoStreamDemuxer->GetVideoCodec() : VK_VIDEO_CODEC_OPERATION_NONE_KHR);
 
     VulkanDeviceContext vkDevCtxt;
+#if defined(__linux__)
+    if (decoderConfig.decodeSurfaces == 3) {
+        // Imported surfaces: dma-bufs with a DRM format modifier.
+        static const char* const dmaBufDeviceExtensions[] = {VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
+                                                             VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME, nullptr};
+        vkDevCtxt.AddReqDeviceExtensions(dmaBufDeviceExtensions);
+    }
+#endif
     result = vkDevCtxt.InitVulkanDecoderDevice(decoderConfig.appName.c_str(),
                                                VK_NULL_HANDLE,
                                                videoCodecOperation,
@@ -101,7 +109,7 @@ int main(int argc, const char **argv)
     }
 
     VkQueueFlags requestVideoComputeQueueMask = 0;
-    if (decoderConfig.enablePostProcessFilter != -1) {
+    if ((decoderConfig.enablePostProcessFilter != -1) || decoderConfig.surfaceAccessReader) {
         requestVideoComputeQueueMask = VK_QUEUE_COMPUTE_BIT;
     }
 

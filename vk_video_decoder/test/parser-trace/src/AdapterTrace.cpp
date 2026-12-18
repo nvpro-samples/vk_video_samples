@@ -14,15 +14,14 @@
  * limitations under the License.
  */
 
-// vk-video-adapter-trace runs the decoder sample's parser adapter, VulkanVideoParser.cpp, over an
-// H.264, H.265, AV1 or VP9 stream with no Vulkan device. NvVideoParser parses the stream, the
-// adapter assigns the DPB slots and builds each picture's decode parameters, and a recording
-// decoder in place of VkVideoDecoder writes what the decode would submit: the setup slot, the
-// reference slots with their Std reference information, the codec's slot arrays, and the
-// begin-coding list VkVideoDecoder builds from them. The recording decoder and its picture pool
-// make the choices of VkVideoDecoder and VulkanVideoFrameBuffer that reach the adapter: how many
-// pictures there are, which free picture a new one takes, and when a new video session resets
-// the DPB.
+// vk-video-adapter-trace runs the packet parser (VkVideoPacketParser.h) over an H.264, H.265, AV1
+// or VP9 stream with no Vulkan device. NvVideoParser parses the stream and builds each picture's
+// decode packet, and a recording decoder in place of VkVideoDecoder assigns the DPB slots with the
+// slot mapper and writes what the decode would submit: the setup slot, the reference slots with
+// their Std reference information, the codec's slot arrays, and the begin-coding list
+// VkVideoDecoder builds from them. The recording decoder and its picture pool make the choices of
+// VkVideoDecoder and VulkanVideoFrameBuffer that reach the parser: how many pictures there are,
+// which free picture a new one takes, and when a new video session resets the DPB.
 //
 // scripts/slot_oracle.py checks the trace against the DPB slot rules of the Vulkan specification.
 // See ../README.md.
@@ -37,7 +36,8 @@
 
 #include "StreamInput.h"
 #include "TraceClient.h"
-#include "vkvideo_parser/VulkanVideoParser.h"
+#include "vkvideo_packet/PacketRecord.h"
+#include "vkvideo_parser/VkVideoPacketParser.h"
 
 using namespace parser_trace;
 
@@ -47,12 +47,12 @@ namespace {
 // VulkanVideoFrameBuffer::maxImages.
 constexpr uint32_t kDecodeImagesInFlight = 8;
 constexpr uint32_t kMaxImages = 32;
-constexpr uint32_t kMaxActiveReferencePictures = VkParserPerFrameDecodeParameters::MAX_DPB_REF_SLOTS;
+constexpr uint32_t kMaxActiveReferencePictures = vk::video::dec::MaxReferenceSlots;
 
-// The pictures the adapter decodes into, managed as VulkanVideoFrameBuffer manages them: a picture
+// The pictures the parser decodes into, managed as VulkanVideoFrameBuffer manages them: a picture
 // is free when nothing holds it, and a new picture takes the free one decoded longest ago. The
 // consumer takes a displayed picture at once, so display holds no picture.
-class PicturePool : public IVulkanVideoFrameBufferParserCb {
+class PicturePool {
    public:
     explicit PicturePool(FILE* out) : m_out(out) {}
 
@@ -73,7 +73,7 @@ class PicturePool : public IVulkanVideoFrameBufferParserCb {
     }
 
     // VulkanVideoFrameBuffer::ReservePictureBuffer: the free picture decoded longest ago.
-    vkPicBuffBase* ReservePictureBuffer() override {
+    vkPicBuffBase* ReservePictureBuffer() {
         int32_t found = -1;
         int64_t minDecodeOrder = std::numeric_limits<int64_t>::max();
         for (uint32_t picIdx = 0; picIdx < m_pictures.size(); picIdx++) {
@@ -95,7 +95,7 @@ class PicturePool : public IVulkanVideoFrameBufferParserCb {
         return picture;
     }
 
-    int32_t QueueDecodedPictureForDisplay(int8_t picId, VulkanVideoDisplayPictureInfo* pDispInfo) override {
+    int32_t QueueDecodedPictureForDisplay(int8_t picId, VulkanVideoDisplayPictureInfo* pDispInfo) {
         Line("disp").Num("idx", picId).Num("pts", (pDispInfo != nullptr) ? pDispInfo->timestamp : 0).Emit(m_out);
         // A picture no decode wrote since the pool gave it out holds no image of the stream.
         if ((picId >= 0) && (static_cast<size_t>(picId) < m_pictures.size()) && !m_decodedSinceReserve[picId]) {
@@ -157,8 +157,57 @@ const DpbSlotInfo* FindDpbSlotInfo(const VkVideoReferenceSlotInfoKHR& slot, VkSt
     return nullptr;
 }
 
+// The bits of a Std flags word that no named member of Flags covers: they must be zero, as the
+// Vulkan Video Std headers' reserved bits are. setNamed sets every named member to 1.
+template <typename Flags, typename SetNamed>
+uint32_t UnnamedFlagBits(const Flags& flags, SetNamed setNamed) {
+    static_assert(sizeof(Flags) == sizeof(uint32_t), "a Std flags word");
+    Flags named;
+    memset(&named, 0, sizeof(named));
+    setNamed(named);
+    uint32_t namedWord = 0;
+    uint32_t word = 0;
+    memcpy(&namedWord, &named, sizeof(namedWord));
+    memcpy(&word, &flags, sizeof(word));
+    return word & ~namedWord;
+}
+
+// The unnamed bits of the H.264 or H.265 picture information's and setup reference information's
+// flags words a packet hands the decoder; zero for the other codecs.
+uint32_t PacketUnnamedFlagBits(const vk::video::dec::DecodePacket& packet) {
+    const auto* info = static_cast<const VkBaseInStructure*>(packet.pCodecPictureInfo);
+    if (info == nullptr) {
+        return 0;
+    }
+    uint32_t bits = 0;
+    if (info->sType == VK_STRUCTURE_TYPE_VIDEO_DECODE_H264_PICTURE_INFO_KHR) {
+        const auto* std = reinterpret_cast<const VkVideoDecodeH264PictureInfoKHR*>(info)->pStdPictureInfo;
+        bits |= UnnamedFlagBits(std->flags, [](StdVideoDecodeH264PictureInfoFlags& f) {
+            f.field_pic_flag = f.is_intra = f.IdrPicFlag = f.bottom_field_flag = f.is_reference = f.complementary_field_pair = 1;
+        });
+        if (packet.setup.pStdReferenceInfo != nullptr) {
+            const auto* setup = static_cast<const StdVideoDecodeH264ReferenceInfo*>(packet.setup.pStdReferenceInfo);
+            bits |= UnnamedFlagBits(setup->flags, [](StdVideoDecodeH264ReferenceInfoFlags& f) {
+                f.top_field_flag = f.bottom_field_flag = f.used_for_long_term_reference = f.is_non_existing = 1;
+            });
+        }
+    } else if (info->sType == VK_STRUCTURE_TYPE_VIDEO_DECODE_H265_PICTURE_INFO_KHR) {
+        const auto* std = reinterpret_cast<const VkVideoDecodeH265PictureInfoKHR*>(info)->pStdPictureInfo;
+        bits |= UnnamedFlagBits(std->flags, [](StdVideoDecodeH265PictureInfoFlags& f) {
+            f.IrapPicFlag = f.IdrPicFlag = f.IsReference = f.short_term_ref_pic_set_sps_flag = 1;
+        });
+        if (packet.setup.pStdReferenceInfo != nullptr) {
+            const auto* setup = static_cast<const StdVideoDecodeH265ReferenceInfo*>(packet.setup.pStdReferenceInfo);
+            bits |= UnnamedFlagBits(setup->flags, [](StdVideoDecodeH265ReferenceInfoFlags& f) {
+                f.used_for_long_term_reference = f.unused_for_reference = 1;
+            });
+        }
+    }
+    return bits;
+}
+
 // The recording decoder: what VkVideoDecoder would submit for each picture, as trace lines.
-class RecordingDecoder : public IVulkanVideoDecoderHandler {
+class RecordingDecoder : public vk::video::dec::IDecodeContext {
    public:
     RecordingDecoder(FILE* out, VkVideoCodecOperationFlagBitsKHR codec, PicturePool& pool, uint32_t offsetAlignment,
                      uint32_t sizeAlignment, VkVideoChromaSubsamplingFlagsKHR refusedChroma)
@@ -169,40 +218,76 @@ class RecordingDecoder : public IVulkanVideoDecoderHandler {
           m_sizeAlignment(sizeAlignment),
           m_refusedChroma(refusedChroma) {}
 
-    // VkVideoDecoder::StartVideoSequence: the number of pictures, and the session.
-    int32_t StartVideoSequence(VkParserDetectedVideoFormat* format) override {
+    ~RecordingDecoder() {
+        if (m_slotMap != nullptr) {
+            vvsDpbMapDestroy(m_slotMap, nullptr);
+        }
+    }
+
+    // VkVideoDecoder::Configure: the number of pictures, and the session.
+    // --dpb-slots-zero: the formats name no DPB slot count, as a VA-API client gives none for H.265,
+    // VP9 and AV1.
+    void SetZeroDpbSlots(bool zero) { m_zeroDpbSlots = zero; }
+
+    VkResult Configure(const vk::video::dec::DecodeFormat& givenFormat, vk::video::dec::ConfigureResult* result) override {
+        vk::video::dec::DecodeFormat zeroSlotFormat = givenFormat;
+        zeroSlotFormat.dpbSlotCount = 0;
+        const vk::video::dec::DecodeFormat& decodeFormat = m_zeroDpbSlots ? zeroSlotFormat : givenFormat;
         // A sequence the device does not decode: VkVideoDecoder refuses it before it allocates a
         // picture or touches the session.
-        if ((format->chromaSubsampling & m_refusedChroma) != 0) {
+        if ((decodeFormat.chromaSubsampling & m_refusedChroma) != 0) {
             Line("seq-refused")
                 .Num("index", static_cast<int64_t>(m_sequences++))
-                .Num("chroma", format->chromaSubsampling)
+                .Num("chroma", decodeFormat.chromaSubsampling)
                 .Emit(m_out);
-            return -1;
+            return VK_ERROR_VIDEO_PROFILE_FORMAT_NOT_SUPPORTED_KHR;
         }
+        const vk::video::dec::DecodeFormat* format = &decodeFormat;
+        // A sequence update reconfigures the format or the coded extent of the last sequence the
+        // decoder accepted.
+        const bool reconfigureFormat =
+            format->sequenceUpdate &&
+            ((format->codec != m_accepted.codec) || (format->chromaSubsampling != m_accepted.chromaSubsampling) ||
+             (format->lumaBitDepthMinus8 != m_accepted.lumaBitDepthMinus8) ||
+             (format->chromaBitDepthMinus8 != m_accepted.chromaBitDepthMinus8) || (format->progressive != m_accepted.progressive));
+        const bool reconfigureExtent = format->sequenceUpdate && ((format->codedExtent.width != m_accepted.codedExtent.width) ||
+                                                                  (format->codedExtent.height != m_accepted.codedExtent.height));
 
         const uint32_t numDecodeSurfaces =
-            std::min(kMaxImages, std::max(m_pool.Size(), format->minNumDecodeSurfaces + kDecodeImagesInFlight));
+            std::min(kMaxImages, std::max(m_pool.Size(), format->minPictureCount + kDecodeImagesInFlight));
         m_pool.Grow(numDecodeSurfaces);
 
-        const VkExtent2D maxCodedExtent = {
-            std::max(static_cast<uint32_t>(format->display_area.right - format->display_area.left), format->coded_width),
-            std::max(static_cast<uint32_t>(format->display_area.bottom - format->display_area.top), format->coded_height)};
-        const uint32_t maxDpbSlots = format->maxNumDpbSlots;
-        // VkVideoDecoder::StartVideoSequence's session counts: the sequence's DPB slots, and for a
-        // sequence that reconfigures the current one at least the current session's; one active
-        // reference picture per slot up to 16, every one the device allows (here 16) for a session
-        // that decodes fields. VulkanVideoSession::IsCompatible is asked with the same counts.
-        uint32_t sessionMaxDpbSlots = maxDpbSlots;
-        if (format->sequenceUpdate && m_session.exists) {
-            sessionMaxDpbSlots = std::max(sessionMaxDpbSlots, m_session.maxDpbSlots);
+        const uint32_t maxDpbSlots = format->dpbSlotCount;
+        // VkVideoDecoder::GetSessionSize, on a device that decodes H.264 up to 4096x4096 with 17 DPB
+        // slots and the other codecs up to 8192x8192 with 16: H.264 and H.265 sessions take the
+        // stream's size in whole macroblocks or 64x64 coding tree blocks, H.264 the stream's DPB slots
+        // (17 when the producer gives none) and H.265 the codec's; VP9 and AV1 sessions the larger of
+        // the stream's size and 4096x2304 in each dimension and 8 references and the current picture.
+        // One active reference picture per slot up to 16, every one the device allows (here 16) for a
+        // session that decodes fields. VulkanVideoSession::IsCompatible is asked with the same counts.
+        const uint32_t pictureWidth = std::max(format->displayArea.extent.width, format->codedExtent.width);
+        const uint32_t pictureHeight = std::max(format->displayArea.extent.height, format->codedExtent.height);
+        const uint32_t deviceMaxExtent = (format->codec == VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR) ? 4096 : 8192;
+        const uint32_t deviceMaxDpbSlots = (format->codec == VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR) ? 17 : 16;
+        VkExtent2D maxCodedExtent = {std::min(std::max(pictureWidth, 4096u), deviceMaxExtent),
+                                     std::min(std::max(pictureHeight, 2304u), deviceMaxExtent)};
+        uint32_t codecDpbSlots = 8 + 1;
+        if (format->codec == VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR) {
+            maxCodedExtent = {std::min((pictureWidth + 15) & ~15u, deviceMaxExtent),
+                              std::min((pictureHeight + 15) & ~15u, deviceMaxExtent)};
+            codecDpbSlots = (format->dpbSlotCount != 0) ? format->dpbSlotCount : 16 + 1;
+        } else if (format->codec == VK_VIDEO_CODEC_OPERATION_DECODE_H265_BIT_KHR) {
+            maxCodedExtent = {std::min((pictureWidth + 63) & ~63u, deviceMaxExtent),
+                              std::min((pictureHeight + 63) & ~63u, deviceMaxExtent)};
+            codecDpbSlots = 16;
         }
+        const uint32_t sessionMaxDpbSlots = std::min(codecDpbSlots, deviceMaxDpbSlots);
         const uint32_t sessionMaxActiveReferencePictures =
-            format->canUseFields ? kMaxActiveReferencePictures : std::min(sessionMaxDpbSlots, kMaxActiveReferencePictures);
+            format->interlaced ? kMaxActiveReferencePictures : std::min(sessionMaxDpbSlots, kMaxActiveReferencePictures);
         const bool compatible =
             m_session.exists && (m_session.codec == format->codec) && (m_session.chromaSubsampling == format->chromaSubsampling) &&
             (m_session.lumaBitDepth == format->lumaBitDepth) && (m_session.chromaBitDepth == format->chromaBitDepth) &&
-            (m_session.codecProfile == format->codecProfile) && (m_session.canUseFields == (format->canUseFields != 0)) &&
+            (m_session.codecProfile == format->codecProfile) && (m_session.canUseFields == (format->interlaced != 0)) &&
             (maxCodedExtent.width <= m_session.maxCodedExtent.width) &&
             (maxCodedExtent.height <= m_session.maxCodedExtent.height) && (sessionMaxDpbSlots <= m_session.maxDpbSlots) &&
             (sessionMaxActiveReferencePictures <= m_session.maxActiveReferencePictures);
@@ -213,26 +298,57 @@ class RecordingDecoder : public IVulkanVideoDecoderHandler {
             m_session.lumaBitDepth = format->lumaBitDepth;
             m_session.chromaBitDepth = format->chromaBitDepth;
             m_session.codecProfile = format->codecProfile;
-            m_session.canUseFields = (format->canUseFields != 0);
+            m_session.canUseFields = (format->interlaced != 0);
             m_session.maxCodedExtent = maxCodedExtent;
             m_session.maxDpbSlots = sessionMaxDpbSlots;
             m_session.maxActiveReferencePictures = sessionMaxActiveReferencePictures;
         }
 
+        // VkVideoDecoder::StartVideoSequence: the slot mapper takes the sequence's DPB slots, keeping
+        // the pictures they hold for a sequence that updates the current one.
+        if ((m_slotMap != nullptr) && (m_slotMapCodec != format->codec)) {
+            vvsDpbMapDestroy(m_slotMap, nullptr);
+            m_slotMap = nullptr;
+        }
+        if (m_slotMap == nullptr) {
+            const VvsDpbMapCreateInfo slotMapInfo = {format->codec, VVS_DPB_MAX_SLOTS};
+            if (vvsDpbMapCreate(&slotMapInfo, nullptr, &m_slotMap) != VK_SUCCESS) {
+                return VK_ERROR_INITIALIZATION_FAILED;
+            }
+            m_slotMapCodec = format->codec;
+        }
+        // A new session starts the slots over; the pictures they held are reported released with the
+        // next picture.
+        if (!compatible) {
+            for (uint32_t slot = 0; slot < VVS_DPB_MAX_SLOTS; slot++) {
+                const uint32_t held = vvsDpbMapGetSlotSurface(m_slotMap, slot);
+                if (held != VVS_DPB_MAP_NO_SURFACE) {
+                    m_pendingReleases.push_back(held);
+                }
+            }
+        }
+        // The stream's slots, at most the session's; none given: the session's.
+        const uint32_t mapSlots =
+            (format->dpbSlotCount != 0) ? std::min(format->dpbSlotCount, m_session.maxDpbSlots) : m_session.maxDpbSlots;
+        if (vvsDpbMapConfigure(m_slotMap, mapSlots, (format->sequenceUpdate && compatible) ? VK_TRUE : VK_FALSE, nullptr) !=
+            VK_SUCCESS) {
+            return VK_ERROR_INITIALIZATION_FAILED;
+        }
+
         Line("seq")
             .Num("index", static_cast<int64_t>(m_sequences++))
             .Str("codec", CodecName(format->codec))
-            .Num("width", format->coded_width)
-            .Num("height", format->coded_height)
+            .Num("width", format->codedExtent.width)
+            .Num("height", format->codedExtent.height)
             .Num("chroma", format->chromaSubsampling)
-            .Num("bitDepth", format->bit_depth_luma_minus8 + 8)
+            .Num("bitDepth", format->lumaBitDepthMinus8 + 8)
             .Num("profile", format->codecProfile)
             .Flags("flags", {{"update", static_cast<uint32_t>(format->sequenceUpdate)},
-                             {"reconfigureFormat", static_cast<uint32_t>(format->sequenceReconfigureFormat)},
-                             {"reconfigureExtent", static_cast<uint32_t>(format->sequenceReconfigureCodedExtent)},
-                             {"progressive", static_cast<uint32_t>(format->progressive_sequence)},
-                             {"fields", static_cast<uint32_t>(format->canUseFields)}})
-            .Num("minDecodeSurfaces", format->minNumDecodeSurfaces)
+                             {"reconfigureFormat", static_cast<uint32_t>(reconfigureFormat)},
+                             {"reconfigureExtent", static_cast<uint32_t>(reconfigureExtent)},
+                             {"progressive", static_cast<uint32_t>(format->progressive)},
+                             {"fields", static_cast<uint32_t>(format->interlaced)}})
+            .Num("minDecodeSurfaces", format->minPictureCount)
             .Num("maxDpbSlots", maxDpbSlots)
             .Num("pictures", numDecodeSurfaces)
             .Emit(m_out);
@@ -241,53 +357,91 @@ class RecordingDecoder : public IVulkanVideoDecoderHandler {
             .Num("maxDpbSlots", m_session.maxDpbSlots)
             .Num("maxActiveReferencePictures", m_session.maxActiveReferencePictures)
             .Emit(m_out);
-        return static_cast<int32_t>(numDecodeSurfaces);
+        m_accepted = decodeFormat;
+        if (result != nullptr) {
+            result->pictureCount = numDecodeSurfaces;
+            result->sessionRecreated = !compatible;
+            result->sessionMaxCodedExtent = m_session.maxCodedExtent;
+            result->sessionMaxDpbSlots = m_session.maxDpbSlots;
+        }
+        return VK_SUCCESS;
     }
 
-    bool UpdatePictureParameters(VkSharedBaseObj<StdVideoPictureParametersSet>&, VkSharedBaseObj<VkVideoRefCountBase>&) override {
-        return true;
-    }
+    VkResult ReleaseSurface(vk::video::dec::SurfaceId) override { return VK_ERROR_FEATURE_NOT_PRESENT; }
+    VkResult Flush() override { return VK_SUCCESS; }
 
-    int32_t DecodePictureWithParameters(VkParserPerFrameDecodeParameters* params, VkParserDecodePictureInfo*) override {
-        const VkVideoDecodeInfoKHR& decode = params->decodeFrameInfo;
-        m_pool.SetDecodeOrder(params->currPicIdx, m_decoded);
+    VkResult SubmitPicture(const vk::video::dec::DecodePacket& packet, vk::video::dec::SubmitResult* result) override {
+        if (PacketUnnamedFlagBits(packet) != 0) {
+            m_unnamedFlagBitPictures++;
+        }
+        // The slots VkVideoDecoder::SubmitPicture binds for the packet.
+        const vk::video::dec::BoundSlots bound(packet, m_slotMap);
+        const int32_t currPicIdx = static_cast<int32_t>(packet.picture.target);
+        if (bound.Result() != VK_SUCCESS) {
+            Line("pic-refused").Num("idx", currPicIdx).Num("result", bound.Result()).Emit(m_out);
+            return bound.Result();
+        }
+        bound.ReportSlotChanges(result);
+        while (!m_pendingReleases.empty() && (result != nullptr) &&
+               (result->releasedSurfaceCount < vk::video::dec::MaxBoundSlots)) {
+            const uint32_t released = m_pendingReleases.back();
+            m_pendingReleases.pop_back();
+            bool listed = (released == packet.picture.target);
+            for (uint32_t i = 0; i < result->releasedSurfaceCount; i++) {
+                listed = listed || (result->releasedSurfaces[i] == released);
+            }
+            if (!listed) {
+                result->releasedSurfaces[result->releasedSurfaceCount++] = released;
+            }
+        }
+        m_pool.SetDecodeOrder(currPicIdx, m_decoded);
 
+        const VkVideoReferenceSlotInfoKHR* setup = bound.SetupSlot();
         Line("pic")
             .Num("index", static_cast<int64_t>(m_decoded))
-            .Num("idx", params->currPicIdx)
-            .Num("setup", (decode.pSetupReferenceSlot != nullptr) ? decode.pSetupReferenceSlot->slotIndex : -1)
-            .Num("refs", decode.referenceSlotCount)
+            .Num("idx", currPicIdx)
+            .Num("setup", (setup != nullptr) ? setup->slotIndex : -1)
+            .Num("refs", bound.referenceCount)
             .Emit(m_out);
-        TracePicture(decode);
-        if (decode.pSetupReferenceSlot != nullptr) {
-            TraceSlot("setup", *params, *decode.pSetupReferenceSlot, true);
+        TracePicture(bound.CodecPictureInfo());
+        if (setup != nullptr) {
+            TraceSlot("setup", bound, currPicIdx, *setup, true);
         }
-        for (uint32_t i = 0; i < decode.referenceSlotCount; i++) {
-            TraceSlot("ref", *params, decode.pReferenceSlots[i], true);
+        for (uint32_t i = 0; i < bound.referenceCount; i++) {
+            TraceSlot("ref", bound, currPicIdx, bound.ReferenceSlots()[i], true);
         }
-        // VkVideoDecoder::DecodePictureWithParameters binds the adapter's begin-coding list.
-        for (uint32_t i = 0; i < params->beginCodingReferenceSlotCount; i++) {
-            TraceSlot("begin", *params, params->pBeginCodingReferenceSlots[i], false);
+        for (uint32_t i = 0; i < bound.beginCodingSlotCount; i++) {
+            TraceSlot("begin", bound, currPicIdx, bound.BeginCodingSlots()[i], false);
         }
         m_decoded++;
-        return params->currPicIdx;
+        if (result != nullptr) {
+            result->target = packet.picture.target;
+        }
+        return VK_SUCCESS;
     }
 
     VkDeviceSize GetBitstreamBuffer(VkDeviceSize size, VkDeviceSize minBitstreamBufferOffsetAlignment,
                                     VkDeviceSize minBitstreamBufferSizeAlignment, const uint8_t* pInitializeBufferMemory,
                                     VkDeviceSize initializeBufferMemorySize,
-                                    VkSharedBaseObj<VulkanBitstreamBuffer>& bitstreamBuffer) override {
+                                    VkSharedBaseObj<VulkanBitstreamBuffer>& bitstreamBuffer) {
         return m_bitstreamBuffers.Get(size, std::max<VkDeviceSize>(minBitstreamBufferOffsetAlignment, m_offsetAlignment),
                                       std::max<VkDeviceSize>(minBitstreamBufferSizeAlignment, m_sizeAlignment),
                                       pInitializeBufferMemory, initializeBufferMemorySize, bitstreamBuffer);
     }
 
     uint64_t Decoded() const { return m_decoded; }
+    // The packets whose H.264 or H.265 Std flags words have a bit set that no named member covers.
+    uint64_t UnnamedFlagBitPictures() const { return m_unnamedFlagBitPictures; }
 
    private:
+    VvsDpbMap m_slotMap = nullptr;
+    // The pictures the slots held when the modelled session was recreated, not yet reported released.
+    std::vector<uint32_t> m_pendingReleases;
+    VkVideoCodecOperationFlagBitsKHR m_slotMapCodec = VK_VIDEO_CODEC_OPERATION_NONE_KHR;
+
     // The codec's picture information that decides reference picture setup, and its slot arrays.
-    void TracePicture(const VkVideoDecodeInfoKHR& decode) const {
-        const auto* next = static_cast<const VkBaseInStructure*>(decode.pNext);
+    void TracePicture(const void* codecPictureInfo) const {
+        const auto* next = static_cast<const VkBaseInStructure*>(codecPictureInfo);
         for (; next != nullptr; next = next->pNext) {
             if (next->sType == VK_STRUCTURE_TYPE_VIDEO_DECODE_H264_PICTURE_INFO_KHR) {
                 const StdVideoDecodeH264PictureInfo& std =
@@ -345,28 +499,29 @@ class RecordingDecoder : public IVulkanVideoDecoderHandler {
 
     // The picture a slot's resource belongs to: the current picture for the setup resource, the
     // reference's picture for a reference resource, -1 for none, -2 for any other resource.
-    static int32_t ResourcePicture(const VkParserPerFrameDecodeParameters& params, const VkVideoPictureResourceInfoKHR* resource) {
+    static int32_t ResourcePicture(const vk::video::dec::BoundSlots& bound, int32_t currPicIdx,
+                                   const VkVideoPictureResourceInfoKHR* resource) {
         if (resource == nullptr) {
             return -1;
         }
-        if (resource == &params.dpbSetupPictureResource) {
-            return params.currPicIdx;
+        if (resource == &bound.setupResource) {
+            return currPicIdx;
         }
-        const VkVideoPictureResourceInfoKHR* first = &params.pictureResources[0];
-        if ((resource >= first) && (resource < first + VkParserPerFrameDecodeParameters::MAX_DPB_REF_AND_SETUP_SLOTS)) {
-            return params.pGopReferenceImagesIndexes[resource - first];
+        const VkVideoPictureResourceInfoKHR* first = &bound.referenceResources[0];
+        if ((resource >= first) && (resource < first + vk::video::dec::MaxReferenceSlots)) {
+            return bound.referencePictureIndexes[resource - first];
         }
         return -2;
     }
 
-    void TraceSlot(const char* tag, const VkParserPerFrameDecodeParameters& params, const VkVideoReferenceSlotInfoKHR& slot,
-                   bool withStd) const {
+    void TraceSlot(const char* tag, const vk::video::dec::BoundSlots& bound, int32_t currPicIdx,
+                   const VkVideoReferenceSlotInfoKHR& slot, bool withStd) const {
         std::string text = std::string("  ") + tag;
         Line line(text.c_str());
         if (!withStd) {
-            line.Str("role", (slot.pPictureResource == &params.dpbSetupPictureResource) ? "setup" : "ref");
+            line.Str("role", (slot.pPictureResource == &bound.setupResource) ? "setup" : "ref");
         }
-        line.Num("slot", slot.slotIndex).Num("res", ResourcePicture(params, slot.pPictureResource));
+        line.Num("slot", slot.slotIndex).Num("res", ResourcePicture(bound, currPicIdx, slot.pPictureResource));
         // A VP9 or AV1 picture's size changes inside the sequence: each slot's picture resource has its own.
         if (((m_codec == VK_VIDEO_CODEC_OPERATION_DECODE_VP9_BIT_KHR) ||
              (m_codec == VK_VIDEO_CODEC_OPERATION_DECODE_AV1_BIT_KHR)) &&
@@ -436,9 +591,55 @@ class RecordingDecoder : public IVulkanVideoDecoderHandler {
     uint32_t m_sizeAlignment;
     HostBitstreamBufferPool m_bitstreamBuffers;
     VkVideoChromaSubsamplingFlagsKHR m_refusedChroma;
+    bool m_zeroDpbSlots = false;
     Session m_session;
+    // The last sequence the decoder accepted.
+    vk::video::dec::DecodeFormat m_accepted;
     uint64_t m_sequences = 0;
     uint64_t m_decoded = 0;
+    uint64_t m_unnamedFlagBitPictures = 0;
+};
+
+// The player: it takes the packet parser's items as VulkanVideoProcessor does, with the recording
+// decoder and the picture pool in place of VkVideoDecoder and VulkanVideoFrameBuffer.
+class TraceHandler : public vk::video::dec::IParserItemHandler {
+   public:
+    TraceHandler(RecordingDecoder& decoder, PicturePool& pool) : m_decoder(decoder), m_pool(pool) {}
+    virtual ~TraceHandler() {}
+
+    VkResult HandleItem(const vk::video::dec::ParserItem& item, vk::video::dec::ParserItemResult* result) override {
+        switch (item.type) {
+            case vk::video::dec::ParserItemType::Sequence:
+                return m_decoder.Configure(*item.pFormat, &result->configure);
+            case vk::video::dec::ParserItemType::ParameterSet:
+                return VK_SUCCESS;
+            case vk::video::dec::ParserItemType::Picture:
+                return m_decoder.SubmitPicture(*item.pPacket, &result->submit);
+            case vk::video::dec::ParserItemType::Output: {
+                VulkanVideoDisplayPictureInfo displayInfo = {};
+                displayInfo.timestamp = item.timestamp;
+                const int32_t picIdx = static_cast<int32_t>(item.surface);
+                return (m_pool.QueueDecodedPictureForDisplay(static_cast<int8_t>(picIdx), &displayInfo) == picIdx)
+                           ? VK_SUCCESS
+                           : VK_ERROR_INITIALIZATION_FAILED;
+            }
+        }
+        return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
+
+    vkPicBuffBase* AcquirePicture() override { return m_pool.ReservePictureBuffer(); }
+
+    VkDeviceSize AcquireBitstreamBuffer(VkDeviceSize size, VkDeviceSize minBitstreamBufferOffsetAlignment,
+                                        VkDeviceSize minBitstreamBufferSizeAlignment, const uint8_t* pInitializeBufferMemory,
+                                        VkDeviceSize initializeBufferMemorySize,
+                                        VkSharedBaseObj<VulkanBitstreamBuffer>& bitstreamBuffer) override {
+        return m_decoder.GetBitstreamBuffer(size, minBitstreamBufferOffsetAlignment, minBitstreamBufferSizeAlignment,
+                                            pInitializeBufferMemory, initializeBufferMemorySize, bitstreamBuffer);
+    }
+
+   private:
+    RecordingDecoder& m_decoder;
+    PicturePool& m_pool;
 };
 
 // --hold-check N: the picture pool alone, four pictures, with picture 0 held while N pictures are
@@ -468,8 +669,10 @@ int Usage(const char* program) {
     fprintf(stderr,
             "Usage: %s --codec h264|h265|av1|vp9 --format bytestream|ivf|obu|annexb -i <stream> [-o <trace>]\n"
             "          [--offset-alignment N] [--size-alignment N] [--refuse-chroma 400|420|422|444]...\n"
+            "          [--packet-trace <trace>] [--packet-record <record>] [--packet-blobs] [--check-std-flags]\n"
+            "          [--dpb-slots-zero]\n"
             "       %s --hold-check N\n"
-            "Runs the decoder sample's parser adapter over the stream with no Vulkan device and writes\n"
+            "Runs the packet parser over the stream with no Vulkan device, as the decoder sample does, and writes\n"
             "the DPB slots, reference information and begin-coding list of every decode.\n"
             "  --refuse-chroma  refuses every sequence of that chroma format, as a device that does not\n"
             "                   decode it refuses it\n"
@@ -478,7 +681,15 @@ int Usage(const char* program) {
             "  ivf         one packet per IVF frame (AV1, VP9)\n"
             "  obu         the AV1 low-overhead OBU format, one packet per temporal unit\n"
             "  annexb      AV1 Annex B, one packet per temporal unit\n"
-            "  --hold-check  reserves N pictures from the picture pool while its first picture is held\n",
+            "  --hold-check  reserves N pictures from the picture pool while its first picture is held\n"
+            "  --packet-trace   also writes the packet trace: what the parser hands the decode context\n"
+            "  --packet-record  also writes the packet record, which vk-video-packet-dump turns into the\n"
+            "                   same packet trace and the decoder sample replays (--packetReplay)\n"
+            "  --packet-blobs   the packet trace adds the bytes of the structures it reports by CRC\n"
+            "  --check-std-flags  fails when an H.264 or H.265 packet's Std flags word has a bit set that\n"
+            "                   no named member covers\n"
+            "  --dpb-slots-zero  configures with no DPB slot count, as a VA-API client does for H.265, VP9\n"
+            "                   and AV1: the session's slots\n",
             program, program);
     return 2;
 }
@@ -493,8 +704,25 @@ int main(int argc, char** argv) {
     uint32_t offsetAlignment = 256;
     uint32_t sizeAlignment = 256;
     VkVideoChromaSubsamplingFlagsKHR refusedChroma = 0;
+    const char* packetTrace = nullptr;
+    const char* packetRecord = nullptr;
+    bool packetBlobs = false;
+    bool checkStdFlags = false;
+    bool zeroDpbSlots = false;
     for (int i = 1; i < argc; i++) {
         const std::string arg = argv[i];
+        if (arg == "--packet-blobs") {
+            packetBlobs = true;
+            continue;
+        }
+        if (arg == "--check-std-flags") {
+            checkStdFlags = true;
+            continue;
+        }
+        if (arg == "--dpb-slots-zero") {
+            zeroDpbSlots = true;
+            continue;
+        }
         if (i + 1 >= argc) {
             return Usage(argv[0]);
         }
@@ -508,6 +736,10 @@ int main(int argc, char** argv) {
             input = argv[++i];
         } else if (arg == "-o") {
             output = argv[++i];
+        } else if (arg == "--packet-trace") {
+            packetTrace = argv[++i];
+        } else if (arg == "--packet-record") {
+            packetRecord = argv[++i];
         } else if (arg == "--offset-alignment") {
             offsetAlignment = static_cast<uint32_t>(strtoul(argv[++i], nullptr, 0));
         } else if (arg == "--size-alignment") {
@@ -568,24 +800,45 @@ int main(int argc, char** argv) {
     }
     trace.Num("offsetAlignment", offsetAlignment).Num("sizeAlignment", sizeAlignment).Emit(out);
 
-    // The pool and the decoder outlive the adapter: the adapter and the parser release the
-    // pictures they hold when they are destroyed.
+    // The pool, the decoder and the handler outlive the parser, which releases the pictures it holds
+    // when it is destroyed.
     auto pool = std::make_shared<PicturePool>(out);
     auto decoder =
         std::make_shared<RecordingDecoder>(out, codecInfo->operation, *pool, offsetAlignment, sizeAlignment, refusedChroma);
+    decoder->SetZeroDpbSlots(zeroDpbSlots);
+    TraceHandler handler(*decoder, *pool);
     int status = 0;
     {
-        VkSharedBaseObj<IVulkanVideoDecoderHandler> decoderHandler(decoder);
-        VkSharedBaseObj<IVulkanVideoFrameBufferParserCb> frameBufferCb(pool);
-        VkSharedBaseObj<IVulkanVideoParser> adapter;
-        // As VulkanVideoProcessor creates it: the two counts are not used.
-        const VkResult result =
-            vulkanCreateVideoParser(decoderHandler, frameBufferCb, codecInfo->operation, &codecInfo->stdExtension, 1, 1,
-                                    2 * 1024 * 1024, offsetAlignment, sizeAlignment, 0, false, adapter);
+        // The packet recorder, between the parser and the player, as in the decoder sample.
+        vk::video::dec::IParserItemHandler* parserHandler = &handler;
+        VkSharedBaseObj<VkVideoRefCountBase> recorder;
+        if ((packetTrace != nullptr) || (packetRecord != nullptr)) {
+            vk::video::packet::PacketRecorderCreateInfo recorderInfo;
+            recorderInfo.codec = codecInfo->operation;
+            recorderInfo.tracePath = packetTrace;
+            recorderInfo.recordPath = packetRecord;
+            recorderInfo.traceBlobs = packetBlobs;
+            std::string recorderError;
+            if (vk::video::packet::CreatePacketRecorder(recorderInfo, parserHandler, recorder, recorderError) != VK_SUCCESS) {
+                fprintf(stderr, "%s\n", recorderError.c_str());
+                return 1;
+            }
+        }
+        // As VulkanVideoProcessor creates it.
+        vk::video::dec::PacketParserCreateInfo createInfo;
+        createInfo.codec = codecInfo->operation;
+        createInfo.pStdExtensionVersion = &codecInfo->stdExtension;
+        createInfo.pHandler = parserHandler;
+        createInfo.defaultMinBufferSize = 2 * 1024 * 1024;
+        createInfo.bufferOffsetAlignment = offsetAlignment;
+        createInfo.bufferSizeAlignment = sizeAlignment;
+        VkSharedBaseObj<vk::video::dec::IPacketParser> adapter;
+        const VkResult result = CreateVulkanVideoPacketParser(createInfo, adapter);
         if ((result != VK_SUCCESS) || !adapter) {
-            fprintf(stderr, "vulkanCreateVideoParser failed: %d\n", static_cast<int>(result));
+            fprintf(stderr, "CreateVulkanVideoPacketParser failed: %d\n", static_cast<int>(result));
             status = 1;
         } else {
+            vk::video::packet::WrapRecordedParser(recorder, adapter);
             // As VulkanVideoProcessor::ParserProcessNextDataChunk gives the adapter a stream: an
             // elementary stream with partial parsing, advancing by the bytes consumed; a demuxed
             // stream one packet per call, with no flags; then an empty end-of-stream packet.
@@ -596,7 +849,7 @@ int main(int argc, char** argv) {
                     packet.payload = file.data() + offset;
                     packet.payload_size = file.size() - offset;
                     size_t parsedBytes = 0;
-                    const VkResult parsed = adapter->ParseVideoData(&packet, &parsedBytes, true);
+                    const VkResult parsed = adapter->Parse(&packet, &parsedBytes, true);
                     Line("pkt")
                         .Num("index", static_cast<int64_t>(call))
                         .Num("offset", static_cast<int64_t>(offset))
@@ -621,18 +874,25 @@ int main(int argc, char** argv) {
                 packet.payload = packets[i].data.data();
                 packet.payload_size = packets[i].data.size();
                 size_t parsedBytes = 0;
-                if (adapter->ParseVideoData(&packet, &parsedBytes, false) != VK_SUCCESS) {
+                if (adapter->Parse(&packet, &parsedBytes, false) != VK_SUCCESS) {
                     Line("pkt-error").Num("index", static_cast<int64_t>(i)).Emit(out);
                 }
             }
             VkParserSourceDataPacket endOfStream = {};
             endOfStream.flags = VK_PARSER_PKT_ENDOFSTREAM;
             size_t parsedBytes = 0;
-            adapter->ParseVideoData(&endOfStream, &parsedBytes, byteStream);
+            adapter->Parse(&endOfStream, &parsedBytes, byteStream);
             Line("eos")
                 .Num("pictures", static_cast<int64_t>(decoder->Decoded()))
                 .Num("displayed", static_cast<int64_t>(pool->Displayed()))
                 .Emit(out);
+            if (checkStdFlags) {
+                fprintf(stderr, "std-flags pictures=%llu unnamed-bits=%llu\n", static_cast<unsigned long long>(decoder->Decoded()),
+                        static_cast<unsigned long long>(decoder->UnnamedFlagBitPictures()));
+                if (decoder->UnnamedFlagBitPictures() > 0) {
+                    status = 1;
+                }
+            }
             const uint64_t refused = adapter->GetRefusedUnitCount();
             if (refused > 0) {
                 Line("refused").Num("units", static_cast<int64_t>(refused)).Emit(out);

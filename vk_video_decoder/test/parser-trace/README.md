@@ -30,8 +30,8 @@ The CTests `ParserTraceAv1`, `ParserTraceH264`, `ParserTraceH265` and `ParserTra
 path, and checks what the parser hands its client. Its cases run as `ParserCrafted.<case>` (label
 `device-free`, a 10 s timeout); see [Crafted cases](#crafted-cases).
 
-`vk-video-adapter-trace` runs the decoder sample's parser adapter, `VulkanVideoParser.cpp`, over the
-same streams and writes the DPB slots, Std reference information and begin-coding list of every
+`vk-video-adapter-trace` runs the packet parser (`VkVideoPacketParser.h`, the parser library's
+client of the decode context) over the same streams with a recording decoder, and writes the DPB slots, Std reference information and begin-coding list of every
 decode; `scripts/slot_oracle.py` checks them against the DPB slot rules of the Vulkan
 specification. The CTests `AdapterTraceAv1`, `AdapterTraceH264`, `AdapterTraceH265` and
 `AdapterTraceVp9` (label `device-free`) run the suites in adapter mode; see
@@ -39,6 +39,21 @@ specification. The CTests `AdapterTraceAv1`, `AdapterTraceH264`, `AdapterTraceH2
 `vk-video-adapter-trace --hold-check 2000`: the picture pool alone, four pictures, the first held
 while 2000 others are reserved, decoded and freed, as a long-term reference holds its picture; no
 reservation may fail.
+
+`vk-video-adapter-trace --packet-trace T --packet-record R` also writes the packet trace, what the
+parser hands the decode context (`../../libs/VkVideoPacket/README.md`), and the packet record, which
+`vk-video-packet-dump` turns back into the same trace. The CTests `PacketTraceAv1`,
+`PacketTraceH264`, `PacketTraceH265` and `PacketTraceVp9` (label `device-free`) run the suites in
+packet mode: each trace equals the entry's `packet_golden`, or its md5 the set's `packet_md5` list,
+and the trace of the record equals the trace.
+
+`scripts/packet_equivalence.py A B` compares the packet traces two producers wrote for one stream,
+such as the parser's and the VA translator's: the pictures, their setup, their reference state and
+their reference names, paired by POC so a picture one producer skips does not shift the rest. POCs
+are compared relative to the picture's own, and the reference state of an AV1 or VP9 picture that
+names no reference is left out; the script's help says why. `--pairs LIST` runs a list of streams.
+The CTest `PacketEquivalence` (label `device-free`, `scripts/packet_equivalence_test.py`) checks
+the script on rewritten goldens.
 
 `fuzz_parser_h264`, `fuzz_parser_h265`, `fuzz_parser_av1` and `fuzz_parser_vp9` are libFuzzer
 targets for the parser, and `vk-video-parser-fuzz-replay` runs the same target over inputs from
@@ -54,9 +69,10 @@ correctly.
 | File | What it is |
 |---|---|
 | `src/ParserTrace.cpp` | the parser trace tool |
-| `src/AdapterTrace.cpp` | the adapter slot trace tool: the recording decoder and the picture pool in place of `VkVideoDecoder` and `VulkanVideoFrameBuffer` |
+| `src/AdapterTrace.cpp` | the slot trace tool: the player, with the recording decoder and the picture pool in place of `VkVideoDecoder` and `VulkanVideoFrameBuffer` |
 | `src/StreamInput.h`, `src/StreamInput.cpp` | the stream readers both trace tools use: IVF, AV1 low-overhead OBU and Annex B |
 | `src/TraceClient.h`, `src/TraceClient.cpp` | what the tools share: the recording client with its picture pool, the host-memory bitstream buffer, the trace lines, the parser setup and the packet feeds |
+| `src/PacketDump.cpp` | the packet trace of a packet record |
 | `src/ParserCrafted.cpp` | the crafted-case tool: the stream builders and the cases |
 | `src/ParserFuzz.cpp` | the parser fuzz target, and without libFuzzer the replay tool |
 | `src/BitWriter.h` | the bit writer the builders use: `u(n)`, `ue(v)`, `se(v)`, `uvlc()`, trailing bits, Annex B NAL units with emulation prevention, AV1 OBUs |
@@ -71,7 +87,9 @@ correctly.
 | `streams/*.headers.txt` | the committed streams' compact header dumps, with the syntax elements the models read, so the model check needs no ffmpeg |
 | `golden/*.trace` | the committed streams' recorded parser traces |
 | `golden/adapter/*.trace` | the committed streams' recorded adapter traces |
-| `golden/md5/*.md5` | the trace md5 of every stream of an outside set, one `<md5>  <path>` line each; `adapter-*.md5` for the adapter traces |
+| `scripts/packet_equivalence.py`, `scripts/packet_equivalence_test.py` | the comparison of two producers' packet traces, and its test |
+| `golden/packet/*.trace` | the committed streams' recorded packet traces |
+| `golden/md5/*.md5` | the trace md5 of every stream of an outside set, one `<md5>  <path>` line each; `adapter-*.md5` for the adapter traces, `packet-*.md5` for the packet traces |
 | `fuzz/regressions/<codec>/` | fuzz inputs that found a defect, each added with the defect's fix |
 
 The parser is linked from its static archive, so the tool needs no Vulkan loader and no device.
@@ -205,34 +223,36 @@ python3 scripts/slot_oracle.py --trace stream.trace -v
 python3 scripts/parser_trace_suite.py --mode adapter --tool <build>/bin/vk-video-adapter-trace --suite suites/h264.json
 ```
 
-The tool links `VulkanVideoParser.cpp` and the parser's static archive, and stands in for the rest
-of the decoder sample where it reaches the adapter:
+The tool links the parser's static archive, which holds the packet parser, and stands in for the
+rest of the decoder sample where it reaches the parser:
 
-- it creates the adapter as `VulkanVideoProcessor` does, and gives it a stream the same way: an
+- it creates the packet parser as `VulkanVideoProcessor` does, takes its items as
+  `VulkanVideoProcessor::HandleItem` does, and gives it a stream the same way: an
   elementary stream with partial parsing, advancing by the bytes consumed, a demuxed stream one
   packet per call with no flags, then an empty end-of-stream packet;
 - the picture pool is `VulkanVideoFrameBuffer`'s: as many pictures as `VkVideoDecoder` asks for
   (the parser's minimum plus 8, at most 32), a new picture taking the free one decoded longest ago,
   as `ReservePictureBuffer` does, and no picture before the first sequence. The consumer takes a
   displayed picture at once;
-- `StartVideoSequence` keeps the session or creates a new one as `VkVideoDecoder` does
+- `Configure` keeps the session or creates a new one as `VkVideoDecoder` does
   (`VulkanVideoSession::IsCompatible`); a new session starts with every DPB slot inactive. With
   `--refuse-chroma 400|420|422|444` it refuses every sequence of that chroma format before it
   allocates a picture, as `VkVideoDecoder` refuses a profile the device does not decode;
-- the begin-coding list is the adapter's `pBeginCodingReferenceSlots`, which
-  `VkVideoDecoder::DecodePictureWithParameters` binds: the reference slots, then the setup picture
-  with slot index -1, unless a reference already binds it.
+- the recording decoder takes the parser's decode packets as `VkVideoDecoder::SubmitPicture`
+  does, and binds each one's slots with the same `BoundSlots` (`VkVideoDecodePacket.h`); the
+  begin-coding list is its list: the reference slots, then the setup picture with slot index -1,
+  unless a reference already binds it.
 
 | Line | What it records |
 |---|---|
 | `adapter-trace` | the tool's settings |
-| `seq`, `session` | `StartVideoSequence`: the format, the number of pictures, and whether the session is kept or new, with its `maxDpbSlots` |
+| `seq`, `session` | `Configure`: the format, the number of pictures, and whether the session is kept or new, with its `maxDpbSlots` |
 | `pic` | a decode: the picture, its setup slot and its reference count |
 | `h264`, `h265`, `av1`, `vp9` | the picture information that decides reference picture setup (`is_reference`, `IsReference`, `refresh_frame_flags`) and the codec's slot arrays: `RefPicSetStCurrBefore`, `RefPicSetStCurrAfter`, `RefPicSetLtCurr`, `referenceNameSlotIndices` |
 | `setup`, `ref` | `pSetupReferenceSlot` and each element of `pReferenceSlots`: the slot, the picture its resource belongs to (`res`), and the Std reference information; VP9 the coded extent |
 | `begin` | each element of the begin-coding list, `role=setup` for the setup picture's entry |
 | `disp`, `pkt`, `eos`, `reserve-failed` | display, the packets, the end of the stream, a picture the pool could not give |
-| `seq-refused` | a sequence `StartVideoSequence` refused (`--refuse-chroma`) |
+| `seq-refused` | a sequence `Configure` refused (`--refuse-chroma`) |
 | `disp-undecoded` | a displayed picture that no decode wrote since the pool gave it out |
 
 The oracle replays the DPB slot states of the specification (videocoding.adoc "DPB Slot States",
@@ -252,9 +272,8 @@ that each reference's Std information is the one its picture was set up with. Th
 An md5 set's `adapter_known` lists the categories its streams show together. The Argon AV1 sets
 are reported per category, as in parser mode.
 
-In a Debug build some outside streams stop at an assert, and their md5 entries fail: FM1_BT_B's
-non-existing reference (`VulkanVideoParser::FillDpbH264State`), and the VP9 4:2:2 sample, whose
-chroma format `VulkanVP9Decoder::ParseUncompressedHeader` takes for 4:0:0. In a Release build the
+In a Debug build the VP9 4:2:2 sample stops at an assert, and its md5 entry fails: its chroma
+format `VulkanVP9Decoder::ParseUncompressedHeader` takes for 4:0:0. In a Release build the
 VP9 4:2:2 sample reaches the adapter as 4:0:0, so its trace asks for a monochrome profile.
 
 ## Crafted cases
