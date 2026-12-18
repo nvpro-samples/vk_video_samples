@@ -1,0 +1,12 @@
+vendor Vulkan Video VA-API driver 0.1.0 for NVIDIA GeForce RTX 3080 Ti (NVIDIA)
+max-surface 8192x8192
+image-formats NV12 I420 YV12 P010 P012
+config H264ConstrainedBaseline VLD rt=0x1 min=48x16 max=4096x4096 surfaces=0x1:NV12
+config H264Main VLD rt=0x1 min=48x16 max=4096x4096 surfaces=0x1:NV12
+config H264High VLD rt=0x1 min=48x16 max=4096x4096 surfaces=0x1:NV12
+config HEVCMain VLD rt=0x1 min=144x144 max=8192x8192 surfaces=0x1:NV12
+config HEVCMain10 VLD rt=0x101 min=144x144 max=8192x8192 surfaces=0x100:P010,0x1:NV12
+config HEVCMain12 VLD rt=0x1000 min=144x144 max=8192x8192 surfaces=0x1000:P012
+config VP9Profile0 VLD rt=0x1 min=128x128 max=8192x8192 surfaces=0x1:NV12
+config VP9Profile2 VLD rt=0x1100 min=128x128 max=8192x8192 surfaces=0x100:P010,0x1000:P012
+config AV1Profile0 VLD rt=0x101 min=128x128 max=8192x8192 surfaces=0x1:NV12,0x100:P010
