@@ -7,14 +7,14 @@
 291a1ed4fb4af06d785faaaa04add8cf  video/av1/av1-176x144-main-lossless-10.ivf
 893f5e2be116510451a5526cd53f4e76  video/av1/av1-176x144-main-orderhint-10.ivf
 be4116a8de9919d9863dddda8ec5d798  video/av1/av1-1920x1080-intrabc-extreme-dv-8.ivf
-3700bdee613610f403920e20b10c8c53  video/av1/av1-1920x1080-main-superres-8.ivf
+ea4e08aa7aa67ede1db1d0c2d12acc9b  video/av1/av1-1920x1080-main-superres-8.ivf
 f64d1bc4f29885daf23e797692053349  video/av1/av1-352x288-main-allintra-8.ivf
 f6e0455f83fa34cb32914c143bc4a4c6  video/av1/av1-352x288-main-cdfupdate-8.ivf
 092b82aa96c95a61fa20ff711c8917fe  video/av1/av1-352x288-main-filmgrain-8.ivf
 f1f3ba98120badf112dc98c30357408e  video/av1/av1-640x360-main-svc-L1T2-8.ivf
 c5d00beaeaae75a0589c9fc01d3aa884  video/av1/av1-720x480_420_8le_i_15_tile_group.ivf
 8a4add79b29a828bcbd751884f1f7804  video/av1/av1-argon_test1019.obu
-387a9c407b65c1d82aec4579a99765b0  video/av1/av1-argon_test787.obu
-0225e8919eb715fe1d8765853a022f42  video/av1/av1-argon_test9354_2.obu
+fb00b9e1ba42894663ef49a746d86502  video/av1/av1-argon_test787.obu
+9a718b92c92526591a11c1ab89906570  video/av1/av1-argon_test9354_2.obu
 870fddb3a3e447861f8288aa73b3410f  video/av1/av1-frames_refs_short_signaling_golden.ivf
 14ceef913cdd2285a7862f8143d2622b  video/av1/av1-sizeup-fluster.ivf
