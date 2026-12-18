@@ -31,6 +31,7 @@
 #include "VkCodecUtils/HelpersDispatchTable.h"
 #include "VkCodecUtils/VulkanDeviceContext.h"
 #include "VkVideoCore/VkVideoCoreProfile.h"
+#include "VkVideoCore/VulkanVideoCapabilities.h"
 #include "VkCodecUtils/VkImageResource.h"
 #include "VulkanVideoImagePool.h"
 #include "nvidia_utils/vulkan/ycbcrvkinfo.h"
@@ -449,6 +450,16 @@ VkResult VulkanVideoImagePool::Configure(const VulkanDeviceContext*        vkDev
     if (hasVideoUsage && !pVideoProfile) {
         m_imageCreateInfo.flags |= VK_IMAGE_CREATE_EXTENDED_USAGE_BIT
                                 |  VK_IMAGE_CREATE_VIDEO_PROFILE_INDEPENDENT_BIT_KHR;
+    }
+    // An image of a video profile takes only the create flags the profile's format entry offers
+    // (VUID-VkImageCreateInfo-pNext-06811): MUTABLE_FORMAT, which only per-plane views need, stays
+    // off where the entry does not list it, as for the DPB images of some devices.
+    VkImageCreateFlags videoFormatCreateFlags = 0;
+    if (hasVideoUsage && (pVideoProfile != nullptr) &&
+        VulkanVideoCapabilities::GetVideoFormatCreateFlags(vkDevCtx, m_videoProfile.GetProfileListInfo(), imageUsage,
+                                                           imageFormat, m_imageCreateInfo.tiling, &videoFormatCreateFlags) &&
+        ((videoFormatCreateFlags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) == 0)) {
+        m_imageCreateInfo.flags &= ~VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
     }
 
     // STORAGE ON A MULTI-PLANAR FORMAT IS A PER-PLANE-VIEW USAGE, so it has to

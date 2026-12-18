@@ -612,6 +612,45 @@ VkResult VulkanDeviceContext::InitDebugReport(bool validate, bool validateVerbos
     return CreateDebugReportCallbackEXT(m_instance, &debug_report_info, nullptr, &m_debugReport);
 }
 
+// The family that copies the images of videoFamily: videoFamily itself when it supports transfers. Otherwise,
+// by capability alone, a family without graphics and compute that copies images at a (1,1,1) granularity,
+// then a compute family without graphics, then a graphics family: graphics and compute families support
+// transfers whether or not they list VK_QUEUE_TRANSFER_BIT, and the less a family does, the less a copy
+// on it competes with other work.
+static int32_t SelectVideoCopyQueueFamily(const std::vector<VkQueueFamilyProperties2>& queues, int32_t videoFamily)
+{
+    if ((videoFamily < 0) || ((size_t)videoFamily >= queues.size())) {
+        return -1;
+    }
+    if ((queues[videoFamily].queueFamilyProperties.queueFlags & VK_QUEUE_TRANSFER_BIT) != 0) {
+        return videoFamily;
+    }
+    int32_t selected = -1;
+    int rank = 3;
+    for (size_t i = 0; i < queues.size(); i++) {
+        const VkQueueFamilyProperties& family = queues[i].queueFamilyProperties;
+        if (family.queueCount == 0) {
+            continue;
+        }
+        int familyRank = -1;
+        if ((family.queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0) {
+            familyRank = 2;
+        } else if ((family.queueFlags & VK_QUEUE_COMPUTE_BIT) != 0) {
+            familyRank = 1;
+        } else if (((family.queueFlags & VK_QUEUE_TRANSFER_BIT) != 0) &&
+                   (family.minImageTransferGranularity.width == 1) &&
+                   (family.minImageTransferGranularity.height == 1) &&
+                   (family.minImageTransferGranularity.depth == 1)) {
+            familyRank = 0;
+        }
+        if ((familyRank >= 0) && (familyRank < rank)) {
+            rank = familyRank;
+            selected = (int32_t)i;
+        }
+    }
+    return selected;
+}
+
 VkResult VulkanDeviceContext::InitPhysicalDevice(int32_t deviceId, const vk::DeviceUuidUtils& deviceUuid,
                                                  const VkQueueFlags requestQueueTypes,
                                                  const PresentSupport* pPresentSupport,
@@ -845,6 +884,7 @@ VkResult VulkanDeviceContext::InitPhysicalDevice(int32_t deviceId, const vk::Dev
                 m_videoEncodeQueryResultStatusSupport = videoEncodeQueryResultStatus;
                 m_videoDecodeEncodeComputeQueueFamily = videoDecodeEncodeComputeQueueFamily;
                 m_videoDecodeEncodeComputeNumQueues = videoDecodeEncodeComputeNumQueues;
+                m_videoDecodeCopyQueueFamily = SelectVideoCopyQueueFamily(queues, videoDecodeQueueFamily);
                 m_transferQueueFamily = (transferQueueFamilyOnly != -1) ? transferQueueFamilyOnly : transferQueueFamily;
                 m_transferNumQueues = transferNumQueues;
 
@@ -1316,7 +1356,9 @@ VkResult VulkanDeviceContext::CreateVulkanDevice(int32_t numDecodeQueues,
             !requestQueue(numEncodeQueues > 0, m_videoEncodeQueueFamily,
                           (uint32_t)numEncodeQueues, false) ||
             !requestQueue(createComputeQueue, m_computeQueueFamily, 1, false) ||
-            !requestQueue(createTransferQueue, m_transferQueueFamily, 1, false)) {
+            !requestQueue(createTransferQueue, m_transferQueueFamily, 1, false) ||
+            !requestQueue((numDecodeQueues > 0) && HasSeparateVideoDecodeCopyQueueFamily(),
+                          m_videoDecodeCopyQueueFamily, 1, true)) {
             return VK_ERROR_INITIALIZATION_FAILED;
         }
 
@@ -1396,6 +1438,16 @@ VkResult VulkanDeviceContext::CreateVulkanDevice(int32_t numDecodeQueues,
         for (uint32_t queueIdx = 0; queueIdx < (uint32_t)numDecodeQueues; queueIdx++) {
             GetDeviceQueue(m_device, GetVideoDecodeQueueFamilyIdx(), queueIdx, &m_videoDecodeQueues[queueIdx]);
         }
+        // The copies of decoded images: on the decode queue when its family has transfers, else on a queue
+        // of the copy family, which a device created here has; a device the caller created has one known
+        // queue there only when it is the compute family's.
+        if (!HasSeparateVideoDecodeCopyQueueFamily()) {
+            m_videoDecodeCopyQueue = m_videoDecodeQueues[0];
+        } else if (!m_importedDeviceHandle) {
+            GetDeviceQueue(m_device, (uint32_t)m_videoDecodeCopyQueueFamily, 0, &m_videoDecodeCopyQueue);
+        } else if (createComputeQueue && (m_videoDecodeCopyQueueFamily == GetComputeQueueFamilyIdx())) {
+            m_videoDecodeCopyQueue = m_computeQueue;
+        }
     }
 
     if (numEncodeQueues) {
@@ -1439,6 +1491,7 @@ VulkanDeviceContext::VulkanDeviceContext()
     , m_videoEncodeNumQueues(0)
     , m_videoDecodeEncodeComputeQueueFamily(-1)
     , m_videoDecodeEncodeComputeNumQueues(0)
+    , m_videoDecodeCopyQueueFamily(-1)
     , m_videoDecodeQueueFlags(0)
     , m_videoEncodeQueueFlags(0)
     , m_importedInstanceHandle(false)
@@ -1451,6 +1504,7 @@ VulkanDeviceContext::VulkanDeviceContext()
     , m_computeQueue()
     , m_trasferQueue()
     , m_presentQueue()
+    , m_videoDecodeCopyQueue()
     , m_debugReport()
     , m_reqInstanceLayers()
     , m_reqInstanceExtensions()
@@ -1505,6 +1559,7 @@ VulkanDeviceContext::~VulkanDeviceContext() {
     m_gfxQueue = VK_NULL_HANDLE;
     m_computeQueue = VK_NULL_HANDLE;
     m_presentQueue = VK_NULL_HANDLE;
+    m_videoDecodeCopyQueue = VK_NULL_HANDLE;
     {
         std::lock_guard<std::mutex> lock(m_queueMutexesLock);
         m_queueMutexes.clear();
