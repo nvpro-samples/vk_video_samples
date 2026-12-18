@@ -24,6 +24,8 @@ DPB (see [§16](#16-the-encoder-in-this-repository)).
 | [src/vvs_dpb.c](src/vvs_dpb.c) | The calls common to every codec: lifecycle, slots, picture resources, rewind, checkpoints, results |
 | [src/vvs_dpb_h264.c](src/vvs_dpb_h264.c), [src/vvs_dpb_h265.c](src/vvs_dpb_h265.c), [src/vvs_dpb_av1.c](src/vvs_dpb_av1.c) | The codec planners |
 | [tests/vvs_dpb_test.c](tests/vvs_dpb_test.c) | The library's test, in C99: CTest `VkVideoDpbLibrary` |
+| [include/vkvideo_dpb/vvs_dpb_map.h](include/vkvideo_dpb/vvs_dpb_map.h), [src/vvs_dpb_map.c](src/vvs_dpb_map.c) | The slot mapper, for a client that decides the references itself ([§19](#19-the-slot-mapper)) |
+| [tests/vvs_dpb_map_test.c](tests/vvs_dpb_map_test.c) | The slot mapper's test, in C99: CTest `VkVideoDpbMap` |
 
 ## Contents
 
@@ -45,8 +47,9 @@ DPB (see [§16](#16-the-encoder-in-this-repository)).
 16. [The encoder in this repository](#16-the-encoder-in-this-repository)
 17. [The C++ layer](#17-the-c-layer)
 18. [Examples](#18-examples)
-19. [Building and testing](#19-building-and-testing)
-20. [Versions](#20-versions)
+19. [The slot mapper](#19-the-slot-mapper)
+20. [Building and testing](#20-building-and-testing)
+21. [Versions](#21-versions)
 
 ## 1. What the library decides, and what the client decides
 
@@ -1075,7 +1078,67 @@ VkResult EncodeWithSceneCut(VvsDpb dpb, Frame* pFrame, uint32_t sceneCutBytes, E
 }
 ```
 
-## 19. Building and testing
+## 19. The slot mapper
+
+The planners above decide the references. The slot mapper, `vvs_dpb_map.h`, serves a client that
+decides them itself and runs the codec's reference marking on its own side: a decoder, which has the
+reference state from the bitstream, and an encoder driven from outside, such as a VA-API encode
+translator, which has it from the headers its application packs. For each picture the client gives
+the **reference state**, every picture that is still a reference before the picture is coded, as
+entries that name its pictures by **surface**, a `uint32_t` of the client's choosing. The mapper keeps
+each listed picture in one DPB slot and gives the picture its setup slot. It runs no reference
+marking: a picture keeps its slot as long as the client lists it.
+
+| Call | What it does |
+|---|---|
+| `vvsDpbMapCreate` | Allocates the map once: the codec operation, which makes it a decode map or an encode map, and the most slots any sequence uses |
+| `vvsDpbMapConfigure` | Per sequence: the sequence's slot count; keeps the slots' pictures or starts over |
+| `vvsDpbMapDecodePicture` | A decode map, per picture in decode order: slots, and the Std reference information and lists the decode commands take |
+| `vvsDpbMapEncodePicture` | An encode map, per picture in encode order: slots only |
+| `vvsDpbMapGetSlotSurface` | The surface a slot holds |
+| `vvsDpbMapDestroy` | Frees the map |
+
+A map serves the direction it was created for: the decode call on an encode map and the encode call
+on a decode map fail with `VK_ERROR_VALIDATION_FAILED` and change nothing. The decode entry is
+documented in the header.
+
+### 19.1 The encode entry
+
+An encode map is created for `VK_VIDEO_CODEC_OPERATION_ENCODE_H264_BIT_KHR`, `..._H265_...` or
+`..._AV1_...`. The client sizes each sequence's slots with `vvsDpbMapConfigure`: its DPB size plus
+the setup, H.264 `max_num_ref_frames + 1`, H.265 `sps_max_dec_pic_buffering_minus1 + 1` (which counts
+the current picture), AV1 9, within the session's `maxDpbSlots`.
+
+Per picture, `VvsDpbMapEncodeInfo` gives the `setupSurface`, the surface the reconstructed picture is
+written to, and the reference state, `entryCount` entries of `VvsDpbMapEntry`. An entry's `surface`
+and its `VVS_DPB_MAP_ENTRY_LONG_TERM_BIT` are read; `frameIdx` and `picOrderCnt` are not, and a client
+can keep them there for its traces. `vvsDpbMapEncodePicture` then:
+
+1. releases every slot whose surface the state does not list, unless it is the setup surface;
+2. gives the picture its setup slot: the slot the setup surface holds, or the lowest free one;
+3. gives each entry the slot its surface holds, which it keeps from picture to picture.
+
+`VvsDpbMapEncodeResult` returns `setupSlotIndex`, `entrySlotIndices[i]` for entry `i` (-1 past
+`entryCount`), and the released surfaces in increasing surface order: the client can reuse a released
+surface for a new picture.
+
+**Every picture has a setup slot**, reference or not: an H.264 or H.265 non-reference picture, an AV1
+frame whose `refresh_frame_flags` is 0. Its reconstructed picture is written and not referenced, and
+it leaves its slot at the next picture, whose reference state does not list it.
+
+**The Std information stays with the client.** The entry writes no `StdVideoEncode*ReferenceInfo`,
+no reference lists and no AV1 reference names: the client has them from its reference marking, and
+puts the slots of `entrySlotIndices` in its `VkVideoReferenceSlotInfoKHR` list and its codec's lists.
+
+**Errors**, each with no slot changed:
+
+| Code | When |
+|---|---|
+| `VK_ERROR_VALIDATION_FAILED` | A decode map; a NULL pointer; no slots configured; `setupSurface` `VVS_DPB_MAP_NO_SURFACE`; more than `VVS_DPB_MAP_MAX_ENTRIES` entries; an entry with no surface, or with a flag other than long-term (an encode stream has no frame_num gaps and no fields); a surface listed twice; the setup surface listed as an entry |
+| `VK_ERROR_FORMAT_NOT_SUPPORTED` | An entry names a surface the map does not hold: never a setup surface, or released. The picture has no reconstructed picture to reference |
+| `VK_ERROR_TOO_MANY_OBJECTS` | No slot is free for the setup after the releases: the state fills every configured slot. `setupSlotIndex` is -1 |
+
+## 20. Building and testing
 
 - **CMake:** `common/libs/VkVideoDpb/CMakeLists.txt` builds `vkvideo-dpb`, a static library, as C99
   with hidden symbols and position-independent code; link it and add its `include/` directory, and
@@ -1086,6 +1149,14 @@ VkResult EncodeWithSceneCut(VvsDpb dpb, Frame* pFrame, uint32_t sceneCutBytes, E
   the context as it was, and short sequences of each codec worked out by hand.
 - **`EncoderDpbSequencingH264`, `H265`, `Av1`** ([§16](#16-the-encoder-in-this-repository)): the
   encoder's calls over GOP configurations, against goldens and a model of the decoding process.
+- **`VkVideoDpbMap`** (CTest, label `device-free`, `tests/vvs_dpb_map_test.c`): the slot mapper.
+  Decode: random reference states for H.264, H.265, AV1 and VP9 against the mapper's invariants, and
+  its cases. Encode: each rule and error of [§19.1](#191-the-encode-entry) for H.264, H.265 and AV1,
+  then 10,000-picture sequences from a model of each codec's reference marking (H.264 sliding window
+  with `max_num_ref_frames` 1 to 16, with and without long-term marking; H.265 hierarchical-B
+  reference picture sets, GOP 8 and 16; AV1 reference frame updates with 7 names), checking after
+  every picture that a surface holds one slot, no entry uses the setup slot, every entry maps to its
+  surface's slot below the configured count, and the releases return every surface the slots let go.
 - **`scripts/check_dpb_library_c.sh [out dir]`** compiles every source and the test on their own, as
   ISO C99 with warnings as errors, against the pinned Vulkan headers and without CMake, and runs the
   test. `CC=clang` picks the compiler; `SANITIZE=1` adds AddressSanitizer and
@@ -1094,7 +1165,7 @@ VkResult EncodeWithSceneCut(VvsDpb dpb, Frame* pFrame, uint32_t sceneCutBytes, E
   with and without the sanitizers, and compiles the library and its test as C with MSVC
   (`/TC /W4 /WX`).
 
-## 20. Versions
+## 21. Versions
 
 `VvsDpbCreateInfo::apiVersion` is the interface version the client is built against:
 `VVS_DPB_API_VERSION`, made by `VVS_DPB_MAKE_API_VERSION(major, minor, patch)` and currently 0.2.0.

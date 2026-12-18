@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# vkvideo-dpb, the DPB library: the encoder's planners and the decoder's slot mapper. C99, no Vulkan
+# vkvideo-dpb, the DPB library: the encoder's planners and the slot mapper. C99, no Vulkan
 # calls, no Vulkan objects. It is linked statically into the encoder and decoder libraries with hidden
 # symbols, so the installed library set and the exported symbols do not change.
 add_library(vkvideo-dpb STATIC
@@ -52,7 +52,7 @@ if(BUILD_TESTS)
     # LABELS: this is the CI gating set. See the top-level CMakeLists.txt note.
     set_tests_properties(VkVideoDpbLibrary PROPERTIES LABELS "device-free")
 
-    # Device-free: the slot mapper's invariants over random reference states, and its cases.
+    # Device-free: the slot mapper's invariants, decode and encode, and its cases.
     add_executable(vkvideo-dpb-map-test tests/vvs_dpb_map_test.c)
     target_link_libraries(vkvideo-dpb-map-test PRIVATE vkvideo-dpb)
     set_target_properties(vkvideo-dpb-map-test PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
