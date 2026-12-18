@@ -1,4 +1,5 @@
 #include "Logger.h"
+#include "VkCodecUtils/VulkanVideoDriverQuirks.h"
 /*
 * Copyright 2020 NVIDIA Corporation.
 *
@@ -338,9 +339,11 @@ private:
     VkResult CreateContextDpb(const VkVideoCoreProfile& profile, VkFormat format, VkExtent3D extent, uint32_t layers);
     // Records a copy of a picture from one image layer to another. The source goes back to srcLayout;
     // the destination is left in dstFinalLayout.
+    // onCopyFamily: recorded on the copy family after the decode, which semaphores order: the barriers
+    // name no decode stage.
     void RecordPictureCopy(VkCommandBuffer commandBuffer, VkImage srcImage, uint32_t srcLayer, VkImageLayout srcLayout,
                            VkImage dstImage, uint32_t dstLayer, VkImageLayout dstOldLayout, VkImageLayout dstFinalLayout,
-                           VkFormat format, VkExtent2D extent);
+                           VkFormat format, VkExtent2D extent, bool onCopyFamily = false);
 
     // Adds a parameters object the decoder made to m_pictureParametersObjects.
     void TrackPictureParameters(const VkSharedBaseObj<VkParserVideoPictureParameters>& pictureParameters);
@@ -449,6 +452,12 @@ public:
                                  const VkVideoPictureResourceInfoKHR& dstPictureResource,
                                  const VulkanVideoFrameBuffer::PictureResourceInfo& dstPictureResourceInfo,
                                  const VulkanVideoFrameBuffer::FrameSynchronizationInfo *pFrameSynchronizationInfo);
+
+    // The copy to the linear image on the copy family, when the decode family has no transfers
+    // (VulkanDeviceContext::HasSeparateVideoDecodeCopyQueueFamily()): the command pool and the timeline
+    // the decode signals for the copy, made at the first sequence that copies.
+    VkResult InitSeparateCopy();
+    void DeinitSeparateCopy();
 
     // Synchronization test (--syncTestBitstreamCopy): copies the picture's bitstream into the
     // slot's copy buffer on the host (not with --syncTestGpuOnlyBitstream), then records, in the
@@ -571,6 +580,20 @@ private:
     VkSharedBaseObj<VkImageResource> m_contextDpbImage;
     std::vector<VkSharedBaseObj<VkImageResourceView>> m_contextDpbViews;
     std::vector<VkImageLayout>  m_contextDpbLayouts;
+    // The copies to the linear images on the copy family (InitSeparateCopy()): one command buffer per
+    // decode slot, reused once the slot's frame-complete fence, which the copy signals, has signaled.
+    // The decode signals m_decodeToCopySemaphore at m_decodeToCopyValue for its copy, and the next
+    // decode waits for the frame-complete timeline at m_lastCopyCompleteTimelineValue: the copy moves
+    // the decoded picture, which later decodes reference, through the transfer layout.
+    // VulkanVideoDriverQuirks of the device, read at each sequence start.
+    VulkanVideoDriverQuirks      m_driverQuirks;
+    bool                         m_copyOnSeparateQueue{false};
+    VkCommandPool                m_copyCommandPool{VK_NULL_HANDLE};
+    std::vector<VkCommandBuffer> m_copyCommandBuffers;
+    VkSemaphore                  m_decodeToCopySemaphore{VK_NULL_HANDLE};
+    uint64_t                     m_decodeToCopyValue{0};
+    uint64_t                     m_lastCopyCompleteTimelineValue{0};
+    std::array<uint32_t, 2>      m_copySharingFamilies{};
     VkSharedBaseObj<VulkanFilter> m_yuvFilter;
     // --syncTestBitstreamCopy: the bitstream copy each decode slot reads, written by transfer
     // commands in that slot's command buffer.

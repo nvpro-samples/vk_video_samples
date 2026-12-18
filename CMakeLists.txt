@@ -444,6 +444,9 @@ endif()
         add_subdirectory(vk_video_decoder/test/vulkan-video-dec)
         add_subdirectory(vk_video_decoder/test/session-memory)
         add_subdirectory(vk_video_decoder/test/decoder-interface)
+        # How the decoder produces its linear output, device-free: the filter where the decode
+        # family has no transfer, the copy where it has.
+        add_subdirectory(vk_video_decoder/test/linear-output-path)
         # The video session parameters objects a decode keeps alive, counted by
         # a test layer over streams that send their parameter sets again with
         # every key frame.
