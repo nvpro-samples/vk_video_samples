@@ -138,7 +138,7 @@ public:
     VkResult Initialize(VkInstance vkInstance, VkPhysicalDevice vkPhysicalDevice, VkDevice vkDevice,
                         VkSharedBaseObj<VideoStreamDemuxer>& videoStreamDemuxer,
                         VkSharedBaseObj<VkVideoFrameOutput>& frameToFile,
-                        const VkWsiDisplay* pWsiDisplay,
+                        const PresentSupport* pPresentSupport,
                         int argc, const char** argv);
 
     virtual ~VulkanVideoDecoderImpl() { }
@@ -167,7 +167,7 @@ VkResult VulkanVideoDecoderImpl::Initialize(VkInstance vkInstance,
                                             VkDevice vkDevice,
                                             VkSharedBaseObj<VideoStreamDemuxer>& videoStreamDemuxer,
                                             VkSharedBaseObj<VkVideoFrameOutput>& frameToFile,
-                                            const VkWsiDisplay* pWsiDisplay,
+                                            const PresentSupport* pPresentSupport,
                                             int argc, const char** argv)
 {
     bool configResult = m_decoderConfig.ParseArgs(argc, argv);
@@ -195,7 +195,7 @@ VkResult VulkanVideoDecoderImpl::Initialize(VkInstance vkInstance,
                                                        vkInstance,
                                                        videoCodecOperation,
                                                        !m_decoderConfig.noPresent,
-                                                       m_decoderConfig.directMode,
+                                                       false,  // no direct-to-display
                                                        m_decoderConfig.validate,
                                                        m_decoderConfig.validateVerbose,
                                                        m_decoderConfig.verbose,
@@ -222,7 +222,7 @@ VkResult VulkanVideoDecoderImpl::Initialize(VkInstance vkInstance,
             requestVideoComputeQueueMask = VK_QUEUE_COMPUTE_BIT;
         }
 
-        const bool supportsShellPresent = ((m_decoderConfig.noPresent == false) && (pWsiDisplay != nullptr));
+        const bool supportsShellPresent = ((m_decoderConfig.noPresent == false) && (pPresentSupport != nullptr));
         const bool createGraphicsQueue = supportsShellPresent ? true  : false;
         const bool createDisplayQueue  = supportsShellPresent ? true  : false;
 
@@ -236,7 +236,7 @@ VkResult VulkanVideoDecoderImpl::Initialize(VkInstance vkInstance,
                                                   requestGraphicsQueueMask |
                                                   requestVideoComputeQueueMask |
                                                   requestVideoDecodeQueueMask),
-                                                pWsiDisplay,
+                                                pPresentSupport,
                                                 requestVideoDecodeQueueMask,
                                                 videoCodecOperation,
                                                   0,
@@ -292,7 +292,7 @@ VkResult CreateVulkanVideoDecoder(VulkanDeviceContext* pVkDevCtxt,
                                   VkInstance vkInstance, VkPhysicalDevice vkPhysicalDevice, VkDevice vkDevice,
                                   VkSharedBaseObj<VideoStreamDemuxer>& videoStreamDemuxer,
                                   VkSharedBaseObj<VkVideoFrameOutput>& frameToFile,
-                                  const VkWsiDisplay* pWsiDisplay,
+                                  const PresentSupport* pPresentSupport,
                                   int argc, const char** argv,
                                   VkSharedBaseObj<VulkanVideoDecoder>& vulkanVideoDecoder)
 {
@@ -320,7 +320,7 @@ VkResult CreateVulkanVideoDecoder(VulkanDeviceContext* pVkDevCtxt,
     }
 
     VkResult result = vulkanVideoDecoderObj->Initialize(vkInstance, vkPhysicalDevice, vkDevice,
-                                                        videoStreamDemuxer, frameToFile, pWsiDisplay,
+                                                        videoStreamDemuxer, frameToFile, pPresentSupport,
                                                         argc, argv);
     if (result != VK_SUCCESS) {
         vulkanVideoDecoderObj = nullptr;

@@ -15,56 +15,9 @@ else()
     message(STATUS "Non-Ubuntu Linux detected")
 endif()
 
-# WSI support options
-option(BUILD_WSI_XCB_SUPPORT "Build XCB WSI support" ON)
-option(BUILD_WSI_XLIB_SUPPORT "Build Xlib WSI support" ON)
-option(BUILD_WSI_WAYLAND_SUPPORT "Build Wayland WSI support" ON)
-option(BUILD_WSI_MIR_SUPPORT "Build Mir WSI support" OFF)
-set(DEMOS_WSI_SELECTION "XCB" CACHE STRING "Select WSI target for demos (XCB, XLIB, WAYLAND, MIR, DISPLAY)")
-
 # Find required packages
 include(FindPkgConfig)
 include(GNUInstallDirs)
-
-# WSI Support Configuration
-if(NOT DEMOS_WSI_SELECTION)
-    set(DEMOS_WSI_SELECTION "XCB")
-endif()
-
-if(BUILD_WSI_XCB_SUPPORT)
-    find_package(XCB REQUIRED)
-    add_definitions(-DVK_USE_PLATFORM_XCB_KHR)
-    set(DEMO_INCLUDE_DIRS
-        ${XCB_INCLUDE_DIRS}
-        ${DEMO_INCLUDE_DIRS}
-    )
-    link_libraries(${XCB_LIBRARIES})
-endif()
-
-if(BUILD_WSI_XLIB_SUPPORT)
-    find_package(X11 REQUIRED)
-    add_definitions(-DVK_USE_PLATFORM_XLIB_KHR)
-    set(DEMO_INCLUDE_DIRS
-        ${X11_INCLUDE_DIR}
-        ${DEMO_INCLUDE_DIRS}
-    )
-    link_libraries(${X11_LIBRARIES})
-endif()
-
-if(BUILD_WSI_WAYLAND_SUPPORT)
-    find_package(Wayland REQUIRED)
-    include_directories(${WAYLAND_CLIENT_INCLUDE_DIR})
-    add_definitions(-DVK_USE_PLATFORM_WAYLAND_KHR)
-    set(DEMO_INCLUDE_DIRS
-        ${WAYLAND_CLIENT_INCLUDE_DIR}
-        ${DEMO_INCLUDE_DIRS}
-    )
-    link_libraries(${WAYLAND_CLIENT_LIBRARIES})
-endif()
-
-if(BUILD_WSI_MIR_SUPPORT)
-    find_package(Mir REQUIRED)
-endif()
 
 # Set fallback paths
 set(FALLBACK_CONFIG_DIRS "/etc/xdg" CACHE STRING

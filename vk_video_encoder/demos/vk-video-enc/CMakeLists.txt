@@ -37,9 +37,6 @@ set(sources
     ${VK_VIDEO_ENCODER_LIBS_SOURCE_ROOT}/VkVideoEncoder/VkVideoEncoder.h
     ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkCodecUtils/YCbCrConvUtilsCpu.cpp
     ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkCodecUtils/YCbCrConvUtilsCpu.h
-    ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkShell/Shell.cpp
-    ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkShell/ShellDirect.cpp
-    ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkShell/Shell.h
     ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkCodecUtils/Helpers.h
     ${VK_DISPATCH_TABLE_SOURCE}
     ${VK_DISPATCH_TABLE_HEADER}
@@ -132,6 +129,7 @@ set(includes
     PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 
 set(libraries PRIVATE ${CMAKE_THREAD_LIBS_INIT})
+list(APPEND libraries PRIVATE vkvideo-present)
 
 link_directories(
     ${VULKAN_VIDEO_DEVICE_LIBS_PATH}
@@ -156,7 +154,6 @@ if(WIN32)
     endif()
     list(APPEND libraries PRIVATE ${VULKAN_VIDEO_PARSER_LIB} ${VK_SHADER_COMPILER_LIBS})
 else()
-    list(APPEND libraries PRIVATE -lX11)
     if(FFMPEG_AVAILABLE)
         list(APPEND libraries PRIVATE -lavcodec -lavutil -lavformat)
     endif()
@@ -172,26 +169,8 @@ endif()
 if(WIN32)
     list(APPEND definitions PRIVATE -DVK_USE_PLATFORM_WIN32_KHR)
     list(APPEND definitions PRIVATE -DWIN32_LEAN_AND_MEAN)
-
-    list(APPEND sources ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkShell/ShellWin32.cpp ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkShell/ShellWin32.h)
 elseif(${CMAKE_SYSTEM_NAME} STREQUAL "Linux")
     list(APPEND libraries PRIVATE -ldl -lrt -lpthread)
-
-    if(BUILD_WSI_XCB_SUPPORT AND DEMOS_WSI_SELECTION STREQUAL "XCB")
-        find_package(XCB REQUIRED)
-
-        list(APPEND sources ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkShell/ShellXcb.cpp ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkShell/ShellXcb.h)
-        list(APPEND definitions PRIVATE -DVK_USE_PLATFORM_XCB_KHR)
-        list(APPEND includes PRIVATE ${XCB_INCLUDES})
-        list(APPEND libraries PRIVATE ${XCB_LIBRARIES})
-    elseif(BUILD_WSI_WAYLAND_SUPPORT AND DEMOS_WSI_SELECTION STREQUAL "WAYLAND")
-        find_package(Wayland REQUIRED)
-
-        list(APPEND sources ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkShell/ShellWayland.cpp ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkShell/ShellWayland.h)
-        list(APPEND definitions PRIVATE -DVK_USE_PLATFORM_WAYLAND_KHR)
-        list(APPEND includes PRIVATE ${WAYLAND_CLIENT_INCLUDE_DIR})
-        list(APPEND libraries PRIVATE ${WAYLAND_CLIENT_LIBRARIES})
-    endif()
 endif()
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/..)

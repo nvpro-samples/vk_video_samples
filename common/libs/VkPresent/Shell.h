@@ -23,43 +23,36 @@
 #include <atomic>
 #include <chrono>
 #include <vulkan_interfaces.h>
-#include "VkCodecUtils/DecoderConfig.h"
 
 #include "VkCodecUtils/VkVideoRefCountBase.h"
 #include "VkCodecUtils/FrameProcessor.h"
 #include "VkCodecUtils/VulkanDeviceContext.h"
-#include "VkShell/VkWsiDisplay.h"
+#include "VkCodecUtils/PresentSupport.h"
 
 static VkSemaphore vkNullSemaphore = VkSemaphore(0);
 
 class FrameProcessor;
 
-class Shell : public VkWsiDisplay, public VkVideoRefCountBase {
-public:
-
+class Shell : public PresentSupport, public VkVideoRefCountBase {
+   public:
     struct Configuration {
         std::string m_windowName;
-        int32_t     m_initialWidth;
-        int32_t     m_initialHeight;
-        int32_t     m_initialBitdepth;
-        int32_t     m_backBufferCount;
-        uint32_t    m_directToDisplayMode : 1;
-        uint32_t    m_vsync : 1;
-        uint32_t    m_verbose : 1;
+        int32_t m_initialWidth;
+        int32_t m_initialHeight;
+        int32_t m_initialBitdepth;
+        int32_t m_backBufferCount;
+        uint32_t m_vsync : 1;
+        uint32_t m_verbose : 1;
 
-        Configuration(const char* windowName, int32_t backBufferCount = 4, bool directToDisplayMode = false,
-               int32_t initialWidth = 1920, int32_t initialHeight = 1080, int32_t initialBitdepth = 8,
-               bool vsync = true, bool verbose = false)
-            : m_windowName(windowName)
-            , m_initialWidth(initialWidth)
-            , m_initialHeight(initialHeight)
-            , m_initialBitdepth(initialBitdepth)
-            , m_backBufferCount(backBufferCount)
-            , m_directToDisplayMode(false)
-            , m_vsync(vsync)
-            , m_verbose(verbose)
-        {}
-
+        Configuration(const char* windowName, int32_t backBufferCount = 4, int32_t initialWidth = 1920,
+                      int32_t initialHeight = 1080, int32_t initialBitdepth = 8, bool vsync = true, bool verbose = false)
+            : m_windowName(windowName),
+              m_initialWidth(initialWidth),
+              m_initialHeight(initialHeight),
+              m_initialBitdepth(initialBitdepth),
+              m_backBufferCount(backBufferCount),
+              m_vsync(vsync),
+              m_verbose(verbose) {}
     };
 
     inline static VkResult AssertSuccess(VkResult res) {
@@ -68,43 +61,39 @@ public:
             ss << "VkResult " << res << " returned";
 #ifdef __cpp_exceptions
             throw std::runtime_error(ss.str());
-#endif // __cpp_exceptions
-
+#endif  // __cpp_exceptions
         }
 
         return res;
     }
 
-    Shell(const Shell &sh) = delete;
-    Shell &operator=(const Shell &sh) = delete;
-
-    static const std::vector<VkExtensionProperties>& GetRequiredInstanceExtensions(bool directToDisplayMode);
-    static VkResult Create(const VulkanDeviceContext* vkDevCtx,
-                           const Configuration& configuration,
-                           VkSharedBaseObj<Shell>& displayShell);
+    Shell(const Shell& sh) = delete;
+    Shell& operator=(const Shell& sh) = delete;
 
     virtual void AttachFrameProcessor(VkSharedBaseObj<FrameProcessor>& frameProcessor);
 
-    typedef enum BACK_BUFFER_STATE { BACK_BUFFER_INIT, BACK_BUFFER_PREPARE, BACK_BUFFER_IN_SWAPCHAIN, BACK_BUFFER_CANCELED } BACK_BUFFER_STATE;
+    typedef enum BACK_BUFFER_STATE {
+        BACK_BUFFER_INIT,
+        BACK_BUFFER_PREPARE,
+        BACK_BUFFER_IN_SWAPCHAIN,
+        BACK_BUFFER_CANCELED
+    } BACK_BUFFER_STATE;
 
     struct AcquireBuffer {
-
         AcquireBuffer();
         ~AcquireBuffer();
         VkResult Create(const VulkanDeviceContext* vkDevCtx);
 
-        const VulkanDeviceContext*                                  m_vkDevCtx;
-        VkSemaphore                                                 m_semaphore;
-        VkFence                                                     m_fence;
+        const VulkanDeviceContext* m_vkDevCtx;
+        VkSemaphore m_semaphore;
+        VkFence m_fence;
     };
 
     class BackBuffer {
-
-    public:
+       public:
         BackBuffer();
         ~BackBuffer();
         VkResult Create(const VulkanDeviceContext* vkDevCtx);
-
 
         AcquireBuffer* SetAcquireBuffer(uint32_t imageIndex, AcquireBuffer* acquireBuffer) {
             AcquireBuffer* oldAcquireBuffer = m_acquireBuffer;
@@ -114,67 +103,66 @@ public:
         }
 
         const VkSemaphore& GetAcquireSemaphore() const {
-            if (m_acquireBuffer){
+            if (m_acquireBuffer) {
                 return m_acquireBuffer->m_semaphore;
             } else {
                 return vkNullSemaphore;
             }
         }
 
-        const VkSemaphore& GetRenderSemaphore() const {
-            return m_renderSemaphore;
-        }
+        const VkSemaphore& GetRenderSemaphore() const { return m_renderSemaphore; }
 
-        uint32_t GetImageIndex() const {
-            return m_imageIndex;
-        }
+        uint32_t GetImageIndex() const { return m_imageIndex; }
 
-    private:
+       private:
         const VulkanDeviceContext* m_vkDevCtx;
-        uint32_t                   m_imageIndex;
+        uint32_t m_imageIndex;
 
-        AcquireBuffer*             m_acquireBuffer;
-        VkSemaphore                m_renderSemaphore;
+        AcquireBuffer* m_acquireBuffer;
+        VkSemaphore m_renderSemaphore;
 
-    public:
-        mutable std::chrono::nanoseconds                                    m_lastFrameTime;
+       public:
+        mutable std::chrono::nanoseconds m_lastFrameTime;
         mutable std::chrono::time_point<std::chrono::high_resolution_clock> m_lastPresentTime;
-        mutable std::chrono::nanoseconds                                    m_targetTimeDelta;
+        mutable std::chrono::nanoseconds m_targetTimeDelta;
         mutable std::chrono::time_point<std::chrono::high_resolution_clock> m_framePresentAtTime;
     };
 
     struct Context {
-
         Context(const VulkanDeviceContext* vkDevCtx)
-        : devCtx(vkDevCtx)
-        , acquireBuffers()
-        , backBuffers()
-        , lastPresentTime()
-        , lastFrameToFrameTimeNsec()
-        , currentBackBuffer()
-        , surface()
-        , format()
-        , swapchain()
-        , extent()
-        , acquiredFrameId() {}
+            : devCtx(vkDevCtx),
+              acquireBuffers(),
+              backBuffers(),
+              lastPresentTime(),
+              lastFrameToFrameTimeNsec(),
+              currentBackBuffer(),
+              surface(),
+              format(),
+              swapchain(),
+              extent(),
+              swapchainOutOfDate(false),
+              acquiredFrameId() {}
 
         const VulkanDeviceContext* devCtx;
 
-        std::queue<AcquireBuffer*>                                  acquireBuffers;
-        std::vector<BackBuffer>                                     backBuffers;
+        std::queue<AcquireBuffer*> acquireBuffers;
+        std::vector<BackBuffer> backBuffers;
         std::chrono::time_point<std::chrono::high_resolution_clock> lastPresentTime;
-        std::chrono::nanoseconds                                    lastFrameToFrameTimeNsec;
-        int32_t                                                     currentBackBuffer;
+        std::chrono::nanoseconds lastFrameToFrameTimeNsec;
+        int32_t currentBackBuffer;
 
         VkSurfaceKHR surface;
         VkSurfaceFormatKHR format;
 
         VkSwapchainKHR swapchain;
         VkExtent2D extent;
+        // Set when acquire or present reports the swapchain out of date or suboptimal: the
+        // presenter rebuilds it before the next acquire.
+        bool swapchainOutOfDate;
 
         uint64_t acquiredFrameId;
     };
-    const Context &GetContext() const { return m_ctx; }
+    const Context& GetContext() const { return m_ctx; }
 
     const BackBuffer* GetCurrentBackBuffer() const {
         if (m_ctx.currentBackBuffer >= 0) {
@@ -190,29 +178,33 @@ public:
         LOG_ERR,
     };
 
-    virtual void Log(LogPriority priority, const char *msg);
+    virtual void Log(LogPriority priority, const char* msg);
 
     virtual void RunLoop() = 0;
     virtual void QuitLoop() = 0;
 
-private:
-protected:
+   private:
+   protected:
     Shell(const VulkanDeviceContext* devCtx, const Configuration& configuration);
-public:
+
+   public:
     virtual ~Shell() {}
 
     void CreateContext();
     void DestroyContext();
 
-    void ResizeSwapchain(uint32_t width_hint, uint32_t height_hint);
+    // Creates the swapchain for the window's extent. With rebuild set it is created again even when
+    // the extent has not changed, as an out-of-date swapchain needs.
+    void ResizeSwapchain(uint32_t width_hint, uint32_t height_hint, bool rebuild = false);
 
-    void AcquireBackBuffer(bool trainFrame = false);
+    // Returns false when no image was acquired: the swapchain is out of date and must be rebuilt.
+    bool AcquireBackBuffer(bool trainFrame = false);
     void PresentBackBuffer(bool trainFrame = false);
 
-    const Configuration             m_settings;
+    const Configuration m_settings;
     VkSharedBaseObj<FrameProcessor> m_frameProcessor;
-private:
 
+   private:
     // called by create_context
     void CreateBackBuffers();
     void DestroyBackBuffers();
@@ -220,7 +212,7 @@ private:
     void CreateSwapchain();
     void DestroySwapchain();
 
-protected:
+   protected:
     Context m_ctx;
 };
 

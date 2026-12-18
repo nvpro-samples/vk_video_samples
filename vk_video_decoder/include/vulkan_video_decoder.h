@@ -80,7 +80,7 @@ public:
     virtual ~VulkanVideoDecoder() {};
 };
 
-class VkWsiDisplay;
+class PresentSupport;
 class VulkanDeviceContext;
 /**
  * @brief Creates an instance of the Vulkan video decoder, returning a reference-counted
@@ -114,7 +114,11 @@ class VulkanDeviceContext;
  *                                formats (e.g., MPEG, Matroska). This object will be used to
  *                                feed data into the decoder.
  * @param[in]  frameToFile        Optional frame output handler for writing decoded frames to file.
- * @param[in]  pWsiDisplay        The display device context, if display is required, otherwise a nullptr.
+ * @param[in]  pPresentSupport    Whether a queue family can present, if display is required,
+ *                                otherwise a nullptr.
+ *                                When the decoder creates the device for a display, the caller
+ *                                adds its window system's surface instance extension to
+ *                                pVkDevCtxt first (AddReqInstanceExtension).
  * @param[in]  argc               The number of configuration arguments passed for decoder setup.
  * @param[in]  argv               An array of null-terminated strings, containing the decoder
  *                                configuration options. All possible arguments are documented
@@ -131,7 +135,7 @@ VkResult CreateVulkanVideoDecoder(VulkanDeviceContext* pVkDevCtxt,
                                   VkInstance vkInstance, VkPhysicalDevice vkPhysicalDevice, VkDevice vkDevice,
                                   VkSharedBaseObj<VideoStreamDemuxer>& videoStreamDemuxer,
                                   VkSharedBaseObj<VkVideoFrameOutput>& frameToFile,
-                                  const VkWsiDisplay* pWsiDisplay,
+                                  const PresentSupport* pPresentSupport,
                                   int argc, const char** argv,
                                   VkSharedBaseObj<VulkanVideoDecoder>& vulkanVideoDecoder);
 

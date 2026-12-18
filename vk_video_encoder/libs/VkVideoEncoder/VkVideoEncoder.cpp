@@ -2454,9 +2454,24 @@ VkResult VkVideoEncoder::SubmitStagedInputFrame(VkSharedBaseObj<VkVideoEncodeFra
             ? VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
             : VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR;
 
-    const uint32_t MAX_SIGNAL_SEMAPHORES = 2;
+    const uint32_t MAX_SIGNAL_SEMAPHORES = 3;
     uint32_t signalSemaphoreCount = 0;
     VkSemaphoreSubmitInfoKHR signalSemaphoreInfos[MAX_SIGNAL_SEMAPHORES]{};
+
+#ifdef VIDEO_DISPLAY_QUEUE_SUPPORT
+    // The window's own signal for this frame, on the display timeline: the encode waits on the
+    // binary semaphore below, which must have one waiter only.
+    uint64_t displayTimelineValue = 0;
+    if (m_displayQueue.IsValid() && (m_displayQueue.GetTimeline() != VK_NULL_HANDLE)) {
+        displayTimelineValue = m_displayQueue.NextTimelineValue();
+        signalSemaphoreInfos[signalSemaphoreCount].sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR;
+        signalSemaphoreInfos[signalSemaphoreCount].semaphore = m_displayQueue.GetTimeline();
+        signalSemaphoreInfos[signalSemaphoreCount].value = displayTimelineValue;
+        signalSemaphoreInfos[signalSemaphoreCount].stageMask = stagedInputSignalStage;
+        signalSemaphoreInfos[signalSemaphoreCount].deviceIndex = 0;
+        signalSemaphoreCount++;
+    }
+#endif // VIDEO_DISPLAY_QUEUE_SUPPORT
 
     if (frameCompleteSemaphore != VK_NULL_HANDLE) {
         assert(signalSemaphoreCount < MAX_SIGNAL_SEMAPHORES);
@@ -2594,13 +2609,14 @@ VkResult VkVideoEncoder::SubmitStagedInputFrame(VkSharedBaseObj<VkVideoEncodeFra
 #ifdef VIDEO_DISPLAY_QUEUE_SUPPORT
     if (result == VK_SUCCESS) {
 
-        if (m_displayQueue.IsValid()) {
+        if (m_displayQueue.IsValid() && (displayTimelineValue != 0)) {
 
             // Optionally, submit the input frame for preview by the display, if enabled.
             VulkanEncoderInputFrame displayEncoderInputFrame;
             displayEncoderInputFrame.pictureIndex = (int32_t)encodeFrameInfo->frameInputOrderNum;
             displayEncoderInputFrame.displayOrder = encodeFrameInfo->gopPosition.inputOrder;
-            displayEncoderInputFrame.frameCompleteSemaphore = frameCompleteSemaphore;
+            displayEncoderInputFrame.frameCompleteSemaphore = m_displayQueue.GetTimeline();
+            displayEncoderInputFrame.frameCompleteDoneSemValue = displayTimelineValue;
             // displayEncoderInputFrame.frameCompleteFence = currentEncodeFrameData->m_frameCompleteFence;
             encodeFrameInfo->srcEncodeImageResource->GetImageView(
                     displayEncoderInputFrame.imageViews[VulkanEncoderInputFrame::IMAGE_VIEW_TYPE_OPTIMAL_DISPLAY].singleLevelView );
@@ -7546,6 +7562,12 @@ int32_t VkVideoEncoder::DeinitEncoder()
 
     if (m_vkDevCtx)
         m_vkDevCtx->MultiThreadedQueueWaitIdle(VulkanDeviceContext::ENCODE, 0);
+
+#ifdef VIDEO_DISPLAY_QUEUE_SUPPORT
+    // The application ended the window's loop, which waits for its device work, before the
+    // encoder goes: nothing waits on the display timeline any more.
+    m_displayQueue.Destroy();
+#endif // VIDEO_DISPLAY_QUEUE_SUPPORT
 
     ReportSyncTest();
     ReportEncodeTiming();

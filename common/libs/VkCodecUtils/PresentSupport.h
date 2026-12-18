@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2016 Google, Inc.
- * Copyright 2022 NVIDIA Corporation.
+ * Copyright 2026 NVIDIA Corporation.
+ *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -14,18 +14,19 @@
  * limitations under the License.
  */
 
-#ifndef _VKWSIDISPLAY_H_
-#define _VKWSIDISPLAY_H_
+#ifndef PRESENT_SUPPORT_H
+#define PRESENT_SUPPORT_H
 
+#include <cstdint>
 
-class VkWsiDisplay
-{
-public:
-    // called by init_vk
-    virtual bool PhysDeviceCanPresent(VkPhysicalDevice physicalDevice, uint32_t presentQueueFamily) const = 0;
+#include "vulkan_interfaces.h"
 
-    virtual ~VkWsiDisplay() {}
+// Tells the device context whether a queue family can present to the application's window. The
+// application implements it with its window system; the libraries never include one.
+class PresentSupport {
+   public:
+    virtual bool CanPresent(VkPhysicalDevice physicalDevice, uint32_t queueFamily) const = 0;
+    virtual ~PresentSupport() = default;
 };
 
-
-#endif /* _VKWSIDISPLAY_H_ */
+#endif  // PRESENT_SUPPORT_H

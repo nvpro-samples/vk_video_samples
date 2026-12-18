@@ -454,7 +454,7 @@ VkResult FilterTestApp::init(bool verbose, bool validate, const char* deviceUuid
         -1,                                         // deviceId: -1 = auto-select
         deviceUuid,                                 // deviceUUID: empty = auto
         VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT,  // requestQueueTypes
-        nullptr,                                    // pWsiDisplay: no WSI
+        nullptr,                                    // pPresentSupport: no presentation
         0, VK_VIDEO_CODEC_OPERATION_NONE_KHR,       // No decode queues
         0, VK_VIDEO_CODEC_OPERATION_NONE_KHR        // No encode queues
     );

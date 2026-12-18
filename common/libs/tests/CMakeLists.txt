@@ -163,6 +163,9 @@ add_subdirectory(refcounted_pool)
 # back its level. Device-free.
 add_subdirectory(logger_silence)
 
+# The display queue between the encoder and its input window, closed at random points: device-free.
+add_subdirectory(display_queue)
+
 # descriptor_layout_test: the immutable samplers VulkanDescriptorSetLayoutInfo
 # keeps for the compute filter's and the display's layouts. Device-free.
 add_subdirectory(descriptor_layout)

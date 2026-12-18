@@ -15,12 +15,14 @@
  */
 
 #include <cstdlib>
+#include <atomic>
+#include <thread>
 #include "VkVideoEncoder/VkEncoderConfig.h"
 #include "VkVideoEncoder/VkVideoEncoder.h"
 #include "VkCodecUtils/VulkanVideoDisplayQueue.h"
 #include "VkCodecUtils/VulkanVideoEncodeDisplayQueue.h"
 #include "VkCodecUtils/VulkanEncoderFrameProcessor.h"
-#include "VkShell/Shell.h"
+#include "VkPresent/GlfwPresenter.h"
 #include "VkVSCommon.h"
 #include "Logger.h"
 
@@ -119,11 +121,13 @@ int main(int argc, const char* argv[])
 
     /********** Start WSI instance extensions support *******************************************/
     if (encoderConfig->enableFramePresent) {
-        const std::vector<VkExtensionProperties>& wsiRequiredInstanceInstanceExtensions =
-                Shell::GetRequiredInstanceExtensions(encoderConfig->enableFrameDirectModePresent);
-
-        for (size_t e = 0; e < wsiRequiredInstanceInstanceExtensions.size(); e++) {
-            vkDevCtxt.AddReqInstanceExtension(wsiRequiredInstanceInstanceExtensions[e].extensionName);
+        std::vector<const char*> windowExtensions;
+        if (GlfwPresenter::GetRequiredInstanceExtensions(windowExtensions) != VK_SUCCESS) {
+            LOG_ERROR("Cannot present: no window system is available.\n");
+            return EXIT_FAILURE;
+        }
+        for (const char* extension : windowExtensions) {
+            vkDevCtxt.AddReqInstanceExtension(extension);
         }
 
         // Add the WSI required instance extensions
@@ -187,15 +191,15 @@ int main(int argc, const char* argv[])
     }
 
     VkSharedBaseObj<VkVideoEncoder> encoder; // the encoder's instance
+    // The window that shows the input frames: this application owns it and its queue.
+    VkSharedBaseObj<Shell> displayShell;
     if (supportsDisplay && encoderConfig->enableFramePresent) {
 
-        VkSharedBaseObj<Shell> displayShell;
         const Shell::Configuration configuration(encoderConfig->appName.c_str(),
                                                  4, // the display queue size
-                                                 encoderConfig->enableFrameDirectModePresent,
                                                  encoderConfig->encodeWidth,
                                                  encoderConfig->encodeHeight);
-        result = Shell::Create(&vkDevCtxt, configuration, displayShell);
+        result = GlfwPresenter::Create(&vkDevCtxt, configuration, displayShell);
         if (result != VK_SUCCESS) {
             LOG_ERROR("Can't allocate display shell! Out of memory!");
             return EXIT_FAILURE;
@@ -220,7 +224,7 @@ int main(int argc, const char* argv[])
             LOG_ERROR("Can't initialize the Vulkan physical device!\n");
             return EXIT_FAILURE;
         }
-        assert(displayShell->PhysDeviceCanPresent(vkDevCtxt.getPhysicalDevice(),
+        assert(displayShell->CanPresent(vkDevCtxt.getPhysicalDevice(),
                                                    vkDevCtxt.GetPresentQueueFamilyIdx()));
 
         result = vkDevCtxt.CreateVulkanDevice(0, // num decode queues
@@ -255,7 +259,7 @@ int main(int argc, const char* argv[])
             VkSharedBaseObj<VkVideoRefCountBase> videoQueue(videoDispayQueue);
             frameProcessor->AttachQueue(videoQueue);
             displayShell->AttachFrameProcessor(frameProcessor);
-            result = encoder->AttachDisplayQueue(displayShell, videoDispayQueue);
+            result = encoder->AttachDisplayQueue(videoDispayQueue);
         }
 
         // std::this_thread::sleep_for(std::chrono::seconds(5));
@@ -313,40 +317,81 @@ int main(int argc, const char* argv[])
         }
     }
 
-    // Enter the encoding frame loop
+    // Encodes every input frame, then drains the encoder. With a window the frames are encoded on
+    // another thread: GLFW's window and events stay on this one.
     uint32_t curFrameIndex = 0;
-    for(; curFrameIndex < encoderConfig->numFrames; curFrameIndex++) {
+    bool completed = false;
+    // Set when the window closes early and --stopEncodeOnDisplayClose asks to stop there.
+    std::atomic<bool> stopEncoding(false);
+    bool stoppedByDisplay = false;
+    auto encodeFrames = [&]() {
+        // Enter the encoding frame loop
+        for(; curFrameIndex < encoderConfig->numFrames; curFrameIndex++) {
 
-        if (encoderConfig->enableFramePresent) {
-            // Slow down the display rate to be able to examine the frames
-            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            if (stopEncoding) {
+                stoppedByDisplay = true;
+                break;
+            }
+
+            if (encoderConfig->enableFramePresent) {
+                // Slow down the display rate to be able to examine the frames
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            }
+
+            if (encoderConfig->verboseFrameStruct) {
+                LOG_S_INFO << "####################################################################################" << std::endl
+                          << "Start processing current input frame index: " << curFrameIndex << std::endl;
+            }
+
+            VkSharedBaseObj<VkVideoEncoder::VkVideoEncodeFrameInfo> encodeFrameInfo;
+            encoder->GetAvailablePoolNode(encodeFrameInfo);
+            assert(encodeFrameInfo);
+            // load frame data from the file
+            result = encoder->LoadNextFrame(encodeFrameInfo);
+            if (result != VK_SUCCESS) {
+                LOG_S_ERROR << "processing input frame index: " << curFrameIndex << std::endl;
+                break;
+            }
+
+            if (encoderConfig->verboseFrameStruct) {
+                LOG_S_INFO << "End processing current input frame index: " << curFrameIndex << std::endl;
+            }
         }
 
-        if (encoderConfig->verboseFrameStruct) {
-            LOG_S_INFO << "####################################################################################" << std::endl
-                      << "Start processing current input frame index: " << curFrameIndex << std::endl;
-        }
+        // The drain carries the verdict from the encoder and assembly threads;
+        // |result| carries the frame loop's own. Both are collected before
+        // anything is reported, so the summary below describes the run that
+        // actually happened.
+        completed = encoder->WaitForThreadsToComplete();
+    };
 
-        VkSharedBaseObj<VkVideoEncoder::VkVideoEncodeFrameInfo> encodeFrameInfo;
-        encoder->GetAvailablePoolNode(encodeFrameInfo);
-        assert(encodeFrameInfo);
-        // load frame data from the file
-        result = encoder->LoadNextFrame(encodeFrameInfo);
-        if (result != VK_SUCCESS) {
-            LOG_S_ERROR << "processing input frame index: " << curFrameIndex << std::endl;
-            break;
+    if (displayShell) {
+        std::atomic<bool> encodeDone(false);
+        std::thread encodeThread([&]() {
+            encodeFrames();
+            encodeDone = true;
+            // The window shows what is left, then the loop ends.
+            videoDispayQueue->StopQueue();
+            displayShell->QuitLoop();
+        });
+        displayShell->RunLoop();
+        // The window is gone, at the end of the encode or before it. Frames still pending or added
+        // later are dropped, and nothing waits on the window any more.
+        videoDispayQueue->CloseQueue();
+        const bool closedEarly = !encodeDone;
+        if (closedEarly && encoderConfig->stopEncodeOnDisplayClose) {
+            stopEncoding = true;
         }
-
-        if (encoderConfig->verboseFrameStruct) {
-            LOG_S_INFO << "End processing current input frame index: " << curFrameIndex << std::endl;
+        encodeThread.join();
+        if (closedEarly) {
+            LOG_S_INFO << "The display window closed before the encode ended." << std::endl;
         }
+        if (videoDispayQueue->GetDroppedFrames() > 0) {
+            LOG_S_INFO << videoDispayQueue->GetDroppedFrames() << " input frames were not shown." << std::endl;
+        }
+    } else {
+        encodeFrames();
     }
-
-    // The drain carries the verdict from the encoder and assembly threads;
-    // |result| carries the frame loop's own. Both are collected before
-    // anything is reported, so the summary below describes the run that
-    // actually happened.
-    const bool completed = encoder->WaitForThreadsToComplete();
 
     LOG_S_INFO << "Done processing " << curFrameIndex << " input frames!" << std::endl
               << "Encoded file's location is at " << encoderConfig->outputFileHandler.GetFileName()
@@ -361,6 +406,11 @@ int main(int argc, const char* argv[])
                 "not be read, staged, recorded or submitted (0x%x)\n",
                 curFrameIndex, result);
         return EXIT_FAILURE;
+    }
+    if (stoppedByDisplay) {
+        LOG_ERROR("Encoding stopped after %u input frames: the display window was closed "
+                  "(--stopEncodeOnDisplayClose)\n", curFrameIndex);
+        return completed ? VVS_EXIT_STOPPED : EXIT_FAILURE;
     }
     if (!completed) {
         LOG_ERROR("Encoding did not complete: the encoder reported a "

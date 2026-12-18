@@ -48,6 +48,8 @@ jobs:
           sudo apt install cmake
           sudo apt install libx11-dev libwayland-dev
           sudo apt install libxrandr-dev
+          # The demos' GLFW builds its X11 and Wayland back ends.
+          sudo apt install libxinerama-dev libxcursor-dev libxi-dev libxkbcommon-dev
           sudo apt install libvulkan-dev
 
       - name: Install FFmpeg
@@ -66,6 +68,7 @@ jobs:
           sudo apt install libx11-dev:i386 libwayland-dev:i386
           sudo apt install libavformat-dev:i386
           sudo apt install libxrandr-dev:i386
+          sudo apt install libxinerama-dev:i386 libxcursor-dev:i386 libxi-dev:i386 libxkbcommon-dev:i386
           sudo apt install libvulkan-dev:i386
 
       - name: Build debug
@@ -115,6 +118,10 @@ jobs:
             libx11-dev \
             libwayland-dev \
             libxrandr-dev \
+            libxinerama-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxkbcommon-dev \
             libvulkan-dev
 
       - name: Install shaderc

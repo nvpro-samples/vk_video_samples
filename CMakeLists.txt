@@ -322,6 +322,11 @@ target_include_directories(
     ${VULKAN_VIDEO_APIS_INCLUDE}
     )
 
+# The presenter of the demos and test applications that open a window (GLFW).
+if((BUILD_DEMOS OR BUILD_TESTS) AND NOT DEFINED DEQP_TARGET)
+    add_subdirectory(common/libs/VkPresent)
+endif()
+
 # Build components based on options
 
 # vkvideo-dpb, the DPB library: the encoder's planners and the decoder's slot mapper.
