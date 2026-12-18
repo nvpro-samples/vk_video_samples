@@ -107,6 +107,7 @@ struct DeviceFns {
     PFN_vkGetPhysicalDeviceMemoryProperties GetPhysicalDeviceMemoryProperties =
         nullptr;
     PFN_vkGetPhysicalDeviceProperties       GetPhysicalDeviceProperties = nullptr;
+    PFN_vkGetPhysicalDeviceVideoCapabilitiesKHR GetPhysicalDeviceVideoCapabilitiesKHR = nullptr;
     PFN_vkCreateSemaphore                   CreateSemaphore = nullptr;
     PFN_vkDestroySemaphore                  DestroySemaphore = nullptr;
     PFN_vkSignalSemaphore                   SignalSemaphore = nullptr;
@@ -158,7 +159,10 @@ bool LoadDeviceFns(VkInstance instance, VkDevice device, DeviceFns* fns)
     fns->GetPhysicalDeviceProperties =
         (PFN_vkGetPhysicalDeviceProperties)gipa(
             instance, "vkGetPhysicalDeviceProperties");
-    return (fns->GetPhysicalDeviceMemoryProperties != nullptr) &&
+    fns->GetPhysicalDeviceVideoCapabilitiesKHR =
+        (PFN_vkGetPhysicalDeviceVideoCapabilitiesKHR)gipa(
+            instance, "vkGetPhysicalDeviceVideoCapabilitiesKHR");
+    return (fns->GetPhysicalDeviceVideoCapabilitiesKHR != nullptr) && (fns->GetPhysicalDeviceMemoryProperties != nullptr) &&
            (fns->GetPhysicalDeviceProperties != nullptr);
 }
 
@@ -300,6 +304,48 @@ uint64_t                               g_frameId  = 0;
 // the sites are not interchangeable: RunLegacyWaitCase drains inside its own
 // bounded wait and DrainCaptures() takes whatever is left.
 uint32_t g_pictureTypeCount[3] = {0, 0, 0};
+
+// Whether the device can code a B picture with the session's profile: a B
+// picture has a list 1 reference, or list 0 references of its own. A device
+// that reports neither (RADV's H.265 encode) gives the GOP machine nothing to
+// reorder with, whatever consecutiveBFrames asks for. Query failures answer
+// true, so that the B picture check stays in force.
+bool DeviceCodesBPictures(const DeviceFns& fns, VkPhysicalDevice phys, bool h265)
+{
+    VkVideoEncodeH264ProfileInfoKHR h264Profile{
+        VK_STRUCTURE_TYPE_VIDEO_ENCODE_H264_PROFILE_INFO_KHR};
+    h264Profile.stdProfileIdc = STD_VIDEO_H264_PROFILE_IDC_HIGH;
+    VkVideoEncodeH265ProfileInfoKHR h265Profile{
+        VK_STRUCTURE_TYPE_VIDEO_ENCODE_H265_PROFILE_INFO_KHR};
+    h265Profile.stdProfileIdc = STD_VIDEO_H265_PROFILE_IDC_MAIN;
+    VkVideoProfileInfoKHR profile{VK_STRUCTURE_TYPE_VIDEO_PROFILE_INFO_KHR};
+    profile.pNext               = h265 ? (const void*)&h265Profile
+                                       : (const void*)&h264Profile;
+    profile.videoCodecOperation =
+        h265 ? VK_VIDEO_CODEC_OPERATION_ENCODE_H265_BIT_KHR
+             : VK_VIDEO_CODEC_OPERATION_ENCODE_H264_BIT_KHR;
+    profile.chromaSubsampling   = VK_VIDEO_CHROMA_SUBSAMPLING_420_BIT_KHR;
+    profile.lumaBitDepth        = VK_VIDEO_COMPONENT_BIT_DEPTH_8_BIT_KHR;
+    profile.chromaBitDepth      = VK_VIDEO_COMPONENT_BIT_DEPTH_8_BIT_KHR;
+
+    VkVideoEncodeH264CapabilitiesKHR h264Caps{
+        VK_STRUCTURE_TYPE_VIDEO_ENCODE_H264_CAPABILITIES_KHR};
+    VkVideoEncodeH265CapabilitiesKHR h265Caps{
+        VK_STRUCTURE_TYPE_VIDEO_ENCODE_H265_CAPABILITIES_KHR};
+    VkVideoEncodeCapabilitiesKHR encodeCaps{
+        VK_STRUCTURE_TYPE_VIDEO_ENCODE_CAPABILITIES_KHR};
+    encodeCaps.pNext = h265 ? (void*)&h265Caps : (void*)&h264Caps;
+    VkVideoCapabilitiesKHR caps{VK_STRUCTURE_TYPE_VIDEO_CAPABILITIES_KHR};
+    caps.pNext = &encodeCaps;
+    if (fns.GetPhysicalDeviceVideoCapabilitiesKHR(phys, &profile, &caps) !=
+        VK_SUCCESS) {
+        return true;
+    }
+    return h265 ? ((h265Caps.maxL1ReferenceCount > 0) ||
+                   (h265Caps.maxBPictureL0ReferenceCount > 0))
+                : ((h264Caps.maxL1ReferenceCount > 0) ||
+                   (h264Caps.maxBPictureL0ReferenceCount > 0));
+}
 
 void CountPictureType(const VkVideoEncodeResult& r)
 {
@@ -706,6 +752,21 @@ static int RunTest(int argc, char** argv)
     std::printf("    picture types coded: I=%u P=%u B=%u\n",
                 g_pictureTypeCount[0], g_pictureTypeCount[1],
                 g_pictureTypeCount[2]);
+    // A device that codes no B picture runs every case above without the
+    // reordering this test measures: the run says nothing about the path
+    // under test, so it is a skip, not a pass. A failure above still fails.
+    if ((g_pictureTypeCount[2] == 0) && !DeviceCodesBPictures(g_fns, phys, h265)) {
+        std::printf("------------------------------------------------\n");
+        std::printf("%d checks, %d failures\n", g_checks, g_failures);
+        std::printf("  the device reports no B picture references for this "
+                    "profile (maxL1ReferenceCount and "
+                    "maxBPictureL0ReferenceCount 0): the reordering under "
+                    "test cannot run here\n");
+        g_fns.DestroyImage(device, input.image, nullptr);
+        g_fns.FreeMemory(device, input.memory, nullptr);
+        g_encoder = nullptr;
+        return (g_failures == 0) ? enctest::kExitSkip : 1;
+    }
     Check(g_pictureTypeCount[2] > 0,
           "a B picture was coded, so the bidirectional "
           "reference walk under test ran",
