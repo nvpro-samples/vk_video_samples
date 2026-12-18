@@ -70,6 +70,16 @@ set_target_properties(vkvideo-vaapi-core PROPERTIES
     VISIBILITY_INLINES_HIDDEN ON
 )
 target_compile_options(vkvideo-vaapi-core PRIVATE ${VKVA_WARNINGS})
+# The private attribute VKVA_CONFIG_ATTRIB_SHARED_SURFACE_SYNC (include/va_vulkan.h), with which a client
+# such as Chromium chooses how a decode into a shared surface completes. Off: the driver neither reports
+# nor takes it, and such a decode completes before vaEndPicture returns.
+option(VKVA_SHARED_SURFACE_SYNC "VA driver: offer the shared-surface sync attribute (va_vulkan.h)" ON)
+target_compile_definitions(vkvideo-vaapi-core PUBLIC VKVA_SHARED_SURFACE_SYNC=$<BOOL:${VKVA_SHARED_SURFACE_SYNC}>)
+# The private attribute VKVA_CONFIG_ATTRIB_ENCODE_SYNC (include/va_vulkan.h), which tells a client such as
+# Chromium that it may wait for an encode on a thread of its own, outside its VA lock. Off: the encode
+# entries do not report it, and vaCreateConfig refuses it.
+option(VKVA_ENCODE_SYNC "VA driver: offer the encode-sync attribute (va_vulkan.h)" ON)
+target_compile_definitions(vkvideo-vaapi-core PUBLIC VKVA_ENCODE_SYNC=$<BOOL:${VKVA_ENCODE_SYNC}>)
 
 # The VA translators, device-free: VA pictures as decode packets (VkVaDecode.h), with the reference
 # entries of the slot mapper (vvs_dpb_map.h).
@@ -295,6 +305,18 @@ if(TARGET ${VULKAN_VIDEO_DECODER_STATIC_LIB})
             target_compile_options(vkva-linear-import PRIVATE ${VKVA_WARNINGS})
             add_test(NAME VaapiLinearImport COMMAND vkva-linear-import auto)
             set_tests_properties(VaapiLinearImport PROPERTIES LABELS "gpu" SKIP_RETURN_CODE 77
+                                 ENVIRONMENT "LIBVA_DRIVER_NAME=vulkan;LIBVA_DRIVERS_PATH=${CMAKE_BINARY_DIR}/vk_video_vaapi/drivers")
+        endif()
+
+        # The shared-surface sync attribute (include/va_vulkan.h) through libva on the GPU: every decode profile
+        # reports END_PICTURE and CLIENT, takes each reported mode, and refuses two (tests/gpu/vkva_shared_sync.cpp).
+        if(VKVA_SHARED_SURFACE_SYNC AND VKVA_VA_LIBRARY AND VKVA_VA_DRM_LIBRARY)
+            add_executable(vkva-shared-sync tests/gpu/vkva_shared_sync.cpp)
+            target_include_directories(vkva-shared-sync PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${VKVA_VA_INCLUDE_DIR})
+            target_link_libraries(vkva-shared-sync PRIVATE ${VKVA_VA_DRM_LIBRARY} ${VKVA_VA_LIBRARY})
+            target_compile_options(vkva-shared-sync PRIVATE ${VKVA_WARNINGS})
+            add_test(NAME VaapiSharedSurfaceSync COMMAND vkva-shared-sync auto)
+            set_tests_properties(VaapiSharedSurfaceSync PROPERTIES LABELS "gpu" SKIP_RETURN_CODE 77
                                  ENVIRONMENT "LIBVA_DRIVER_NAME=vulkan;LIBVA_DRIVERS_PATH=${CMAKE_BINARY_DIR}/vk_video_vaapi/drivers")
         endif()
 

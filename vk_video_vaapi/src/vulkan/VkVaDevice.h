@@ -124,11 +124,12 @@ class VkVaDevice {
     VkResult RunCommands(const std::function<void(VkCommandBuffer)>& record, const vk::video::dec::SurfaceAccess& after,
                          uint64_t* pCopyValue);
 
-    // Adds the completion of the surface's last write (after: its access state for a read, which waits for
-    // the decode) to a dma-buf of the surface as its write fence, for VKVA_SHARED_SURFACE_SYNC_DMABUF_FENCE
-    // (va_vulkan.h). An empty submission on the decode queue waits for after's entries and signals a binary
-    // semaphore; the semaphore's sync file goes to the
-    // dma-buf (DMA_BUF_IOCTL_IMPORT_SYNC_FILE). No host wait. Serialized.
+    // Publish one decode completion as a write fence on each shared output dma-buf. The decode
+    // queue waits for after's entries, signals one binary semaphore and exports one sync file
+    // for all DMA_BUF_IOCTL_IMPORT_SYNC_FILE calls. Serialized, with no host wait.
+#if VKVA_SHARED_SURFACE_SYNC
+    VkResult AddDmaBufFence(const vk::video::dec::SurfaceAccess& after, const int* dmabufFds, uint32_t count);
+#endif
 
     // The queue family RunCommands records and submits on.
     uint32_t CommandFamily() const { return m_commandFamily; }
@@ -196,6 +197,7 @@ class VkVaDevice {
     std::mutex m_fenceMutex;
     // AddDmaBufFence's binary semaphore, exportable as a sync file; made at the first use.
     VkSemaphore m_fenceSemaphore = VK_NULL_HANDLE;
+    bool m_fenceExportPending = false;  // the last signal still needs to be exported before reuse
 };
 
 // The VA status of a Vulkan result.

@@ -654,6 +654,10 @@ VAStatus VkVaVulkanBackend::CreateSurface(VkVaSurface& surface, const VkVaSurfac
             return VA_STATUS_ERROR_INVALID_PARAMETER;
         }
         info.consumerUsage = VkVaDevice::kConsumerUsage;
+#if VKVA_SHARED_SURFACE_SYNC
+        // A descriptor of the dma-buf of the driver's own: the client keeps and closes its descriptor.
+        state->dmabufFd = dup(info.fd);
+#endif
         // An encode input as a created surface is: encode usage, shared with the encode queue family. Every
         // imported surface is shared with the family of the copies when that is not the decode family.
         state->encodeInput =
@@ -1323,15 +1327,52 @@ VAStatus VkVaVulkanBackend::EndPicture(VkVaContext& context, const VkVaPicture& 
                     static_cast<unsigned long long>(context.pictureCount), result);
         return (result == VK_ERROR_DEVICE_LOST) ? Lost(result) : VA_STATUS_ERROR_DECODING_ERROR;
     }
-    // A shared surface completes as the configuration chose (va_vulkan.h): vaEndPicture waits for the decode,
-    // returns after the submit, or returns after adding the decode to the dma-buf's fences. A fence that
-    // cannot be added makes the decode complete before vaEndPicture returns.
     // SubmitPicture records the same writer (timeline, value and status) on both images.
-    // One wait covers the picture.
+    // One wait covers the picture. A sync file for that writer must reach every shared dma-buf.
     const bool targetShared = StateOf(*target)->shared;
     const bool outputShared = output && StateOf(*output)->shared;
     const uint32_t mode = context.config->sharedSurfaceSync;
-    const bool wait = (targetShared || outputShared) && (mode == VKVA_SHARED_SURFACE_SYNC_END_PICTURE);
+    bool wait = (targetShared || outputShared) && (mode == VKVA_SHARED_SURFACE_SYNC_END_PICTURE);
+#if VKVA_SHARED_SURFACE_SYNC
+    if ((targetShared || outputShared) && (mode == VKVA_SHARED_SURFACE_SYNC_DMABUF_FENCE)) {
+        int fds[2];
+        uint32_t count = 0;
+        const auto collect = [&](VkVaSurface& surface) {
+            VulkanSurface* state = StateOf(surface);
+            std::lock_guard<std::mutex> lock(state->mutex);
+            if (state->dmabufFd < 0) {
+                wait = true;
+            } else {
+                fds[count++] = state->dmabufFd;
+            }
+        };
+        if (targetShared) {
+            collect(*target);
+        }
+        if (outputShared) {
+            collect(*output);
+        }
+        if (count != 0) {
+            vk::video::dec::SurfaceAccess access;
+            VkResult fenced = m_device->decodeDevice->GetSurfaceAccess(targetId, vk::video::dec::SurfaceAccessKind::Read, &access);
+            if (fenced == VK_SUCCESS) {
+                fenced = m_device->AddDmaBufFence(access, fds, count);
+            }
+            if (fenced == VK_ERROR_DEVICE_LOST) {
+                return Lost(fenced);
+            }
+            wait = wait || (fenced != VK_SUCCESS);
+        }
+        if (wait) {
+            driver->Log(VkVaLogLevel::Warning, "picture %llu: could not fence every shared decode surface\n",
+                        static_cast<unsigned long long>(context.pictureCount));
+            // VULKAN_VA_ASYNC=1 forbids the fallback wait. The client cannot use the dma-buf safely.
+            if (m_completion == Completion::NoDecode) {
+                return VA_STATUS_ERROR_OPERATION_FAILED;
+            }
+        }
+    }
+#endif
     if ((m_completion == Completion::EveryDecode) || ((m_completion == Completion::SharedSurfaces) && wait)) {
         return SyncSurface(targetSurface, *target, 10ull * 1000 * 1000 * 1000);
     }
@@ -1430,6 +1471,12 @@ VAStatus VkVaVulkanBackend::ExportSurface(VASurfaceID, VkVaSurface& surface, uin
     // FFmpeg do).
     VulkanSurface* exportedState = StateOf(surface);
     std::lock_guard<std::mutex> lock(exportedState->mutex);
+#if VKVA_SHARED_SURFACE_SYNC
+    if (exportedState->dmabufFd < 0) {
+        // The client owns and closes the descriptor it gets; the driver keeps one of its own.
+        exportedState->dmabufFd = dup(exported.fd);
+    }
+#endif
     exportedState->shared = true;
     if (exported.planeCount < 2) {
         return VA_STATUS_ERROR_OPERATION_FAILED;

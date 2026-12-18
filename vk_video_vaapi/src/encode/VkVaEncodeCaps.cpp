@@ -443,6 +443,11 @@ bool VkVaEncodeProfileCaps(VAProfile profile, VAEntrypoint entrypoint, const std
         AddH26xAttributes(used, codecOperation == VK_VIDEO_CODEC_OPERATION_ENCODE_H265_BIT_KHR, &result);
     }
     AddMapAttributes(used, codecOperation, &result);
+#if VKVA_ENCODE_SYNC
+    // The core driver takes no context lock in vaSyncSurface, vaSyncBuffer, vaMapBuffer or vaUnmapBuffer,
+    // and a coded buffer is collected under its own mutex (va_vulkan.h).
+    result.attributes.push_back({static_cast<VAConfigAttribType>(VKVA_CONFIG_ATTRIB_ENCODE_SYNC), VKVA_ENCODE_SYNC_ANY_THREAD});
+#endif
     *caps = std::move(result);
     return true;
 }

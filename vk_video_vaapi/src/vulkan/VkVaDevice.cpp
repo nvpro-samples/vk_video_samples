@@ -61,6 +61,15 @@ std::map<dev_t, VkVaDevice*>& Devices() {
 
 bool HasTranslator(VAProfile profile) { return VkVaDecodeTranslator::Create(profile) != nullptr; }
 
+#if VKVA_SHARED_SURFACE_SYNC
+// The kernel adds a sync file to a dma-buf's fences (DMA_BUF_IOCTL_IMPORT_SYNC_FILE) since Linux 6.0.
+bool KernelImportsSyncFiles() {
+    struct utsname name = {};
+    unsigned major = 0;
+    return (uname(&name) == 0) && (sscanf(name.release, "%u", &major) == 1) && (major >= 6);
+}
+#endif
+
 }  // namespace
 
 VAStatus VkVaStatusOf(VkResult result) {
@@ -315,6 +324,25 @@ VAStatus VkVaDevice::Init(dev_t node, std::string* error) {
     ChooseSurfaceModifiers();
     Probe();
     caps = VkVaTranslateCapabilities(probe, HasTranslator);
+#if VKVA_SHARED_SURFACE_SYNC
+    // How a decode into a shared surface completes (va_vulkan.h): every decode entry has the two modes the
+    // driver keeps itself, and the dma-buf fence where the device exports sync files from binary
+    // semaphores and the kernel adds them to dma-bufs.
+    VkPhysicalDeviceExternalSemaphoreInfo semaphoreInfo = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO, nullptr,
+                                                           VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
+    VkExternalSemaphoreProperties semaphoreProperties = {VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES};
+    vkDevCtx.GetPhysicalDeviceExternalSemaphoreProperties(physicalDevice, &semaphoreInfo, &semaphoreProperties);
+    dmabufFence = ((semaphoreProperties.externalSemaphoreFeatures & VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT) != 0) &&
+                  KernelImportsSyncFiles();
+    const uint32_t sharedSurfaceSync = VKVA_SHARED_SURFACE_SYNC_END_PICTURE | VKVA_SHARED_SURFACE_SYNC_CLIENT |
+                                       (dmabufFence ? VKVA_SHARED_SURFACE_SYNC_DMABUF_FENCE : 0);
+    for (VkVaProfileCaps& entry : caps.configs) {
+        if (entry.entrypoint == VAEntrypointVLD) {
+            entry.attributes.emplace_back(static_cast<VAConfigAttribType>(VKVA_CONFIG_ATTRIB_SHARED_SURFACE_SYNC),
+                                          sharedSurfaceSync);
+        }
+    }
+#endif
     // The encode configurations: those whose Vulkan profiles the device encodes, when its surfaces can
     // be encode inputs.
     if (probe.surfacesEncodeInput) {
@@ -754,6 +782,86 @@ VkResult VkVaDevice::RunCommands(const std::function<void(VkCommandBuffer)>& rec
     const VkResult result = SubmitLocked(record, after, nullptr, pCopyValue, &slot);
     return (result == VK_SUCCESS) ? Retire(*slot, true) : result;
 }
+
+#if VKVA_SHARED_SURFACE_SYNC
+VkResult VkVaDevice::AddDmaBufFence(const vk::video::dec::SurfaceAccess& after, const int* dmabufFds, uint32_t count) {
+    std::lock_guard<std::mutex> lock(m_fenceMutex);
+    VkResult result = VK_SUCCESS;
+    if (m_fenceSemaphore == VK_NULL_HANDLE) {
+        VkExportSemaphoreCreateInfo exportInfo = {VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO, nullptr,
+                                                  VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
+        const VkSemaphoreCreateInfo createInfo = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &exportInfo};
+        if ((result = vkDevCtx.CreateSemaphore(vkDevCtx, &createInfo, nullptr, &m_fenceSemaphore)) != VK_SUCCESS) {
+            return result;
+        }
+    }
+    const VkSemaphoreGetFdInfoKHR getFd = {VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR, nullptr, m_fenceSemaphore,
+                                           VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
+    // A failed export leaves a pending or signaled binary payload. Export and discard that signal
+    // before reusing the semaphore. If the retry fails, keep using the host fallback.
+    if (m_fenceExportPending) {
+        int stale = -1;
+        if ((result = vkDevCtx.GetSemaphoreFdKHR(vkDevCtx, &getFd, &stale)) != VK_SUCCESS) {
+            return result;
+        }
+        if (stale >= 0) {
+            close(stale);
+        }
+        m_fenceExportPending = false;
+    }
+    // An empty submission on the decode queue that waits for what a read of the surface waits for, its
+    // last write (the decode), and signals the binary semaphore after it.
+    std::vector<VkSemaphoreSubmitInfoKHR> waits;
+    for (const vk::video::dec::SurfaceWait& access : after.waits) {
+        VkSemaphoreSubmitInfoKHR wait = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR};
+        wait.semaphore = access.timeline->Semaphore();
+        wait.value = access.value;
+        wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR;
+        waits.push_back(wait);
+    }
+    VkSemaphoreSubmitInfoKHR signal = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR};
+    signal.semaphore = m_fenceSemaphore;
+    signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR;
+    VkSubmitInfo2KHR submitInfo = {VK_STRUCTURE_TYPE_SUBMIT_INFO_2_KHR};
+    submitInfo.waitSemaphoreInfoCount = static_cast<uint32_t>(waits.size());
+    submitInfo.pWaitSemaphoreInfos = waits.data();
+    submitInfo.signalSemaphoreInfoCount = 1;
+    submitInfo.pSignalSemaphoreInfos = &signal;
+    result = vkDevCtx.MultiThreadedQueueSubmit(VulkanDeviceContext::DECODE, vkDevCtx.GetVideoDecodeDefaultQueueIndex(), 1,
+                                               &submitInfo, VK_NULL_HANDLE);
+    if (result != VK_SUCCESS) {
+        if (result == VK_ERROR_DEVICE_LOST) {
+            lost = true;
+        }
+        return result;
+    }
+    // The signal's sync file. The export resets the binary semaphore, so the next decode signals it again;
+    // -1 stands for a signal that already happened, with nothing to wait for.
+    int syncFile = -1;
+    if ((result = vkDevCtx.GetSemaphoreFdKHR(vkDevCtx, &getFd, &syncFile)) != VK_SUCCESS) {
+        m_fenceExportPending = true;
+        return result;
+    }
+    if (syncFile < 0) {
+        return VK_SUCCESS;
+    }
+    // The decode is the dma-buf's write: a reader of its fences waits for it.
+    struct dma_buf_import_sync_file import = {};
+    import.flags = DMA_BUF_SYNC_WRITE;
+    import.fd = syncFile;
+    // Importing a sync file does not consume its descriptor. Publish it to both images even if
+    // the first import fails, then report any failure so the caller can wait for this picture.
+    for (uint32_t i = 0; i < count; i++) {
+        if (ioctl(dmabufFds[i], DMA_BUF_IOCTL_IMPORT_SYNC_FILE, &import) != 0) {
+            const int error = errno;
+            LOG_S_WARN << "DMA_BUF_IOCTL_IMPORT_SYNC_FILE failed: " << strerror(error) << std::endl;
+            result = VK_ERROR_UNKNOWN;
+        }
+    }
+    close(syncFile);
+    return result;
+}
+#endif
 
 }  // namespace vaapi
 }  // namespace video

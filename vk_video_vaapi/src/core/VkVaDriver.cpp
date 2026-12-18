@@ -39,10 +39,18 @@ namespace vaapi {
 
 namespace {
 
-// The attributes a decode configuration reports in vaQueryConfigAttributes.
-constexpr VAConfigAttribType kDecodeAttributes[] = {
-    VAConfigAttribRTFormat,        VAConfigAttribDecSliceMode,     VAConfigAttribDecProcessing,
-    VAConfigAttribMaxPictureWidth, VAConfigAttribMaxPictureHeight,
+// The attributes a decode configuration reports in vaQueryConfigAttributes. The list holds plain values:
+// the private attribute is outside VAConfigAttribType's enumerators, and a constant expression may not
+// convert it to that enumeration (clang rejects it, -Wenum-constexpr-conversion).
+constexpr uint32_t kDecodeAttributes[] = {
+    VAConfigAttribRTFormat,
+    VAConfigAttribDecSliceMode,
+    VAConfigAttribDecProcessing,
+    VAConfigAttribMaxPictureWidth,
+    VAConfigAttribMaxPictureHeight,
+#if VKVA_SHARED_SURFACE_SYNC
+    VKVA_CONFIG_ATTRIB_SHARED_SURFACE_SYNC,
+#endif
 };
 // The attributes an encode configuration reports before its capability entry's own table. The first
 // three hold the values the application chose.
@@ -230,6 +238,10 @@ VAStatus CreateConfig(VADriverContextP ctx, VAProfile profile, VAEntrypoint entr
     config->entrypoint = entrypoint;
     config->caps = caps;
     config->rtFormat = PreferredRtFormat(caps->rtFormats);
+#if VKVA_SHARED_SURFACE_SYNC
+    // The client chose a shared-surface completion mode (va_vulkan.h).
+    bool sharedSurfaceSyncChosen = false;
+#endif
     // An encode configuration's rate control and packed headers: the application's choice, else the
     // first supported mode (VA_RC_CQP where it is offered) and no packed header.
     const uint32_t rateControlModes = IsEncode(entrypoint) ? caps->AttributeOf(VAConfigAttribRateControl) : VA_ATTRIB_NOT_SUPPORTED;
@@ -240,6 +252,10 @@ VAStatus CreateConfig(VADriverContextP ctx, VAProfile profile, VAEntrypoint entr
     const uint32_t packedHeaderTypes =
         IsEncode(entrypoint) ? caps->AttributeOf(VAConfigAttribEncPackedHeaders) : VA_ATTRIB_NOT_SUPPORTED;
     uint32_t packedHeaders = (packedHeaderTypes != VA_ATTRIB_NOT_SUPPORTED) ? VA_ENC_PACKED_HEADER_NONE : VA_ATTRIB_NOT_SUPPORTED;
+#if VKVA_ENCODE_SYNC
+    // The encode-sync bits the client named (va_vulkan.h), or VA_ATTRIB_NOT_SUPPORTED.
+    uint32_t encodeSync = VA_ATTRIB_NOT_SUPPORTED;
+#endif
     // VAConfigAttribEncRateControlExt as the client chose it; the entry's offer when it chose none.
     uint32_t rateControlExt = VA_ATTRIB_NOT_SUPPORTED;
     // An attribute value outside the set the entry supports, any value of an attribute the entry does not
@@ -272,6 +288,20 @@ VAStatus CreateConfig(VADriverContextP ctx, VAProfile profile, VAEntrypoint entr
                     return VA_STATUS_ERROR_INVALID_VALUE;
                 }
                 break;
+#if VKVA_SHARED_SURFACE_SYNC
+            case VKVA_CONFIG_ATTRIB_SHARED_SURFACE_SYNC: {
+                // One of the modes the decode entry reports (va_vulkan.h).
+                const uint32_t modes = caps->AttributeOf(type);
+                if ((modes == VA_ATTRIB_NOT_SUPPORTED) || !IsOneBit(attribute.value) || !(attribute.value & modes)) {
+                    driver->Log(VkVaLogLevel::Warning, "vaCreateConfig: shared surface sync 0x%x is not supported\n",
+                                attribute.value);
+                    return VA_STATUS_ERROR_INVALID_VALUE;
+                }
+                config->sharedSurfaceSync = attribute.value;
+                sharedSurfaceSyncChosen = true;
+                break;
+            }
+#endif
             case VAConfigAttribRateControl:
                 // One mode of those the entry offers. An entry without rate control takes only the
                 // value VA_ATTRIB_NOT_SUPPORTED, as for any attribute it does not report.
@@ -296,6 +326,18 @@ VAStatus CreateConfig(VADriverContextP ctx, VAProfile profile, VAEntrypoint entr
                 }
                 packedHeaders = attribute.value;
                 break;
+#if VKVA_ENCODE_SYNC
+            case VKVA_CONFIG_ATTRIB_ENCODE_SYNC: {
+                // Any set of the bits the encode entry reports (va_vulkan.h); the configuration behaves the same.
+                const uint32_t modes = caps->AttributeOf(type);
+                if ((modes == VA_ATTRIB_NOT_SUPPORTED) || (attribute.value & ~modes)) {
+                    driver->Log(VkVaLogLevel::Warning, "vaCreateConfig: encode sync 0x%x is not supported\n", attribute.value);
+                    return VA_STATUS_ERROR_INVALID_VALUE;
+                }
+                encodeSync = attribute.value;
+                break;
+            }
+#endif
             case VAConfigAttribEncRateControlExt: {
                 // At most the layers the entry offers, and the per-layer bitrate flag only where it is offered.
                 const uint32_t offer =
@@ -355,6 +397,11 @@ VAStatus CreateConfig(VADriverContextP ctx, VAProfile profile, VAEntrypoint entr
             // reported with the value vaGetConfigAttributes gives (libva-utils' test_va_api checks it), and a
             // private one is not reported to a client that does not know it.
             uint32_t reported = value;
+#if VKVA_ENCODE_SYNC
+            if (static_cast<uint32_t>(type) == VKVA_CONFIG_ATTRIB_ENCODE_SYNC) {
+                reported = encodeSync;
+            }
+#endif
             if ((type == VAConfigAttribEncRateControlExt) && (rateControlExt != VA_ATTRIB_NOT_SUPPORTED)) {
                 reported = rateControlExt;
             }
@@ -364,11 +411,21 @@ VAStatus CreateConfig(VADriverContextP ctx, VAProfile profile, VAEntrypoint entr
             }
         }
     } else {
-        for (VAConfigAttribType type : kDecodeAttributes) {
+        for (uint32_t attribute : kDecodeAttributes) {
+            const VAConfigAttribType type = static_cast<VAConfigAttribType>(attribute);
             uint32_t value = AttributeValue(*caps, type);
             if (type == VAConfigAttribRTFormat) {
                 value = config->rtFormat;
             }
+#if VKVA_SHARED_SURFACE_SYNC
+            else if (static_cast<uint32_t>(type) == VKVA_CONFIG_ATTRIB_SHARED_SURFACE_SYNC) {
+                // The mode the client chose. A configuration made without one keeps END_PICTURE and does not
+                // report the attribute: an attribute the client did not set is reported with the value
+                // vaGetConfigAttributes gives, here the bit field of every mode, which no configuration has
+                // (libva-utils' test_va_api checks it).
+                value = sharedSurfaceSyncChosen ? config->sharedSurfaceSync : VA_ATTRIB_NOT_SUPPORTED;
+            }
+#endif
             if (value != VA_ATTRIB_NOT_SUPPORTED) {
                 config->attributes.push_back({type, value});
             }
