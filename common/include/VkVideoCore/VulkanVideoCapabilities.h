@@ -18,6 +18,7 @@
 #define _VULKANVIDEOCAPABILITIES_H_
 
 #include "string.h"
+#include <vector>
 #include "vulkan_interfaces.h"
 #include "VkCodecUtils/VulkanDeviceContext.h"
 #include "VkCodecUtils/Helpers.h"
@@ -434,6 +435,39 @@ public:
         }
 
         return result;
+    }
+
+    // The image create flags the device offers for images of a video profile with this usage, format
+    // and tiling (VkVideoFormatPropertiesKHR::imageCreateFlags). Returns false when no format entry
+    // matches, and then leaves *pCreateFlags unchanged.
+    static bool GetVideoFormatCreateFlags(const VulkanDeviceContext* vkDevCtx, const VkVideoProfileListInfoKHR* pProfileList,
+                                          VkImageUsageFlags imageUsage, VkFormat format, VkImageTiling tiling,
+                                          VkImageCreateFlags* pCreateFlags)
+    {
+        const VkPhysicalDeviceVideoFormatInfoKHR videoFormatInfo = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_FORMAT_INFO_KHR,
+                                                                    pProfileList, imageUsage};
+        uint32_t count = 0;
+        if ((vkDevCtx->GetPhysicalDeviceVideoFormatPropertiesKHR(vkDevCtx->getPhysicalDevice(), &videoFormatInfo, &count,
+                                                                  nullptr) != VK_SUCCESS) ||
+            (count == 0)) {
+            return false;
+        }
+        std::vector<VkVideoFormatPropertiesKHR> properties(count);
+        for (VkVideoFormatPropertiesKHR& property : properties) {
+            property = VkVideoFormatPropertiesKHR{};
+            property.sType = VK_STRUCTURE_TYPE_VIDEO_FORMAT_PROPERTIES_KHR;
+        }
+        if (vkDevCtx->GetPhysicalDeviceVideoFormatPropertiesKHR(vkDevCtx->getPhysicalDevice(), &videoFormatInfo, &count,
+                                                                 properties.data()) < VK_SUCCESS) {
+            return false;
+        }
+        for (uint32_t i = 0; i < count; i++) {
+            if ((properties[i].format == format) && (properties[i].imageTiling == tiling)) {
+                *pCreateFlags = properties[i].imageCreateFlags;
+                return true;
+            }
+        }
+        return false;
     }
 
     static VkVideoCodecOperationFlagsKHR GetSupportedCodecs(const VulkanDeviceContext* vkDevCtx,
