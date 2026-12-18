@@ -221,6 +221,11 @@ VkResult VulkanVideoDecoderImpl::Initialize(VkInstance vkInstance,
         if (m_decoderConfig.enablePostProcessFilter != -1) {
             requestVideoComputeQueueMask = VK_QUEUE_COMPUTE_BIT;
         }
+        // Writing the pictures to a file needs them linear. Where the decode family has no transfer the
+        // compute filter writes them (VkVideoDecoderChooseLinearOutputPath): the compute family is looked
+        // up for an output file, and its queue created when the decode family turns out to lack transfer.
+        const bool linearOutputToFile = (frameToFile != nullptr);
+        const VkQueueFlags findComputeQueueMask = requestVideoComputeQueueMask | (linearOutputToFile ? VK_QUEUE_COMPUTE_BIT : 0);
 
         const bool supportsShellPresent = ((m_decoderConfig.noPresent == false) && (pPresentSupport != nullptr));
         const bool createGraphicsQueue = supportsShellPresent ? true  : false;
@@ -234,7 +239,7 @@ VkResult VulkanVideoDecoderImpl::Initialize(VkInstance vkInstance,
         result = m_pVkDevCtxt->InitPhysicalDevice(m_decoderConfig.deviceId, m_decoderConfig.deviceUUID,
                                                 ( VK_QUEUE_TRANSFER_BIT |
                                                   requestGraphicsQueueMask |
-                                                  requestVideoComputeQueueMask |
+                                                  findComputeQueueMask |
                                                   requestVideoDecodeQueueMask),
                                                 pPresentSupport,
                                                 requestVideoDecodeQueueMask,
@@ -258,7 +263,9 @@ VkResult VulkanVideoDecoderImpl::Initialize(VkInstance vkInstance,
                                        ((m_pVkDevCtxt->GetVideoDecodeQueueFlag() & VK_QUEUE_TRANSFER_BIT) == 0), //  createTransferQueue
                                        createGraphicsQueue,
                                        createDisplayQueue,
-                                       (requestVideoComputeQueueMask != 0),  // createComputeQueue
+                                       (requestVideoComputeQueueMask != 0) ||  // createComputeQueue
+                                           (linearOutputToFile &&
+                                            ((m_pVkDevCtxt->GetVideoDecodeQueueFlag() & VK_QUEUE_TRANSFER_BIT) == 0)),
                                        vkDevice
                                        );
 

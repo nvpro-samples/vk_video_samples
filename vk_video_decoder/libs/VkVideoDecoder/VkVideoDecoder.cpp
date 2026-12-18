@@ -23,8 +23,10 @@
 
 #include "VkVideoCore/VulkanVideoCapabilities.h"
 #include "VkVideoDecoder/VkVideoDecoder.h"
+#include "VkVideoDecoder/VkVideoDecoderLinearOutputPath.h"
 #include "nvidia_utils/vulkan/ycbcrvkinfo.h"
 #include "VkCodecUtils/VkDrmFormatModifierUtils.h"
+#include "VkCodecUtils/VulkanVideoDriverQuirks.h"
 #include "Logger.h"
 
 #undef max
@@ -124,6 +126,7 @@ VkVideoDecoder::SessionSize VkVideoDecoder::GetSessionSize(VkVideoCodecOperation
 int32_t VkVideoDecoder::StartVideoSequence(VkParserDetectedVideoFormat* pVideoFormat)
 {
     m_videoSequenceResult = VK_SUCCESS;
+    m_driverQuirks = VulkanVideoDriverQuirks::Query(m_vkDevCtx);
 
     const bool testUseLargestSurfaceExtent = false;
     // Assume 4k content for testing surfaces
@@ -411,7 +414,11 @@ int32_t VkVideoDecoder::StartVideoSequence(VkParserDetectedVideoFormat* pVideoFo
     //    references a picture of the session before is refused (m_staleReferences), and a key frame
     //    starts cleanly.
     const SessionSize sessionSize = GetSessionSize(videoCodec, imageExtent, pVideoFormat->maxNumDpbSlots, videoCapabilities);
-    const VkExtent2D sessionMaxCodedExtent = sessionSize.maxCodedExtent;
+    // The profile's largest where the driver's H.265 session memory is too small for some streams of the
+    // session's size (VulkanVideoDriverQuirks::h265DecodeSessionAtMaxCodedExtent).
+    const bool sessionAtMaxCodedExtent = m_driverQuirks.h265DecodeSessionAtMaxCodedExtent &&
+                                         (videoCodec == VK_VIDEO_CODEC_OPERATION_DECODE_H265_BIT_KHR);
+    const VkExtent2D sessionMaxCodedExtent = sessionAtMaxCodedExtent ? videoCapabilities.maxCodedExtent : sessionSize.maxCodedExtent;
     const uint32_t sessionMaxDpbSlots = sessionSize.maxDpbSlots;
     // The active reference pictures: one per DPB slot, up to 16 references. A session that decodes
     // fields takes every one the device allows, as a reference to both fields of a frame counts twice
@@ -480,11 +487,13 @@ int32_t VkVideoDecoder::StartVideoSequence(VkParserDetectedVideoFormat* pVideoFo
 #ifdef __linux__
         // A video image with a DRM format modifier must be one of the formats the device lists for
         // the profile (VUID-VkImageCreateInfo-pNext-06811). Where none is listed with modifier
-        // tiling, the surfaces go through an OPAQUE_FD in optimal tiling instead.
+        // tiling, the surfaces go through an OPAQUE_FD in optimal tiling instead. The list is the one
+        // for the surfaces' own usage, as the image is created with (the spec queries with the full
+        // usage): a device without coincide output lists nothing for decode output and DPB together.
         m_surfaceImportOpaque = !m_surfaceImportDmaBuf;
         VkPhysicalDeviceVideoFormatInfoKHR videoFormatInfo = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_FORMAT_INFO_KHR};
         videoFormatInfo.pNext = videoProfile.GetProfileListInfo();
-        videoFormatInfo.imageUsage = VK_IMAGE_USAGE_VIDEO_DECODE_DST_BIT_KHR | VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR;
+        videoFormatInfo.imageUsage = m_decodeDevice->GetSurfaceUsage(dpbImageFormat, videoProfile.GetProfileListInfo());
         uint32_t videoFormatCount = 0;
         m_vkDevCtx->GetPhysicalDeviceVideoFormatPropertiesKHR(m_vkDevCtx->getPhysicalDevice(), &videoFormatInfo, &videoFormatCount, nullptr);
         std::vector<VkVideoFormatPropertiesKHR> videoFormats(videoFormatCount, {VK_STRUCTURE_TYPE_VIDEO_FORMAT_PROPERTIES_KHR});
@@ -578,6 +587,72 @@ int32_t VkVideoDecoder::StartVideoSequence(VkParserDetectedVideoFormat* pVideoFo
         m_useImageViewArray = VK_FALSE;
     }
 
+    // The linear picture written to a file. In distinct mode the decoder writes a linear output
+    // image directly when the device reports VK_IMAGE_TILING_LINEAR for decode output images of the
+    // output format. Otherwise a decode family with transfer copies the output to a linear image;
+    // a decode family without transfer has the compute filter's YCBCRCOPY write it, when there is a
+    // compute queue and the output format query, asked with the usage the filter adds to the decode
+    // images, lists the format; else the copy runs on the decode copy family.
+    bool linearDecodeOutput = false;
+    if ((m_enableDecodeComputeFilter == VK_FALSE) && (m_useLinearOutput == VK_TRUE)) {
+        if (m_dpbAndOutputCoincide == VK_FALSE) {
+            VkFormat outFormats[16];
+            VkImageTiling outTilings[16];
+            uint32_t outFormatCount = 16;
+            if (VulkanVideoCapabilities::GetVideoFormats(m_vkDevCtx, videoProfile, VK_IMAGE_USAGE_VIDEO_DECODE_DST_BIT_KHR,
+                                                         outFormatCount, outFormats, outTilings) == VK_SUCCESS) {
+                for (uint32_t i = 0; i < outFormatCount; i++) {
+                    linearDecodeOutput = linearDecodeOutput ||
+                                         ((outFormats[i] == outImageFormat) && (outTilings[i] == VK_IMAGE_TILING_LINEAR));
+                }
+            }
+        }
+
+        const bool haveComputeQueue = (m_vkDevCtx->GetComputeQueueFamilyIdx() >= 0) &&
+                                      (m_vkDevCtx->GetComputeQueue() != VK_NULL_HANDLE);
+        bool filterUsageListed = false;
+        if (!linearDecodeOutput && haveComputeQueue &&
+            ((m_vkDevCtx->GetVideoDecodeQueueFlag() & VK_QUEUE_TRANSFER_BIT) == 0)) {
+            const VkImageUsageFlags filterReadUsage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
+            const VkImageUsageFlags outputUsage = (m_dpbAndOutputCoincide == VK_TRUE) ?
+                (VK_IMAGE_USAGE_VIDEO_DECODE_DST_BIT_KHR | VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR | filterReadUsage) :
+                (VK_IMAGE_USAGE_VIDEO_DECODE_DST_BIT_KHR | filterReadUsage);
+            const VkFormat filterInputFormat = (m_dpbAndOutputCoincide == VK_TRUE) ? dpbImageFormat : outImageFormat;
+            VkFormat listedFormats[16];
+            uint32_t listedFormatCount = 16;
+            if (VulkanVideoCapabilities::GetVideoFormats(m_vkDevCtx, videoProfile, outputUsage,
+                                                         listedFormatCount, listedFormats) == VK_SUCCESS) {
+                for (uint32_t i = 0; i < listedFormatCount; i++) {
+                    filterUsageListed = filterUsageListed || (listedFormats[i] == filterInputFormat);
+                }
+            }
+        }
+
+        // The filter's output image, as the frame buffer creates it below: the output format, LINEAR,
+        // STORAGE and SAMPLED through per-plane views (MUTABLE_FORMAT, EXTENDED_USAGE).
+        bool linearFilterOutputSupported = false;
+        if (filterUsageListed) {
+            VkPhysicalDeviceImageFormatInfo2 linearOutInfo{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2};
+            linearOutInfo.format = outImageFormat;
+            linearOutInfo.type = VK_IMAGE_TYPE_2D;
+            linearOutInfo.tiling = VK_IMAGE_TILING_LINEAR;
+            linearOutInfo.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+            linearOutInfo.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
+            VkImageFormatProperties2 linearOutProperties{VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2};
+            linearFilterOutputSupported =
+                (m_vkDevCtx->GetPhysicalDeviceImageFormatProperties2(m_vkDevCtx->getPhysicalDevice(), &linearOutInfo,
+                                                                     &linearOutProperties) == VK_SUCCESS);
+        }
+
+        if (VkVideoDecoderChooseLinearOutputPath(false, linearDecodeOutput, m_vkDevCtx->GetVideoDecodeQueueFlag(),
+                                                 haveComputeQueue, filterUsageListed,
+                                                 linearFilterOutputSupported) ==
+            VkVideoDecoderLinearOutputPath::ComputeFilter) {
+            m_enableDecodeComputeFilter = VK_TRUE;
+            m_filterType = VulkanFilterYuvCompute::YCBCRCOPY;
+        }
+    }
+
     if (m_enableDecodeComputeFilter) {
 
         const VkSamplerYcbcrRange ycbcrRange = VkVideoCoreProfile::CodecFullRangeToYCbCrRange(
@@ -661,24 +736,8 @@ int32_t VkVideoDecoder::StartVideoSequence(VkParserDetectedVideoFormat* pVideoFo
 
     if ((m_enableDecodeComputeFilter == VK_FALSE) && (m_useLinearOutput == VK_TRUE)) {
 
-        // If the compute filter is not enabled and we need linear images
-
-        // In distinct mode the decoder writes a linear output image directly when the device
-        // reports VK_IMAGE_TILING_LINEAR for decode output images of the output format.
-        bool linearDecodeOutput = false;
-        if (m_dpbAndOutputCoincide == VK_FALSE) {
-            VkFormat outFormats[16];
-            VkImageTiling outTilings[16];
-            uint32_t outFormatCount = 16;
-            if (VulkanVideoCapabilities::GetVideoFormats(m_vkDevCtx, videoProfile, VK_IMAGE_USAGE_VIDEO_DECODE_DST_BIT_KHR,
-                                                         outFormatCount, outFormats, outTilings) == VK_SUCCESS) {
-                for (uint32_t i = 0; i < outFormatCount; i++) {
-                    linearDecodeOutput = linearDecodeOutput ||
-                                         ((outFormats[i] == outImageFormat) && (outTilings[i] == VK_IMAGE_TILING_LINEAR));
-                }
-            }
-        }
-
+        // If the compute filter is not enabled and we need linear images: the decode output
+        // itself (linearDecodeOutput, above), or a transfer copy.
         if (!linearDecodeOutput) {
             // Use a transfer operation to copy the decoder's output to a linear image.
             m_useTransferOperation = VK_TRUE;
@@ -1031,6 +1090,32 @@ int32_t VkVideoDecoder::StartVideoSequence(VkParserDetectedVideoFormat* pVideoFo
             return -1;
         }
     } else {
+        // A decode family without transfers: the copies run on the copy family, and the images both families
+        // use are concurrent over the two. The frame-buffer mode copies to the linear images; a surface mode
+        // also copies each shown surface into the frame buffer.
+        m_copyOnSeparateQueue = ((m_surfaceMode != SurfaceMode::FrameBuffer) || (m_useTransferOperation == VK_TRUE)) &&
+                                m_vkDevCtx->HasSeparateVideoDecodeCopyQueueFamily();
+        if (m_copyOnSeparateQueue) {
+            if (InitSeparateCopy() != VK_SUCCESS) {
+                LOG_ERROR("No command pool or timeline for the copies on queue family %d\n",
+                          m_vkDevCtx->GetVideoDecodeCopyQueueFamilyIdx());
+                return -1;
+            }
+            m_copySharingFamilies = {(uint32_t)m_vkDevCtx->GetVideoDecodeQueueFamilyIdx(),
+                                     (uint32_t)m_vkDevCtx->GetVideoDecodeCopyQueueFamilyIdx()};
+            for (uint32_t i = 0; i < imageSpecsIndex; i++) {
+                imageSpecs[i].createInfo.sharingMode = VK_SHARING_MODE_CONCURRENT;
+                imageSpecs[i].createInfo.queueFamilyIndexCount = (uint32_t)m_copySharingFamilies.size();
+                imageSpecs[i].createInfo.pQueueFamilyIndices = m_copySharingFamilies.data();
+            }
+            // The surfaces the copies read.
+            if ((m_surfaceMode != SurfaceMode::FrameBuffer) &&
+                (std::find(m_surfaceQueueFamilies.begin(), m_surfaceQueueFamilies.end(), m_copySharingFamilies[1]) ==
+                 m_surfaceQueueFamilies.end())) {
+                m_surfaceQueueFamilies.push_back(m_copySharingFamilies[1]);
+            }
+        }
+
         int32_t ret = m_videoFrameBuffer->InitImagePool(videoProfile.GetProfile(),
                                                         numDecodeSurfaces,
                                                         imageSpecsIndex,
@@ -1345,11 +1430,18 @@ int VkVideoDecoder::CopyOptimalToLinearImage(VkCommandBuffer& commandBuffer,
     // and gives it back in srcDecodeLayout, the layout the frame buffer records for it. The linear
     // image is written and left in GENERAL, the layout host access needs; its
     // dstPictureResourceInfo.currentImageLayout is the layout it had before (UNDEFINED at first).
+    // On the copy family (m_copyOnSeparateQueue) the semaphores between the decode and the copy order
+    // them, and the barriers name only stages of the copy family.
     const VkImageSubresourceRange srcRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, srcPictureResourceInfo.baseArrayLayer, 1};
     const VkImageSubresourceRange dstRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, dstPictureResourceInfo.baseArrayLayer, 1};
+    const VkPipelineStageFlags2KHR decodeStage =
+        m_copyOnSeparateQueue ? VK_PIPELINE_STAGE_2_NONE_KHR : VK_PIPELINE_STAGE_2_VIDEO_DECODE_BIT_KHR;
+    const VkAccessFlags2KHR decodeWriteAccess = m_copyOnSeparateQueue ? 0 : VK_ACCESS_2_VIDEO_DECODE_WRITE_BIT_KHR;
+    const VkAccessFlags2KHR decodeAccess =
+        m_copyOnSeparateQueue ? 0 : (VK_ACCESS_2_VIDEO_DECODE_READ_BIT_KHR | VK_ACCESS_2_VIDEO_DECODE_WRITE_BIT_KHR);
     const VkImageMemoryBarrier2KHR beforeCopy[2] = {
         {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR, nullptr,
-         VK_PIPELINE_STAGE_2_VIDEO_DECODE_BIT_KHR, VK_ACCESS_2_VIDEO_DECODE_WRITE_BIT_KHR,
+         decodeStage, decodeWriteAccess,
          VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR, VK_ACCESS_2_TRANSFER_READ_BIT_KHR,
          srcDecodeLayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
          VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, srcPictureResourceInfo.image, srcRange},
@@ -1373,7 +1465,7 @@ int VkVideoDecoder::CopyOptimalToLinearImage(VkCommandBuffer& commandBuffer,
     const VkImageMemoryBarrier2KHR afterCopy[2] = {
         {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR, nullptr,
          VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR, 0,
-         VK_PIPELINE_STAGE_2_VIDEO_DECODE_BIT_KHR, VK_ACCESS_2_VIDEO_DECODE_READ_BIT_KHR | VK_ACCESS_2_VIDEO_DECODE_WRITE_BIT_KHR,
+         decodeStage, decodeAccess,
          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, srcDecodeLayout,
          VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, srcPictureResourceInfo.image, srcRange},
         {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR, nullptr,
@@ -2091,6 +2183,21 @@ VkResult VkVideoDecoder::SubmitPicture(const vk::video::dec::DecodePacket& packe
     beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     beginInfo.pInheritanceInfo = nullptr;
 
+    // A driver that writes VP9 session state on the host while it records a decode
+    // (VulkanVideoDriverQuirks::vp9DecodeRecordAfterPreviousDecode): the previous picture is complete
+    // before this one is recorded.
+    if (m_driverQuirks.vp9DecodeRecordAfterPreviousDecode &&
+        (m_videoFormat.codec == VK_VIDEO_CODEC_OPERATION_DECODE_VP9_BIT_KHR) &&
+        (m_lastCompleteSemaphore != VK_NULL_HANDLE) && (m_lastCompleteTimelineValue > 0)) {
+        const VkSemaphoreWaitInfo waitInfo = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, nullptr, 0, 1,
+                                              &m_lastCompleteSemaphore, &m_lastCompleteTimelineValue};
+        const VkResult waitResult = m_vkDevCtx->WaitSemaphores(*m_vkDevCtx, &waitInfo, gLongTimeout);
+        if (waitResult != VK_SUCCESS) {
+            LOG_ERROR("The previous VP9 picture did not complete (%d)\n", waitResult);
+            return waitResult;
+        }
+    }
+
     m_vkDevCtx->BeginCommandBuffer(frameDataSlot.commandBuffer, &beginInfo);
 
     if (frameSynchronizationInfo.queryPool) {
@@ -2180,25 +2287,31 @@ VkResult VkVideoDecoder::SubmitPicture(const vk::video::dec::DecodePacket& packe
     VkVideoPictureResourceInfoKHR frameBufferResource = {VK_STRUCTURE_TYPE_VIDEO_PICTURE_RESOURCE_INFO_KHR};
     VulkanVideoFrameBuffer::PictureResourceInfo frameBufferInfo = VulkanVideoFrameBuffer::PictureResourceInfo();
     VkImageLayout frameBufferLayout = VK_IMAGE_LAYOUT_VIDEO_DECODE_DPB_KHR;
-    if (surfaceMode) {
-        const VkExtent2D pictureExtent = decodeFrameInfo.dstPictureResource.codedExtent;
-        // A picture decoded into the context DPB goes to its target surface, which is left in the DPB
-        // layout where it has DPB usage and in the decode output layout where it has not.
-        if (m_contextDpb && !surfaceDistinctOutput && (decodePictureInfo.flags.applyFilmGrain == VK_FALSE)) {
-            const VkImageLayout targetLayout = ((surfaceJob.target->usage & VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR) != 0)
-                                                   ? VK_IMAGE_LAYOUT_VIDEO_DECODE_DPB_KHR
-                                                   : VK_IMAGE_LAYOUT_VIDEO_DECODE_DST_KHR;
-            RecordPictureCopy(frameDataSlot.commandBuffer, m_contextDpbImage->GetImage(), static_cast<uint32_t>(setupSlotIndex),
-                              VK_IMAGE_LAYOUT_VIDEO_DECODE_DPB_KHR, surfaceJob.target->image->GetImage(), surfaceJob.target->arrayLayer,
-                              surfaceJob.target->Layout(), targetLayout, m_surfaceFormat, pictureExtent);
-            surfaceJob.target->SetLayout(targetLayout);
-        }
+    // The copies after the decode: in a surface mode, the context DPB's picture into its surface (the
+    // copy mode) and the shown surface into the frame buffer; then the linear output. They go into the
+    // decode command buffer, or into the copy family's after the decode (m_copyOnSeparateQueue).
+    const VkExtent2D pictureExtent = decodeFrameInfo.dstPictureResource.codedExtent;
+    const bool copyContextDpb =
+        surfaceMode && m_contextDpb && !surfaceDistinctOutput && (decodePictureInfo.flags.applyFilmGrain == VK_FALSE);
+    // A picture decoded into the context DPB goes to its target surface, which is left in the DPB
+    // layout where it has DPB usage and in the decode output layout where it has not.
+    const VkImageLayout contextDpbTargetLayout =
+        (copyContextDpb && ((surfaceJob.target->usage & VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR) != 0))
+            ? VK_IMAGE_LAYOUT_VIDEO_DECODE_DPB_KHR
+            : VK_IMAGE_LAYOUT_VIDEO_DECODE_DST_KHR;
+    const VkImageLayout contextDpbTargetOldLayout = copyContextDpb ? surfaceJob.target->Layout() : VK_IMAGE_LAYOUT_UNDEFINED;
+    if (copyContextDpb) {
+        surfaceJob.target->SetLayout(contextDpbTargetLayout);
     }
-    if (surfaceMode && !contextMode) {
-        const VkExtent2D pictureExtent = decodeFrameInfo.dstPictureResource.codedExtent;
-        // The picture shown goes to the frame buffer's image of its index, which the display path and
-        // the frame output read, in the layout they expect it in.
-        const std::shared_ptr<vk::video::dec::DecodeSurface>& shown = surfaceJob.output ? surfaceJob.output : surfaceJob.target;
+    // The picture shown goes to the frame buffer's image of its index, which the display path and
+    // the frame output read, in the layout they expect it in.
+    const bool copyToFrameBuffer = surfaceMode && !contextMode;
+    std::shared_ptr<vk::video::dec::DecodeSurface> shown;
+    VkImageLayout shownLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImageLayout frameBufferOldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    if (copyToFrameBuffer) {
+        shown = surfaceJob.output ? surfaceJob.output : surfaceJob.target;
+        shownLayout = shown->Layout();
         const bool frameBufferCoincide = (m_dpbAndOutputCoincide == VK_TRUE) && (decodePictureInfo.flags.applyFilmGrain == VK_FALSE);
         const uint8_t frameBufferImageType = frameBufferCoincide ? m_imageSpecsIndex.decodeDpb : m_imageSpecsIndex.decodeOut;
         frameBufferLayout = frameBufferCoincide ? VK_IMAGE_LAYOUT_VIDEO_DECODE_DPB_KHR : VK_IMAGE_LAYOUT_VIDEO_DECODE_DST_KHR;
@@ -2207,28 +2320,38 @@ VkResult VkVideoDecoder::SubmitPicture(const vk::video::dec::DecodePacket& packe
             LOG_ERROR("SubmitPicture(): no frame buffer image for picture %d\n", currPicIdx);
             return VK_ERROR_INITIALIZATION_FAILED;
         }
-        RecordPictureCopy(frameDataSlot.commandBuffer, shown->image->GetImage(), shown->arrayLayer, shown->Layout(),
-                          frameBufferInfo.image, frameBufferInfo.baseArrayLayer, frameBufferInfo.currentImageLayout, frameBufferLayout,
-                          m_surfaceFormat, pictureExtent);
+        frameBufferOldLayout = frameBufferInfo.currentImageLayout;
         frameBufferResource.codedExtent = pictureExtent;
         frameBufferInfo.currentImageLayout = frameBufferLayout;
     }
-
-    if (m_useTransferOperation == VK_TRUE) {
-
-        assert((pOutputPictureResource != nullptr) && (pOutputPictureResourceInfo != nullptr));
-
-        // A surface can be smaller than the sequence's pictures, which the copy reads up to the
-        // display area: it reads the frame buffer's image of the picture instead.
-        CopyOptimalToLinearImage(frameDataSlot.commandBuffer,
-                                 surfaceMode ? frameBufferResource : *pOutputPictureResource,
-                                 surfaceMode ? frameBufferInfo : *pOutputPictureResourceInfo,
-                                 surfaceMode ? frameBufferLayout
-                                             : (useSeparateDecodeOutput ? VK_IMAGE_LAYOUT_VIDEO_DECODE_DST_KHR
-                                                                        : VK_IMAGE_LAYOUT_VIDEO_DECODE_DPB_KHR),
-                                 *pFrameFilterOutResource,
-                                 *pFrameFilterOutResourceInfo,
-                                 &frameSynchronizationInfo);
+    const auto recordCopies = [&](VkCommandBuffer commandBuffer, bool onCopyFamily) {
+        if (copyContextDpb) {
+            RecordPictureCopy(commandBuffer, m_contextDpbImage->GetImage(), static_cast<uint32_t>(setupSlotIndex),
+                              VK_IMAGE_LAYOUT_VIDEO_DECODE_DPB_KHR, surfaceJob.target->image->GetImage(), surfaceJob.target->arrayLayer,
+                              contextDpbTargetOldLayout, contextDpbTargetLayout, m_surfaceFormat, pictureExtent, onCopyFamily);
+        }
+        if (copyToFrameBuffer) {
+            RecordPictureCopy(commandBuffer, shown->image->GetImage(), shown->arrayLayer, shownLayout, frameBufferInfo.image,
+                              frameBufferInfo.baseArrayLayer, frameBufferOldLayout, frameBufferLayout, m_surfaceFormat, pictureExtent,
+                              onCopyFamily);
+        }
+        if (m_useTransferOperation == VK_TRUE) {
+            assert((pOutputPictureResource != nullptr) && (pOutputPictureResourceInfo != nullptr));
+            // A surface can be smaller than the sequence's pictures, which the copy reads up to the
+            // display area: it reads the frame buffer's image of the picture instead.
+            CopyOptimalToLinearImage(commandBuffer,
+                                     surfaceMode ? frameBufferResource : *pOutputPictureResource,
+                                     surfaceMode ? frameBufferInfo : *pOutputPictureResourceInfo,
+                                     surfaceMode ? frameBufferLayout
+                                                 : (useSeparateDecodeOutput ? VK_IMAGE_LAYOUT_VIDEO_DECODE_DST_KHR
+                                                                            : VK_IMAGE_LAYOUT_VIDEO_DECODE_DPB_KHR),
+                                     *pFrameFilterOutResource,
+                                     *pFrameFilterOutResourceInfo,
+                                     &frameSynchronizationInfo);
+        }
+    };
+    if (!m_copyOnSeparateQueue) {
+        recordCopies(frameDataSlot.commandBuffer, false);
     }
 
     m_vkDevCtx->EndCommandBuffer(frameDataSlot.commandBuffer);
@@ -2247,8 +2370,14 @@ VkResult VkVideoDecoder::SubmitPicture(const vk::video::dec::DecodePacket& packe
         videoDecodeCompleteFence = VK_NULL_HANDLE;
     }
 
-    // Three of the decode's own, and one per surface it uses whose last access another user recorded.
-    const uint32_t waitSemaphoreMaxCount = 3 + vk::video::dec::MaxBoundSlots + 2;
+    if (m_copyOnSeparateQueue) {
+        // The copy after the decode signals the frame-complete fence and timeline.
+        videoDecodeCompleteFence = VK_NULL_HANDLE;
+    }
+
+    // Three of the decode's own, the last copy on the copy family, and one per surface it uses whose
+    // last access another user recorded.
+    const uint32_t waitSemaphoreMaxCount = 3 + 1 + vk::video::dec::MaxBoundSlots + 2;
     VkSemaphoreSubmitInfoKHR waitSemaphoreInfos[waitSemaphoreMaxCount]{};
 
     const uint32_t signalSemaphoreMaxCount = 3;
@@ -2285,6 +2414,15 @@ VkResult VkVideoDecoder::SubmitPicture(const vk::video::dec::DecodePacket& packe
             signalSemaphoreInfos[signalSemaphoreCount].deviceIndex = 0;
             signalSemaphoreCount++;
         }
+    } else if (m_copyOnSeparateQueue) {
+        // The copy on the copy family waits for this value, and signals the frame-complete timeline.
+        signalSemaphoreInfos[signalSemaphoreCount].sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR;
+        signalSemaphoreInfos[signalSemaphoreCount].pNext = nullptr;
+        signalSemaphoreInfos[signalSemaphoreCount].semaphore = m_decodeToCopySemaphore;
+        signalSemaphoreInfos[signalSemaphoreCount].value = m_decodeToCopyValue + 1;
+        signalSemaphoreInfos[signalSemaphoreCount].stageMask = VK_PIPELINE_STAGE_2_VIDEO_DECODE_BIT_KHR;
+        signalSemaphoreInfos[signalSemaphoreCount].deviceIndex = 0;
+        signalSemaphoreCount++;
     } else if (videoDecodeCompleteSemaphore != VK_NULL_HANDLE) {
         // Without filter: signal the TL semaphore directly from the decoder.
         // The decoder is the only signaler, so TL values are monotonically increasing.
@@ -2390,6 +2528,18 @@ VkResult VkVideoDecoder::SubmitPicture(const vk::video::dec::DecodePacket& packe
             }
         }
     }
+    // The copy of the previous picture on the copy family gives its source back to the decode layout:
+    // wait until it has completed before decoding.
+    if (m_copyOnSeparateQueue && (m_lastCopyCompleteTimelineValue > 0) &&
+        (videoDecodeCompleteSemaphore != VK_NULL_HANDLE) && (waitSemaphoreCount < waitSemaphoreMaxCount)) {
+        waitSemaphoreInfos[waitSemaphoreCount].sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR;
+        waitSemaphoreInfos[waitSemaphoreCount].pNext = nullptr;
+        waitSemaphoreInfos[waitSemaphoreCount].semaphore = videoDecodeCompleteSemaphore;
+        waitSemaphoreInfos[waitSemaphoreCount].value = m_lastCopyCompleteTimelineValue;
+        waitSemaphoreInfos[waitSemaphoreCount].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        waitSemaphoreInfos[waitSemaphoreCount].deviceIndex = 0;
+        waitSemaphoreCount++;
+    }
 
     submitInfo.waitSemaphoreInfoCount = waitSemaphoreCount;
     submitInfo.pWaitSemaphoreInfos = waitSemaphoreInfos;
@@ -2420,6 +2570,59 @@ VkResult VkVideoDecoder::SubmitPicture(const vk::video::dec::DecodePacket& packe
             }
         }
         return result;
+    }
+
+    if (m_copyOnSeparateQueue) {
+        // The copy to the linear image, on the copy family after the decode: it signals the frame-complete
+        // fence and timeline the decode signals without a copy.
+        m_decodeToCopyValue++;
+        if (m_copyCommandBuffers.size() <= frameDataSlot.slot) {
+            const size_t first = m_copyCommandBuffers.size();
+            m_copyCommandBuffers.resize(frameDataSlot.slot + 1, VK_NULL_HANDLE);
+            VkCommandBufferAllocateInfo allocateInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+            allocateInfo.commandPool = m_copyCommandPool;
+            allocateInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            allocateInfo.commandBufferCount = (uint32_t)(m_copyCommandBuffers.size() - first);
+            result = m_vkDevCtx->AllocateCommandBuffers(*m_vkDevCtx, &allocateInfo, &m_copyCommandBuffers[first]);
+            if (result != VK_SUCCESS) {
+                m_copyCommandBuffers.resize(first);
+                return result;
+            }
+        }
+        VkCommandBuffer copyCommandBuffer = m_copyCommandBuffers[frameDataSlot.slot];
+        // The slot's frame-complete fence, which the copy of the slot's last picture signaled, has signaled:
+        // the frame buffer waited for it before giving out the slot.
+        m_vkDevCtx->ResetCommandBuffer(copyCommandBuffer, 0);
+        m_vkDevCtx->BeginCommandBuffer(copyCommandBuffer, &beginInfo);
+        recordCopies(copyCommandBuffer, true);
+        m_vkDevCtx->EndCommandBuffer(copyCommandBuffer);
+
+        VkSemaphoreSubmitInfoKHR copyWait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR};
+        copyWait.semaphore = m_decodeToCopySemaphore;
+        copyWait.value = m_decodeToCopyValue;
+        copyWait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        VkSemaphoreSubmitInfoKHR copySignal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR};
+        copySignal.semaphore = videoDecodeCompleteSemaphore;
+        copySignal.value = frameSynchronizationInfo.decodeCompleteTimelineValue;
+        copySignal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        VkCommandBufferSubmitInfoKHR copyCommandBufferInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO_KHR};
+        copyCommandBufferInfo.commandBuffer = copyCommandBuffer;
+        VkSubmitInfo2KHR copySubmitInfo{VK_STRUCTURE_TYPE_SUBMIT_INFO_2_KHR};
+        copySubmitInfo.waitSemaphoreInfoCount = 1;
+        copySubmitInfo.pWaitSemaphoreInfos = &copyWait;
+        copySubmitInfo.commandBufferInfoCount = 1;
+        copySubmitInfo.pCommandBufferInfos = &copyCommandBufferInfo;
+        copySubmitInfo.signalSemaphoreInfoCount = (videoDecodeCompleteSemaphore != VK_NULL_HANDLE) ? 1 : 0;
+        copySubmitInfo.pSignalSemaphoreInfos = &copySignal;
+        result = m_vkDevCtx->MultiThreadedQueueSubmit(VulkanDeviceContext::DECODE_COPY, 0, 1, &copySubmitInfo,
+                                                      frameCompleteFence, "Video Decode Copy", picNumInDecodeOrder);
+        assert(result == VK_SUCCESS);
+        if (result != VK_SUCCESS) {
+            return result;
+        }
+        if (videoDecodeCompleteSemaphore != VK_NULL_HANDLE) {
+            m_lastCopyCompleteTimelineValue = frameSynchronizationInfo.decodeCompleteTimelineValue;
+        }
     }
 
     if (m_dumpDecodeData) {
@@ -3046,6 +3249,49 @@ VkResult VkVideoDecoder::CreateContext(const VkSharedBaseObj<vk::video::dec::VkV
     return VK_SUCCESS;
 }
 
+VkResult VkVideoDecoder::InitSeparateCopy()
+{
+    if (m_copyCommandPool != VK_NULL_HANDLE) {
+        return VK_SUCCESS;
+    }
+    VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+    poolInfo.queueFamilyIndex = (uint32_t)m_vkDevCtx->GetVideoDecodeCopyQueueFamilyIdx();
+    VkResult result = m_vkDevCtx->CreateCommandPool(*m_vkDevCtx, &poolInfo, nullptr, &m_copyCommandPool);
+    if (result != VK_SUCCESS) {
+        m_copyCommandPool = VK_NULL_HANDLE;
+        return result;
+    }
+    VkSemaphoreTypeCreateInfo timelineInfo{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+    timelineInfo.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+    timelineInfo.initialValue = 0;
+    const VkSemaphoreCreateInfo semaphoreInfo{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &timelineInfo};
+    result = m_vkDevCtx->CreateSemaphore(*m_vkDevCtx, &semaphoreInfo, nullptr, &m_decodeToCopySemaphore);
+    if (result != VK_SUCCESS) {
+        DeinitSeparateCopy();
+    }
+    m_decodeToCopyValue = 0;
+    return result;
+}
+
+void VkVideoDecoder::DeinitSeparateCopy()
+{
+    if (!m_copyCommandBuffers.empty()) {
+        m_vkDevCtx->FreeCommandBuffers(*m_vkDevCtx, m_copyCommandPool, (uint32_t)m_copyCommandBuffers.size(),
+                                       m_copyCommandBuffers.data());
+        m_copyCommandBuffers.clear();
+    }
+    if (m_copyCommandPool != VK_NULL_HANDLE) {
+        m_vkDevCtx->DestroyCommandPool(*m_vkDevCtx, m_copyCommandPool, nullptr);
+        m_copyCommandPool = VK_NULL_HANDLE;
+    }
+    if (m_decodeToCopySemaphore != VK_NULL_HANDLE) {
+        m_vkDevCtx->DestroySemaphore(*m_vkDevCtx, m_decodeToCopySemaphore, nullptr);
+        m_decodeToCopySemaphore = VK_NULL_HANDLE;
+    }
+    m_lastCopyCompleteTimelineValue = 0;
+}
+
 void VkVideoDecoder::Deinitialize()
 {
     if (m_vkDevCtx == nullptr) {
@@ -3061,6 +3307,8 @@ void VkVideoDecoder::Deinitialize()
         // A decode context waits for its own decodes only: other contexts on the device keep running.
         WaitOwnWork();
     }
+
+    DeinitSeparateCopy();
 
     if (m_hwLoadBalancingTimelineSemaphore != VK_NULL_HANDLE) {
         m_vkDevCtx->DestroySemaphore(*m_vkDevCtx, m_hwLoadBalancingTimelineSemaphore, NULL);
@@ -3421,13 +3669,25 @@ VkResult VkVideoDecoder::TranslatePacketSurfaces(const vk::video::dec::DecodePac
 
 VkResult VkVideoDecoder::CreateContextDpb(const VkVideoCoreProfile& profile, VkFormat format, VkExtent3D extent, uint32_t layers)
 {
+    // With coincide output the decode writes each picture into its DPB layer, as the setup and the
+    // output picture, and a copy reads it out into the surface. Without it the decode writes the
+    // output into the surface, and the DPB layers are references only: an image with DPB usage alone,
+    // which is the format entry such a device reports, and the layout it gives reference pictures.
+    const VkImageUsageFlags usage = (m_dpbAndOutputCoincide == VK_TRUE)
+                                        ? (VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR | VK_IMAGE_USAGE_VIDEO_DECODE_DST_BIT_KHR |
+                                           VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
+                                        : VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR;
     if (m_contextDpbImage && (m_contextDpbImage->GetImageCreateInfo().format == format) &&
+        (m_contextDpbImage->GetImageCreateInfo().usage == usage) &&
         (m_contextDpbImage->GetImageCreateInfo().extent.width >= extent.width) &&
         (m_contextDpbImage->GetImageCreateInfo().extent.height >= extent.height) &&
         (m_contextDpbImage->GetImageCreateInfo().arrayLayers >= layers)) {
         return VK_SUCCESS;
     }
-    const uint32_t queueFamilyIndex = static_cast<uint32_t>(m_vkDevCtx->GetVideoDecodeQueueFamilyIdx());
+    // In the copy mode the copy family, where the decode family has no transfers, reads the image too.
+    const uint32_t queueFamilies[2] = {static_cast<uint32_t>(m_vkDevCtx->GetVideoDecodeQueueFamilyIdx()),
+                                       static_cast<uint32_t>(m_vkDevCtx->GetVideoDecodeCopyQueueFamilyIdx())};
+    const bool shareWithCopy = (m_dpbAndOutputCoincide == VK_TRUE) && m_vkDevCtx->HasSeparateVideoDecodeCopyQueueFamily();
     VkImageCreateInfo createInfo = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     createInfo.pNext = profile.GetProfileListInfo();
     createInfo.imageType = VK_IMAGE_TYPE_2D;
@@ -3437,12 +3697,11 @@ VkResult VkVideoDecoder::CreateContextDpb(const VkVideoCoreProfile& profile, VkF
     createInfo.arrayLayers = layers;
     createInfo.samples = VK_SAMPLE_COUNT_1_BIT;
     createInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
-    // The decode writes a layer as the setup and output picture, and the copy reads it out.
-    createInfo.usage = VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR | VK_IMAGE_USAGE_VIDEO_DECODE_DST_BIT_KHR |
-                       VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-    createInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    createInfo.queueFamilyIndexCount = 1;
-    createInfo.pQueueFamilyIndices = &queueFamilyIndex;
+    // No create flags: none is needed, and no flags is within what every format entry offers.
+    createInfo.usage = usage;
+    createInfo.sharingMode = shareWithCopy ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE;
+    createInfo.queueFamilyIndexCount = shareWithCopy ? 2 : 1;
+    createInfo.pQueueFamilyIndices = queueFamilies;
     createInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkSharedBaseObj<VkImageResource> image;
     VkResult result = VkImageResource::Create(m_vkDevCtx, &createInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, image);
@@ -3466,8 +3725,12 @@ VkResult VkVideoDecoder::CreateContextDpb(const VkVideoCoreProfile& profile, VkF
 
 void VkVideoDecoder::RecordPictureCopy(VkCommandBuffer commandBuffer, VkImage srcImage, uint32_t srcLayer, VkImageLayout srcLayout,
                                        VkImage dstImage, uint32_t dstLayer, VkImageLayout dstOldLayout,
-                                       VkImageLayout dstFinalLayout, VkFormat format, VkExtent2D extent)
+                                       VkImageLayout dstFinalLayout, VkFormat format, VkExtent2D extent, bool onCopyFamily)
 {
+    const VkPipelineStageFlags2KHR decodeStage = onCopyFamily ? VK_PIPELINE_STAGE_2_NONE_KHR : VK_PIPELINE_STAGE_2_VIDEO_DECODE_BIT_KHR;
+    const VkAccessFlags2KHR decodeWriteAccess = onCopyFamily ? 0 : VK_ACCESS_2_VIDEO_DECODE_WRITE_BIT_KHR;
+    const VkAccessFlags2KHR decodeAccess =
+        onCopyFamily ? 0 : (VK_ACCESS_2_VIDEO_DECODE_READ_BIT_KHR | VK_ACCESS_2_VIDEO_DECODE_WRITE_BIT_KHR);
     const VkMpFormatInfo* formatInfo = YcbcrVkFormatInfo(format);
     VkImageCopy regions[2] = {};
     for (uint32_t plane = 0; plane < 2; plane++) {
@@ -3487,9 +3750,9 @@ void VkVideoDecoder::RecordPictureCopy(VkCommandBuffer commandBuffer, VkImage sr
     const VkImageSubresourceRange srcRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, srcLayer, 1};
     const VkImageSubresourceRange dstRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, dstLayer, 1};
     const VkImageMemoryBarrier2KHR beforeCopy[2] = {
-        {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR, nullptr, VK_PIPELINE_STAGE_2_VIDEO_DECODE_BIT_KHR,
-         VK_ACCESS_2_VIDEO_DECODE_WRITE_BIT_KHR, VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR, VK_ACCESS_2_TRANSFER_READ_BIT_KHR, srcLayout,
-         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, srcImage, srcRange},
+        {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR, nullptr, decodeStage, decodeWriteAccess, VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR,
+         VK_ACCESS_2_TRANSFER_READ_BIT_KHR, srcLayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_QUEUE_FAMILY_IGNORED,
+         VK_QUEUE_FAMILY_IGNORED, srcImage, srcRange},
         // The destination's earlier readers and writers ran on this queue before this decode.
         {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR, nullptr, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
          VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR,
@@ -3506,8 +3769,7 @@ void VkVideoDecoder::RecordPictureCopy(VkCommandBuffer commandBuffer, VkImage sr
 
     // The source goes back to the decodes that reference it; the destination to its readers.
     const VkImageMemoryBarrier2KHR afterCopy[2] = {
-        {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR, nullptr, VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR, 0,
-         VK_PIPELINE_STAGE_2_VIDEO_DECODE_BIT_KHR, VK_ACCESS_2_VIDEO_DECODE_READ_BIT_KHR | VK_ACCESS_2_VIDEO_DECODE_WRITE_BIT_KHR,
+        {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR, nullptr, VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR, 0, decodeStage, decodeAccess,
          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, srcLayout, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, srcImage, srcRange},
         {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR, nullptr, VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR,
          VK_ACCESS_2_TRANSFER_WRITE_BIT_KHR, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,

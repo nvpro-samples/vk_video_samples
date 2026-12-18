@@ -988,9 +988,10 @@ VkResult VulkanVideoProcessor::ParseVideoStreamData(const uint8_t* pData, size_t
 
 VkResult VulkanVideoProcessor::InitializeContextMode(int32_t videoQueueIndx)
 {
-    // The frame output reads each shown surface back with a copy on the decode queue.
-    if (m_frameToFile && ((m_vkDevCtx->GetVideoDecodeQueueFlag() & VK_QUEUE_TRANSFER_BIT) == 0)) {
-        LOG_ERROR("The decode queue has no transfer: the decoded surfaces cannot be read back\n");
+    // The frame output reads each shown surface back with a copy on the copy family: the decode family,
+    // or another family where the decode family has no transfers.
+    if (m_frameToFile && (m_vkDevCtx->GetVideoDecodeCopyQueueFamilyIdx() < 0)) {
+        LOG_ERROR("No queue family copies the decoded surfaces: they cannot be read back\n");
         return VK_ERROR_FEATURE_NOT_PRESENT;
     }
     m_contextQueueIndx = ((videoQueueIndx >= 0) && (videoQueueIndx < m_vkDevCtx->GetVideoDecodeNumQueues()))
@@ -1017,10 +1018,14 @@ VkResult VulkanVideoProcessor::InitializeContextMode(int32_t videoQueueIndx)
     // The player's own queries of the stream's format and its bitstream buffers: the decode device
     // makes its contexts as VkVideoDecoder objects.
     m_vkVideoDecoder = std::static_pointer_cast<VkVideoDecoder>(m_decodeContext);
+    // The readback on another family than the decode's reads surfaces shared with it.
+    if (m_vkDevCtx->HasSeparateVideoDecodeCopyQueueFamily()) {
+        m_vkVideoDecoder->SetSurfaceQueueFamilies({static_cast<uint32_t>(m_vkDevCtx->GetVideoDecodeCopyQueueFamilyIdx())});
+    }
 
     VkCommandPoolCreateInfo poolInfo = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-    poolInfo.queueFamilyIndex = m_vkDevCtx->GetVideoDecodeQueueFamilyIdx();
+    poolInfo.queueFamilyIndex = m_vkDevCtx->GetVideoDecodeCopyQueueFamilyIdx();
     result = m_vkDevCtx->CreateCommandPool(*m_vkDevCtx, &poolInfo, nullptr, &m_readbackCommandPool);
     if (result != VK_SUCCESS) {
         return result;
@@ -1994,11 +1999,17 @@ VkResult VulkanVideoProcessor::ReadBackContextFrame(const ContextDisplay& displa
     // layout and back, a write: it waits for the last write and every read since.
     VkImageLayout surfaceLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     const std::vector<vk::video::dec::SurfaceWait> waits = surface->Waits(vk::video::dec::SurfaceAccessKind::Write, &surfaceLayout);
+    // On a copy family other than the decode's the semaphores order the copy after the decode and the
+    // barriers name no decode stage.
+    const bool onCopyFamily = m_vkDevCtx->HasSeparateVideoDecodeCopyQueueFamily();
+    const VkPipelineStageFlags2KHR decodeStage = onCopyFamily ? VK_PIPELINE_STAGE_2_NONE_KHR : VK_PIPELINE_STAGE_2_VIDEO_DECODE_BIT_KHR;
+    const VkAccessFlags2KHR decodeWriteAccess = onCopyFamily ? 0 : VK_ACCESS_2_VIDEO_DECODE_WRITE_BIT_KHR;
+    const VkAccessFlags2KHR decodeAccess =
+        onCopyFamily ? 0 : (VK_ACCESS_2_VIDEO_DECODE_READ_BIT_KHR | VK_ACCESS_2_VIDEO_DECODE_WRITE_BIT_KHR);
     const VkImageMemoryBarrier2KHR beforeCopy[2] = {
-        {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR, nullptr, VK_PIPELINE_STAGE_2_VIDEO_DECODE_BIT_KHR,
-         VK_ACCESS_2_VIDEO_DECODE_WRITE_BIT_KHR, VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR, VK_ACCESS_2_TRANSFER_READ_BIT_KHR,
-         surfaceLayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED,
-         surface->image->GetImage(), srcRange},
+        {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR, nullptr, decodeStage, decodeWriteAccess, VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR,
+         VK_ACCESS_2_TRANSFER_READ_BIT_KHR, surfaceLayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_QUEUE_FAMILY_IGNORED,
+         VK_QUEUE_FAMILY_IGNORED, surface->image->GetImage(), srcRange},
         {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR, nullptr, VK_PIPELINE_STAGE_2_HOST_BIT_KHR, VK_ACCESS_2_HOST_READ_BIT_KHR,
          VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR, VK_ACCESS_2_TRANSFER_WRITE_BIT_KHR,
          newImage ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_IGNORED,
@@ -2011,8 +2022,7 @@ VkResult VulkanVideoProcessor::ReadBackContextFrame(const ContextDisplay& displa
     m_vkDevCtx->CmdCopyImage(m_readbackCommandBuffer, surface->image->GetImage(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                              m_readbackImage->GetImage(), VK_IMAGE_LAYOUT_GENERAL, planeCount, regions);
     const VkImageMemoryBarrier2KHR afterCopy[2] = {
-        {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR, nullptr, VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR, 0,
-         VK_PIPELINE_STAGE_2_VIDEO_DECODE_BIT_KHR, VK_ACCESS_2_VIDEO_DECODE_READ_BIT_KHR | VK_ACCESS_2_VIDEO_DECODE_WRITE_BIT_KHR,
+        {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR, nullptr, VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR, 0, decodeStage, decodeAccess,
          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, surfaceLayout, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED,
          surface->image->GetImage(), srcRange},
         {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR, nullptr, VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR, VK_ACCESS_2_TRANSFER_WRITE_BIT_KHR,
@@ -2045,8 +2055,10 @@ VkResult VulkanVideoProcessor::ReadBackContextFrame(const ContextDisplay& displa
     submitInfo.pCommandBufferInfos = &commandBufferInfo;
     submitInfo.signalSemaphoreInfoCount = 1;
     submitInfo.pSignalSemaphoreInfos = &signalInfo;
-    result = m_vkDevCtx->MultiThreadedQueueSubmit(VulkanDeviceContext::DECODE, m_contextQueueIndx, 1, &submitInfo, VK_NULL_HANDLE,
-                                                  "Surface readback", display.displayOrder);
+    result = onCopyFamily ? m_vkDevCtx->MultiThreadedQueueSubmit(VulkanDeviceContext::DECODE_COPY, 0, 1, &submitInfo, VK_NULL_HANDLE,
+                                                                 "Surface readback", display.displayOrder)
+                          : m_vkDevCtx->MultiThreadedQueueSubmit(VulkanDeviceContext::DECODE, m_contextQueueIndx, 1, &submitInfo,
+                                                                 VK_NULL_HANDLE, "Surface readback", display.displayOrder);
     if (result != VK_SUCCESS) {
         return result;
     }

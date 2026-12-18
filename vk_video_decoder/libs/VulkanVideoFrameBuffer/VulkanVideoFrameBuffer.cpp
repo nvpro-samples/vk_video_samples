@@ -314,6 +314,8 @@ private:
     uint32_t                               m_maxNumImageTypeIdx;
     std::vector<NvPerFrameDecodeResources> m_perFrameDecodeResources;
     std::array<VulkanVideoFrameBuffer::ImageSpec, DecodeFrameBufferIf::MAX_PER_FRAME_IMAGE_TYPES>    m_imageSpecs;
+    // The queue families of each concurrent image type, which its createInfo points to.
+    std::array<std::vector<uint32_t>, DecodeFrameBufferIf::MAX_PER_FRAME_IMAGE_TYPES>               m_concurrentFamilies;
 };
 
 class VkVideoFrameBuffer : public VulkanVideoFrameBuffer {
@@ -1192,8 +1194,19 @@ int32_t NvPerFrameDecodeImageSet::init(const VulkanDeviceContext* vkDevCtx,
         }
         m_imageSpecs[imageTypeIdx].createInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         m_imageSpecs[imageTypeIdx].createInfo.pNext = m_videoProfile.GetProfileListInfo();
-        m_imageSpecs[imageTypeIdx].createInfo.queueFamilyIndexCount = 1;
-        m_imageSpecs[imageTypeIdx].createInfo.pQueueFamilyIndices = &m_queueFamilyIndex;
+        // An image type the caller made concurrent keeps its families; any other is exclusive to the
+        // decode family.
+        const VkImageCreateInfo& requestedInfo = imageSpecs[imageTypeIdx].createInfo;
+        if ((requestedInfo.sharingMode == VK_SHARING_MODE_CONCURRENT) && (requestedInfo.queueFamilyIndexCount > 1) &&
+            (requestedInfo.pQueueFamilyIndices != nullptr)) {
+            m_concurrentFamilies[imageTypeIdx].assign(requestedInfo.pQueueFamilyIndices,
+                                                      requestedInfo.pQueueFamilyIndices + requestedInfo.queueFamilyIndexCount);
+            m_imageSpecs[imageTypeIdx].createInfo.pQueueFamilyIndices = m_concurrentFamilies[imageTypeIdx].data();
+        } else {
+            m_imageSpecs[imageTypeIdx].createInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            m_imageSpecs[imageTypeIdx].createInfo.queueFamilyIndexCount = 1;
+            m_imageSpecs[imageTypeIdx].createInfo.pQueueFamilyIndices = &m_queueFamilyIndex;
+        }
         m_imageSpecs[imageTypeIdx].usesImageViewArray = usesImageViewArray;
         m_imageSpecs[imageTypeIdx].usesImageArray = usesImageArray;
 

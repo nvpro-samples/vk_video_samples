@@ -123,6 +123,11 @@ int main(int argc, const char **argv)
     if ((decoderConfig.enablePostProcessFilter != -1) || decoderConfig.surfaceAccessReader) {
         requestVideoComputeQueueMask = VK_QUEUE_COMPUTE_BIT;
     }
+    // Writing the pictures to a file needs them linear. Where the decode family has no transfer the
+    // compute filter writes them (VkVideoDecoderChooseLinearOutputPath): the compute family is looked
+    // up for an output file, and its queue created when the decode family turns out to lack transfer.
+    const bool linearOutputToFile = !decoderConfig.outputFileName.empty();
+    const VkQueueFlags findComputeQueueMask = requestVideoComputeQueueMask | (linearOutputToFile ? VK_QUEUE_COMPUTE_BIT : 0);
 
     if (decoderConfig.noPresent == false) {
 
@@ -138,7 +143,7 @@ int main(int argc, const char **argv)
 
         result = vkDevCtxt.InitPhysicalDevice(decoderConfig.deviceId, decoderConfig.deviceUUID,
                                               (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_TRANSFER_BIT |
-                                              requestVideoComputeQueueMask |
+                                              findComputeQueueMask |
                                               requestVideoDecodeQueueMask),
                                               displayShell.get(),
                                               requestVideoDecodeQueueMask,
@@ -162,7 +167,9 @@ int main(int argc, const char **argv)
                                      false,                     // createTransferQueue
                                      true,                      // createGraphicsQueue
                                      true,                      // createDisplayQueue
-                                     requestVideoComputeQueueMask != 0  // createComputeQueue
+                                     (requestVideoComputeQueueMask != 0) ||  // createComputeQueue
+                                         (linearOutputToFile &&
+                                          ((vkDevCtxt.GetVideoDecodeQueueFlag() & VK_QUEUE_TRANSFER_BIT) == 0))
                                      );
 
         VkSharedBaseObj<VulkanVideoProcessor> vulkanVideoProcessor;
@@ -209,7 +216,7 @@ int main(int argc, const char **argv)
         result = vkDevCtxt.InitPhysicalDevice(decoderConfig.deviceId, decoderConfig.deviceUUID,
                                               (VK_QUEUE_TRANSFER_BIT        |
                                                requestVideoDecodeQueueMask  |
-                                               requestVideoComputeQueueMask),
+                                               findComputeQueueMask),
                                               nullptr,
                                               requestVideoDecodeQueueMask);
         if (result != VK_SUCCESS) {
@@ -231,7 +238,9 @@ int main(int argc, const char **argv)
                                               ((vkDevCtxt.GetVideoDecodeQueueFlag() & VK_QUEUE_TRANSFER_BIT) == 0), //  createTransferQueue
                                               false, // createGraphicsQueue
                                               false, // createDisplayQueue
-                                              requestVideoComputeQueueMask != 0   // createComputeQueue
+                                              (requestVideoComputeQueueMask != 0) ||  // createComputeQueue
+                                                  (linearOutputToFile &&
+                                                   ((vkDevCtxt.GetVideoDecodeQueueFlag() & VK_QUEUE_TRANSFER_BIT) == 0))
                                               );
         if (result != VK_SUCCESS) {
             if (IsVideoUnsupportedResult(result)) {
