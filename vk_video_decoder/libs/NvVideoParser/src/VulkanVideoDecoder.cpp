@@ -64,7 +64,9 @@ VulkanVideoDecoder::VulkanVideoDecoder(VkVideoCodecOperationFlagBitsKHR std)
     , m_refusedUnits(0)
     , m_unsupportedPictures(0)
 {
-    m_pVkPictureData = new VkParserPictureData;
+    // Value-initialized: zeroed before construction, so the unused bits of the Std flags words its
+    // codec data holds are zero, and member-wise assignments keep them so.
+    m_pVkPictureData = new VkParserPictureData();
 }
 
 

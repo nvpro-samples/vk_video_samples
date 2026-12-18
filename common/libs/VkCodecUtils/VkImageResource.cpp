@@ -720,6 +720,8 @@ VkResult VkImageResource::CreateExportable(const VulkanDeviceContext* vkDevCtx,
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT};
             drmModInfo.drmFormatModifier = actualDrmModifier;
             drmModInfo.sharingMode = modifiedImageInfo.sharingMode;
+            drmModInfo.queueFamilyIndexCount = modifiedImageInfo.queueFamilyIndexCount;
+            drmModInfo.pQueueFamilyIndices = modifiedImageInfo.pQueueFamilyIndices;
 
             // Per VUID-VkPhysicalDeviceImageFormatInfo2-tiling-02313:
             // when tiling is DRM_FORMAT_MODIFIER_EXT and MUTABLE_FORMAT_BIT is

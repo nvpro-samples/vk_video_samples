@@ -28,6 +28,8 @@
 #include <stdint.h>
 #include <string.h>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "vulkan_interfaces.h"
@@ -38,8 +40,10 @@
 #include "VkCodecUtils/VulkanBistreamBufferImpl.h"
 #include "VkVideoCore/VkVideoCoreProfile.h"
 #include "VkCodecUtils/VulkanVideoSession.h"
+#include "vkvideo_parser/VkVideoDecodeDevice.h"
+#include "VkVideoDecoder/VkVideoDecodeDevice.h"
+#include "VkVideoDecoder/VkVideoDecodeJobPool.h"
 #include "VulkanVideoFrameBuffer/VulkanVideoFrameBuffer.h"
-#include "vkvideo_parser/VulkanVideoParser.h"
 #include "vkvideo_parser/VulkanVideoParserIf.h"
 #include "VkParserVideoPictureParameters.h"
 #include "vkvideo_parser/StdVideoPictureParametersSet.h"
@@ -143,7 +147,7 @@ private:
 /**
  * @brief Base class for decoder interface.
  */
-class VkVideoDecoder : public IVulkanVideoDecoderHandler {
+class VkVideoDecoder : public vk::video::dec::IDecodeContext {
 public:
     VkPhysicalDevice GetPhysDevice() { return m_vkDevCtx ? m_vkDevCtx->getPhysicalDevice() : VK_NULL_HANDLE; }
     enum { MAX_RENDER_TARGETS = 32 }; // Must be 32 or less (used as uint32_t bitmask of active render targets)
@@ -172,12 +176,64 @@ public:
 
     static const char* GetVideoCodecString(VkVideoCodecOperationFlagBitsKHR codec);
 
+    // Where the decoded pictures live.
+    enum class SurfaceMode : uint8_t {
+        // The frame buffer's images, named by frame buffer index.
+        FrameBuffer,
+        // Surfaces of a decode device that the decoder creates for the producer's picture ids, each
+        // sized to its picture (implicit surfaces).
+        Implicit,
+        // Surfaces the decoder creates on a decode device with CreateSurfaces, at the sequence's
+        // largest size and profile-independent where the device allows, as a VA-API client does,
+        // mapped to the producer's picture ids.
+        Explicit,
+        // As Explicit, with each surface made exportable as a dma-buf with a DRM format modifier,
+        // exported, imported as a new surface with ImportSurface, and destroyed: the picture is
+        // decoded into the imported memory.
+        Imported,
+        // A decode context made by IDecodeDevice::CreateContext: no frame buffer. The packets name
+        // device surfaces, or with implicit surfaces the producer's picture ids, and each decode
+        // writes its surface with no copy. The context's own job pool holds each decode's command
+        // buffer, fence and query.
+        Context,
+    };
+    /**
+     *   @brief  A decode context on decodeDevice with no frame buffer (SurfaceMode::Context).
+     */
+    static VkResult CreateContext(const VkSharedBaseObj<vk::video::dec::VkVideoDecodeDevice>& decodeDevice,
+                                  const vk::video::dec::DecodeContextCreateInfo& info,
+                                  VkSharedBaseObj<vk::video::dec::IDecodeContext>& context);
+
+    /**
+     *   @brief  Decodes into surfaces of decodeDevice, before the first sequence. Each picture is then
+     *           copied into the frame buffer's image of its index, which the display path and the
+     *           frame output read. contextDpb keeps the DPB in one array image of the decoder's, a
+     *           layer per DPB slot, and copies each picture out of it into its surface, the layout a
+     *           device without separate reference images (VK_VIDEO_CAPABILITY_SEPARATE_REFERENCE_IMAGES_BIT_KHR)
+     *           takes; such a device takes it in any case.
+     */
+    VkResult SetSurfaceMode(SurfaceMode mode, bool contextDpb, const VkSharedBaseObj<vk::video::dec::VkVideoDecodeDevice>& decodeDevice);
+    // The queue families the surfaces the decoder creates are shared by, besides decode
+    // (SurfaceCreateInfo::pQueueFamilyIndices); none for surfaces exclusive to the decode family. The
+    // context DPB stays exclusive.
+    void SetSurfaceQueueFamilies(const std::vector<uint32_t>& families) { m_surfaceQueueFamilies = families; }
+    // SurfaceMode::Imported: dma-bufs with a DRM format modifier even where the device lists no video
+    // format with modifier tiling for the profile.
+    void SetSurfaceImportDmaBuf(bool force) { m_surfaceImportDmaBuf = force; }
+
     void SetExportPreferences(bool preferCompressed, bool smallestBlockHeight, int32_t explicitIndex = -1) {
         m_enableExportPreferCompressed = preferCompressed ? VK_TRUE : VK_FALSE;
         m_enableExportSmallestBlockHeight = smallestBlockHeight ? VK_TRUE : VK_FALSE;
         m_exportDrmModifierIndex = explicitIndex;
     }
     static const char* GetVideoChromaFormatString(VkVideoChromaSubsamplingFlagBitsKHR chromaFormat);
+
+    // In a surface mode, after a sequence started: the format and the extent the surfaces of the
+    // sequence take, the size a producer that creates its own surfaces makes them at.
+    void GetSurfaceRequirements(VkFormat* pFormat, VkExtent2D* pExtent) const {
+        *pFormat = m_surfaceFormat;
+        *pExtent = SurfaceExtent(m_surfaceMaxExtent);
+    }
 
     /**
      *   @brief  This function is used to get information about the video stream (codec, display parameters etc)
@@ -194,17 +250,31 @@ public:
     VkResult GetVideoSequenceResult() const { return m_videoSequenceResult; }
 
     /**
-    *   @brief  This callback function gets called when when decoding of sequence starts,
+    *   @brief  Starts or changes the sequence (Configure takes its format). Returns the number of
+    *   pictures the decoder keeps, or -1 when it refuses the sequence.
     */
-    virtual int32_t StartVideoSequence(VkParserDetectedVideoFormat* pVideoFormat);
+    int32_t StartVideoSequence(VkParserDetectedVideoFormat* pVideoFormat);
 
-    virtual bool UpdatePictureParameters(VkSharedBaseObj<StdVideoPictureParametersSet>& pictureParametersObject,
+    /**
+     *   @brief  Takes a new or updated parameter set: client is the session parameters object that
+     *   holds it, which the parser stores with the set.
+     */
+    bool UpdatePictureParameters(VkSharedBaseObj<StdVideoPictureParametersSet>& pictureParametersObject,
                                          VkSharedBaseObj<VkVideoRefCountBase>& client);
 
     /**
-     *   @brief  This callback function gets called when a picture is ready to be decoded.
+     *   @brief  Records and submits the decode of one picture.
      */
-    virtual int32_t DecodePictureWithParameters(VkParserPerFrameDecodeParameters* pPicParams, VkParserDecodePictureInfo* pDecodePictureInfo);
+    VkResult SubmitPicture(const vk::video::dec::DecodePacket& packet, vk::video::dec::SubmitResult* pResult) override;
+
+    /**
+     *   @brief  Starts or changes the sequence: the format as StartVideoSequence() takes it.
+     */
+    VkResult Configure(const vk::video::dec::DecodeFormat& format, vk::video::dec::ConfigureResult* pResult) override;
+
+    VkResult ReleaseSurface(vk::video::dec::SurfaceId id) override;
+
+    VkResult Flush() override;
 
     virtual VkDeviceSize GetBitstreamBuffer(VkDeviceSize size,
                                       VkDeviceSize minBitstreamBufferOffsetAlignment,
@@ -213,6 +283,64 @@ public:
                                       VkDeviceSize initializeBufferMemorySize,
                                       VkSharedBaseObj<VulkanBitstreamBuffer>& bitstreamBuffer);
 private:
+
+    // The size and DPB slots a session of the codec is created with for pictures of pictureExtent and
+    // a stream that needs streamDpbSlots DPB slots (zero when the producer does not say).
+    struct SessionSize {
+        VkExtent2D maxCodedExtent;
+        uint32_t maxDpbSlots;
+    };
+    // The least extent of a VP9 or AV1 session in each dimension: a frame-size change within it
+    // keeps the session.
+    static constexpr VkExtent2D MinFrameSizedSessionExtent = {4096, 2304};
+    static SessionSize GetSessionSize(VkVideoCodecOperationFlagBitsKHR codec, const VkExtent3D& pictureExtent,
+                                      uint32_t streamDpbSlots, const VkVideoCapabilitiesKHR& capabilities);
+
+    // The surfaces of one picture in a surface mode: its target, its film-grain output, and its
+    // references, held until the frame buffer index's next decode. Its status reads the query slot
+    // of the index or job, which is read before the slot is reused or its pool destroyed; the
+    // timeline value the decode signals says when it can be read.
+    struct SurfaceJob {
+        std::shared_ptr<vk::video::dec::DecodeSurface> target;
+        std::shared_ptr<vk::video::dec::DecodeSurface> output;
+        std::vector<std::shared_ptr<vk::video::dec::DecodeSurface>> references;
+        // The references the decode moves to the DPB layout: it writes them, where it only reads the
+        // others.
+        std::vector<std::shared_ptr<vk::video::dec::DecodeSurface>> transitioned;
+        std::shared_ptr<vk::video::dec::DecodeJobStatus> status;
+        VkSemaphore completeSemaphore = VK_NULL_HANDLE;
+        uint64_t completeValue = 0;
+        // The timelines of other users' accesses the decode waits for, held until it is done.
+        std::vector<VkSharedBaseObj<vk::video::dec::SurfaceTimeline>> waited;
+    };
+    // Waits for the decodes this context submitted, and nothing else on the device.
+    VkResult WaitOwnWork();
+    // The timeline this context's decodes signal, as the surfaces they write hold it: the job pool's,
+    // or the frame buffer's semaphore with the frame buffer as its owner.
+    VkSharedBaseObj<vk::video::dec::SurfaceTimeline> OwnTimeline();
+    VkSharedBaseObj<vk::video::dec::SurfaceTimeline> m_frameBufferTimeline;
+    // Reads the status of a job of the frame buffer index or job pool before its query slot is
+    // reused: waits for that job alone, never for the device.
+    void ReadJobStatus(SurfaceJob& job);
+    // Reads the status of every job, before the query pool goes.
+    void ReadJobStatuses();
+    // The extent a surface of a picture of codedExtent takes: aligned to the device's picture access
+    // granularity and to whole chroma samples.
+    VkExtent2D SurfaceExtent(VkExtent2D codedExtent) const;
+    // The device surface of a producer's picture id as the target or output of a picture of
+    // codedExtent: the mapped one when it is large enough, otherwise a new one.
+    VkResult AcquireSurface(std::unordered_map<uint32_t, vk::video::dec::SurfaceId>& producerSurfaces, uint32_t producerId,
+                            VkExtent2D codedExtent, bool keepMapped, vk::video::dec::SurfaceId* pId);
+    // Writes into surfacePacket the packet with its producer ids replaced by device surface ids.
+    VkResult TranslatePacketSurfaces(const vk::video::dec::DecodePacket& packet, vk::video::dec::DecodePacket& surfacePacket,
+                                     SurfaceJob& job);
+    // The array image a context DPB keeps its slots in, one layer per slot.
+    VkResult CreateContextDpb(const VkVideoCoreProfile& profile, VkFormat format, VkExtent3D extent, uint32_t layers);
+    // Records a copy of a picture from one image layer to another. The source goes back to srcLayout;
+    // the destination is left in dstFinalLayout.
+    void RecordPictureCopy(VkCommandBuffer commandBuffer, VkImage srcImage, uint32_t srcLayer, VkImageLayout srcLayout,
+                           VkImage dstImage, uint32_t dstLayer, VkImageLayout dstOldLayout, VkImageLayout dstFinalLayout,
+                           VkFormat format, VkExtent2D extent);
 
     // Adds a parameters object the decoder made to m_pictureParametersObjects.
     void TrackPictureParameters(const VkSharedBaseObj<VkParserVideoPictureParameters>& pictureParameters);
@@ -358,6 +486,17 @@ private:
 
     uint64_t                                         m_decodePicCount; // Also used for the HW load balancing timeline semaphore
     VkSharedBaseObj<VkParserVideoPictureParameters>  m_currentPictureParameters;
+    // The DPB slot mapper: the slots of the reference pictures each packet lists.
+    VvsDpbMap                                        m_slotMap = nullptr;
+    VkVideoCodecOperationFlagBitsKHR                 m_slotMapCodec = VK_VIDEO_CODEC_OPERATION_NONE_KHR;
+    // The pictures the DPB slots held when the session was last recreated: the new session has none
+    // of them in an active slot, so a picture that references one is refused until it is decoded
+    // again. The slots start over, and the pictures they held are reported released with the next
+    // picture the mapper maps.
+    std::unordered_set<uint32_t>                     m_staleReferences;
+    std::vector<uint32_t>                            m_pendingReleases;
+    // Whether the packet references a picture decoded before the session was recreated.
+    bool ReferencesStalePicture(const vk::video::dec::DecodePacket& packet, uint32_t* pStale) const;
     // The latest picture parameters set of each key the session parameters store them under (type,
     // VPS, SPS and PPS id): a new session's parameters object is made from them.
     std::map<std::array<int32_t, 4>, VkSharedBaseObj<StdVideoPictureParametersSet>> m_pictureParametersSets;
@@ -392,6 +531,46 @@ private:
     int32_t  m_numBitstreamBuffersToPreallocate;
     VkDeviceSize   m_maxStreamBufferSize;
     VulkanFilterYuvCompute::FilterType m_filterType;
+    // The timeline the last submitted picture signals when it is complete, and its value: Flush()
+    // waits for it.
+    VkSemaphore                 m_lastCompleteSemaphore{VK_NULL_HANDLE};
+    uint64_t                    m_lastCompleteTimelineValue{0};
+    // SetSurfaceMode(): the surface mode, the decode device, and the context DPB.
+    SurfaceMode                 m_surfaceMode{SurfaceMode::FrameBuffer};
+    // SurfaceMode::Context: the decode jobs, whether the packets name the producer's picture ids,
+    // and the usage those implicit surfaces take beyond decode.
+    std::unique_ptr<vk::video::dec::VkVideoDecodeJobPool> m_jobPool;
+    bool                        m_contextImplicitSurfaces{false};
+    VkImageUsageFlags           m_implicitSurfaceUsage{0};
+    bool                        m_forceContextDpb{false};
+    bool                        m_contextDpb{false};
+    VkSharedBaseObj<vk::video::dec::VkVideoDecodeDevice> m_decodeDevice;
+    // The sequence's surface format, profile, largest picture extent and access granularity.
+    VkFormat                    m_surfaceFormat{VK_FORMAT_UNDEFINED};
+    // SurfaceMode::Imported: the DRM format modifier the surfaces are exported with.
+    uint64_t                    m_surfaceDrmModifier{0};
+    // SurfaceMode::Imported: the device lists no video format with modifier tiling for the profile,
+    // so the surfaces are exported and imported as OPAQUE_FD in optimal tiling.
+    bool                        m_surfaceImportOpaque{false};
+    bool                        m_surfaceImportDmaBuf{false};
+    // SetSurfaceQueueFamilies().
+    std::vector<uint32_t>       m_surfaceQueueFamilies;
+    VkVideoCoreProfile          m_surfaceProfile;
+    VkExtent2D                  m_surfaceMaxExtent{};
+    VkExtent2D                  m_pictureAccessGranularity{1, 1};
+    // The device surface of each producer picture id, as a target and as a film-grain output, and
+    // the producer id of each device surface in a DPB slot.
+    std::unordered_map<uint32_t, vk::video::dec::SurfaceId> m_producerSurfaces;
+    std::unordered_map<uint32_t, vk::video::dec::SurfaceId> m_producerOutputSurfaces;
+    std::unordered_map<vk::video::dec::SurfaceId, uint32_t> m_surfaceProducers;
+    // The surfaces the slot mapper holds in DPB slots.
+    std::unordered_map<vk::video::dec::SurfaceId, std::shared_ptr<vk::video::dec::DecodeSurface>> m_slotSurfaces;
+    // The surfaces of the last decode of each frame buffer index, or of each job of the job pool.
+    std::vector<SurfaceJob>     m_jobSurfaces;
+    // The context DPB: an array image, a view and the layout of each layer (DPB slot).
+    VkSharedBaseObj<VkImageResource> m_contextDpbImage;
+    std::vector<VkSharedBaseObj<VkImageResourceView>> m_contextDpbViews;
+    std::vector<VkImageLayout>  m_contextDpbLayouts;
     VkSharedBaseObj<VulkanFilter> m_yuvFilter;
     // --syncTestBitstreamCopy: the bitstream copy each decode slot reads, written by transfer
     // commands in that slot's command buffer.

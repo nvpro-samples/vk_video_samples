@@ -159,10 +159,13 @@ VkResult VulkanCommandBufferPool::Configure(const VulkanDeviceContext*   vkDevCt
     }
 
     if (createQueryPool) {
-        m_queryPoolSet.CreateSet(vkDevCtx, numPoolNodes,
-                                 VK_QUERY_TYPE_VIDEO_ENCODE_FEEDBACK_KHR,
-                                 VkQueryPoolCreateFlags(),
-                                 pNext);
+        result = m_queryPoolSet.CreateSet(vkDevCtx, numPoolNodes,
+                                          VK_QUERY_TYPE_VIDEO_ENCODE_FEEDBACK_KHR,
+                                          VkQueryPoolCreateFlags(),
+                                          pNext);
+        if (result != VK_SUCCESS) {
+            return result;
+        }
     }
 
     for (uint32_t poolNodeIdx = 0; poolNodeIdx < numPoolNodes; poolNodeIdx++) {
