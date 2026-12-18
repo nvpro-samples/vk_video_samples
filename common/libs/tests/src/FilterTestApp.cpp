@@ -927,6 +927,12 @@ TestResult FilterTestApp::runTest(const TestCaseConfig& config) {
     VkVideoPictureResourceInfoKHR inputResourceInfo{VK_STRUCTURE_TYPE_VIDEO_PICTURE_RESOURCE_INFO_KHR};
     inputResourceInfo.codedExtent = {config.inputs[0].width, config.inputs[0].height};
     inputResourceInfo.baseArrayLayer = 0;
+    // FLAG_INPUT_SCALE: the input resource names the source rectangle.
+    if ((config.filterFlags & VulkanFilterYuvCompute::FLAG_INPUT_SCALE) != 0) {
+        inputResourceInfo.codedOffset = {static_cast<int32_t>(config.inputs[0].codedOffsetX),
+                                         static_cast<int32_t>(config.inputs[0].codedOffsetY)};
+        inputResourceInfo.codedExtent = {config.inputs[0].codedW(), config.inputs[0].codedH()};
+    }
     
     VkVideoPictureResourceInfoKHR outputResourceInfo{VK_STRUCTURE_TYPE_VIDEO_PICTURE_RESOURCE_INFO_KHR};
     outputResourceInfo.codedExtent = {config.outputs[0].width, config.outputs[0].height};
@@ -1113,6 +1119,10 @@ TestResult FilterTestApp::runTest(const TestCaseConfig& config) {
                 execDesc.outputs[0].postTransferOp = TransferOpType::COPY_IMAGE_TO_BUFFER;
             }
 
+            // FLAG_INPUT_SCALE: the source rectangle, as the input resource info carries it.
+            if ((config.filterFlags & VulkanFilterYuvCompute::FLAG_INPUT_SCALE) != 0) {
+                execDesc.sourceRegion = {inputResourceInfo.codedOffset, inputResourceInfo.codedExtent};
+            }
             vkResult = yuvFilter->RecordCommandBuffer(cmdBuffer, 0 /* bufferIdx */, execDesc);
         } else {
             vkResult = yuvFilter->RecordCommandBuffer(
@@ -2042,12 +2052,114 @@ TestResult FilterTestApp::validateOutput(const TestCaseConfig& config,
     return result;
 }
 
+// FLAG_INPUT_SCALE: the CPU model of the filter's bilinear readers (GenInputScaleFuncs). Each output
+// sample of a plane interpolates the four samples of the source rectangle around the centre of the
+// output sample scaled by ratio, less half a sample; reads outside the rectangle take its edge.
+template <typename T>
+static void ScalePlaneBilinear(const T* src, size_t srcPitch /* elements per row */, uint32_t components, int offsetX, int offsetY, int rectWidth,
+                               int rectHeight, double ratioX, double ratioY, uint32_t dstWidth, uint32_t dstHeight,
+                               std::vector<T>& dst)
+{
+    dst.assign(static_cast<size_t>(dstWidth) * dstHeight * components, 0);
+    const auto at = [&](int x, int y, uint32_t c) {
+        x = std::min(std::max(x, 0), rectWidth - 1);
+        y = std::min(std::max(y, 0), rectHeight - 1);
+        return static_cast<double>(src[static_cast<size_t>(y + offsetY) * srcPitch + static_cast<size_t>(x + offsetX) * components + c]);
+    };
+    for (uint32_t y = 0; y < dstHeight; y++) {
+        const double py = (y + 0.5) * ratioY - 0.5;
+        const double by = std::floor(py);
+        const double fy = py - by;
+        for (uint32_t x = 0; x < dstWidth; x++) {
+            const double px = (x + 0.5) * ratioX - 0.5;
+            const double bx = std::floor(px);
+            const double fx = px - bx;
+            const int ix = static_cast<int>(bx);
+            const int iy = static_cast<int>(by);
+            for (uint32_t c = 0; c < components; c++) {
+                const double top = at(ix, iy, c) * (1.0 - fx) + at(ix + 1, iy, c) * fx;
+                const double bottom = at(ix, iy + 1, c) * (1.0 - fx) + at(ix + 1, iy + 1, c) * fx;
+                dst[(static_cast<size_t>(y) * dstWidth + x) * components + c] =
+                    static_cast<T>(std::lround(top * (1.0 - fy) + bottom * fy));
+            }
+        }
+    }
+}
+
+// FLAG_INPUT_SCALE: the uploaded input (inputData, the slot's layout) scaled to the output's size as
+// the filter samples it, in the input's format: the reference is the unscaled conversion of it.
+static bool ScaleReferenceInput(const TestCaseConfig& config, const std::vector<uint8_t>& inputData, std::vector<uint8_t>& scaled)
+{
+    const TestIOSlot& input = config.inputs[0];
+    const TestIOSlot& output = config.outputs[0];
+    const int rectW = static_cast<int>(input.codedW());
+    const int rectH = static_cast<int>(input.codedH());
+    const double ratioX = static_cast<double>(rectW) / output.width;
+    const double ratioY = static_cast<double>(rectH) / output.height;
+    const int offX = static_cast<int>(input.codedOffsetX);
+    const int offY = static_cast<int>(input.codedOffsetY);
+    const size_t lumaSamples = static_cast<size_t>(input.width) * input.height;
+    switch (input.format) {
+        case TestFormat::RGBA8: {
+            std::vector<uint8_t> rgba;
+            ScalePlaneBilinear<uint8_t>(inputData.data(), static_cast<size_t>(input.width) * 4, 4, offX, offY, rectW, rectH, ratioX, ratioY, output.width,
+                                        output.height, rgba);
+            scaled = std::move(rgba);
+            return true;
+        }
+        case TestFormat::NV12: {
+            std::vector<uint8_t> y, uv;
+            ScalePlaneBilinear<uint8_t>(inputData.data(), input.width, 1, offX, offY, rectW, rectH, ratioX, ratioY, output.width,
+                                        output.height, y);
+            ScalePlaneBilinear<uint8_t>(inputData.data() + lumaSamples, input.width, 2, offX / 2, offY / 2, (rectW + 1) / 2,
+                                        (rectH + 1) / 2, ratioX, ratioY, (output.width + 1) / 2, (output.height + 1) / 2, uv);
+            scaled = y;
+            scaled.insert(scaled.end(), uv.begin(), uv.end());
+            return true;
+        }
+        case TestFormat::P010: {
+            std::vector<uint16_t> in(inputData.size() / 2);
+            memcpy(in.data(), inputData.data(), in.size() * 2);
+            std::vector<uint16_t> y, uv;
+            ScalePlaneBilinear<uint16_t>(in.data(), input.width, 1, offX, offY, rectW, rectH, ratioX, ratioY, output.width,
+                                         output.height, y);
+            ScalePlaneBilinear<uint16_t>(in.data() + lumaSamples, input.width, 2, offX / 2, offY / 2, (rectW + 1) / 2,
+                                         (rectH + 1) / 2, ratioX, ratioY, (output.width + 1) / 2, (output.height + 1) / 2, uv);
+            scaled.resize((y.size() + uv.size()) * 2);
+            memcpy(scaled.data(), y.data(), y.size() * 2);
+            memcpy(scaled.data() + y.size() * 2, uv.data(), uv.size() * 2);
+            return true;
+        }
+        default:
+            return false;
+    }
+}
+
 std::vector<uint8_t> FilterTestApp::generateReferenceOutput(const TestCaseConfig& config,
                                                             const std::vector<uint8_t>& inputData) {
     std::vector<uint8_t> referenceData;
     
     if (config.inputs.empty() || config.outputs.empty()) {
         return referenceData;
+    }
+
+    // FLAG_INPUT_SCALE: the unscaled conversion of the input the CPU scaled as the filter samples it.
+    // YCBCR2RGBA has no such model: it samples chroma at each pixel, where the unscaled reference
+    // replicates it.
+    if ((config.filterFlags & VulkanFilterYuvCompute::FLAG_INPUT_SCALE) != 0) {
+        std::vector<uint8_t> scaledInput;
+        if ((config.filterType == VulkanFilterYuvCompute::YCBCR2RGBA) || !ScaleReferenceInput(config, inputData, scaledInput)) {
+            return referenceData;
+        }
+        TestCaseConfig unscaled = config;
+        unscaled.filterFlags &= ~static_cast<uint32_t>(VulkanFilterYuvCompute::FLAG_INPUT_SCALE);
+        unscaled.inputs[0].width = config.outputs[0].width;
+        unscaled.inputs[0].height = config.outputs[0].height;
+        unscaled.inputs[0].codedWidth = 0;
+        unscaled.inputs[0].codedHeight = 0;
+        unscaled.inputs[0].codedOffsetX = 0;
+        unscaled.inputs[0].codedOffsetY = 0;
+        return generateReferenceOutput(unscaled, scaledInput);
     }
     
     const TestIOSlot& input = config.inputs[0];

@@ -18,6 +18,8 @@
 #ifndef _VULKANFILTERYUVCOMPUTE_H_
 #define _VULKANFILTERYUVCOMPUTE_H_
 
+#include <cstddef>
+
 #include "VkCodecUtils/Helpers.h"
 #include "VkCodecUtils/VulkanCommandBuffersSet.h"
 #include "VkCodecUtils/VulkanSemaphoreSet.h"
@@ -423,6 +425,11 @@ struct FilterExecutionDesc {
     
     /// Destination image layer (for array images)
     uint32_t dstLayer{0};
+
+    /// FLAG_INPUT_SCALE: the rectangle of inputs[0] to scale to outputs[0] (the input resource
+    /// info's codedOffset and codedExtent). An empty extent is the whole input. Read only by a
+    /// filter created with the flag.
+    VkRect2D sourceRegion{};
     
     // =========================================================================
     // Optional external synchronization (timeline semaphores)
@@ -822,6 +829,26 @@ public:
          */
         FLAG_ENABLE_CBCR_SUBSAMPLING            = (1 << 11),
 
+        /**
+         * @brief Scale and crop the input: the output's coded extent from a rectangle of the input
+         *
+         * The input resource info names the source rectangle: its codedOffset (even, for a 4:2:0
+         * input) and codedExtent. The output's codedExtent is the size the rectangle is scaled to,
+         * written from the output's origin. Every output sample is the bilinear interpolation of
+         * the four input samples around its centre, each plane on its own grid (4:2:0 chroma sited
+         * at the centre of its 2x2 luma block); reads outside the rectangle take its edge. A copy
+         * of equal sizes reads every input sample exactly, so it equals the conversion without the
+         * flag.
+         *
+         * Supported for image input and output: YCBCRCOPY from a 4:2:0 2- or 3-plane input to a
+         * 4:2:0 multi-planar output, YCBCR2RGBA from a 4:2:0 2- or 3-plane input, and RGBA2YCBCR.
+         * It excludes FLAG_INPUT_BUFFER, FLAG_OUTPUT_BUFFER and the subsampled outputs; Init()
+         * fails with VK_ERROR_FORMAT_NOT_SUPPORTED otherwise. The push constants then carry the
+         * rectangle's offset (PushConstants::srcOffsetX, srcOffsetY); without the flag the
+         * generated shaders and push constants do not change.
+         */
+        FLAG_INPUT_SCALE                        = (1 << 12),
+
         // Transfer operation flags
         FLAG_PRE_TRANSFER_ENABLED               = (1 << 8),  ///< Enable pre-transfer stage
         FLAG_POST_TRANSFER_ENABLED              = (1 << 9),  ///< Enable post-transfer stage
@@ -953,6 +980,7 @@ public:
         , m_outputImageArray((filterFlags & FLAG_OUTPUT_IMAGE_ARRAY) != 0)
         , m_enableYSubsampling((filterFlags & FLAG_ENABLE_Y_SUBSAMPLING) != 0)
         , m_enableCbCrSubsampling((filterFlags & FLAG_ENABLE_CBCR_SUBSAMPLING) != 0)
+        , m_inputScale((filterFlags & FLAG_INPUT_SCALE) != 0)
         , m_skipCompute((filterFlags & FLAG_SKIP_COMPUTE) != 0 ||
                         filterType == XFER_IMAGE_TO_BUFFER ||
                         filterType == XFER_BUFFER_TO_IMAGE ||
@@ -1497,6 +1525,7 @@ protected:
     uint32_t                                 m_outputImageArray : 1;   // FLAG_OUTPUT_IMAGE_ARRAY
     uint32_t                                 m_enableYSubsampling : 1; // Enable 2x2 Y subsampling output
     uint32_t                                 m_enableCbCrSubsampling : 1; // FLAG_ENABLE_CBCR_SUBSAMPLING
+    uint32_t                                 m_inputScale : 1;         // FLAG_INPUT_SCALE
     uint32_t                                 m_skipCompute : 1;        // Skip compute (transfer-only mode)
 
     struct PushConstants {
@@ -1525,7 +1554,16 @@ protected:
         uint32_t subsampledLayer;  // subsampled Y'CbCr picture: image layer
         uint32_t subsampledWidth;  // subsampled Y'CbCr picture: luma extent written
         uint32_t subsampledHeight;
+        // FLAG_INPUT_SCALE only: the source rectangle's offset in the input, in luma samples. A
+        // filter without the flag declares and pushes the members above only.
+        uint32_t srcOffsetX;
+        uint32_t srcOffsetY;
     };
+    // The bytes of PushConstants a filter declares and pushes.
+    static constexpr uint32_t PushConstantsSize(bool inputScale) {
+        return inputScale ? static_cast<uint32_t>(sizeof(PushConstants))
+                          : static_cast<uint32_t>(offsetof(PushConstants, srcOffsetX));
+    }
 };
 
 #endif /* _VULKANFILTERYUVCOMPUTE_H_ */

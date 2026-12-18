@@ -121,6 +121,10 @@ struct TestIOSlot {
     /// 0 means the whole image. Read by the subsampled-output cases.
     uint32_t        codedWidth{0};
     uint32_t        codedHeight{0};
+    /// FLAG_INPUT_SCALE cases, input slot: the source rectangle's offset in the image (even for
+    /// 4:2:0); its size is codedWidth x codedHeight.
+    uint32_t        codedOffsetX{0};
+    uint32_t        codedOffsetY{0};
     uint32_t codedW() const { return codedWidth  ? codedWidth  : width;  }
     uint32_t codedH() const { return codedHeight ? codedHeight : height; }
     
