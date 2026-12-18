@@ -53,7 +53,7 @@ VkVideoDecodeDevice::VkVideoDecodeDevice(const VulkanDeviceContext* vkDevCtx) : 
 }
 
 VkResult VkVideoDecodeDevice::Create(const VulkanDeviceContext* vkDevCtx, VkSharedBaseObj<VkVideoDecodeDevice>& device) {
-    if ((vkDevCtx == nullptr) || (vkDevCtx->getDevice() == VK_NULL_HANDLE)) {
+    if ((vkDevCtx == nullptr) || (vkDevCtx->getPhysicalDevice() == VK_NULL_HANDLE)) {
         return VK_ERROR_INITIALIZATION_FAILED;
     }
     device.reset(new VkVideoDecodeDevice(vkDevCtx));

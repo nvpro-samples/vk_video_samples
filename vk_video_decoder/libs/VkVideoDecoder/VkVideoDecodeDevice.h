@@ -77,6 +77,9 @@ struct DecodeSurface : SurfaceAccessRecord {
 // The device hands its contexts a reference to itself, so it is always owned by a VkSharedBaseObj.
 class VkVideoDecodeDevice : public IDecodeDevice, public std::enable_shared_from_this<VkVideoDecodeDevice> {
    public:
+    // Needs vkDevCtx's physical device: the capability, format and surface usage queries use only that.
+    // Surfaces, timelines, contexts and the access calls need its VkDevice, which the caller creates
+    // before them (the VA driver creates it after Chromium's GPU sandbox starts).
     static VkResult Create(const VulkanDeviceContext* vkDevCtx, VkSharedBaseObj<VkVideoDecodeDevice>& device);
 
     const VulkanDeviceContext* GetDeviceContext() const override { return m_vkDevCtx; }

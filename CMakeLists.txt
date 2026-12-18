@@ -61,6 +61,17 @@ option(USE_CCACHE "Use ccache" OFF)
 option(BUILD_LOADER "Build loader" ON)
 option(BUILD_TESTS "Build tests" ON)
 option(BUILD_DEMOS "Build demos" ON)
+# vulkan_drv_video.so, the VA-API driver on Vulkan Video (Linux). Off by default while it grows.
+option(BUILD_VAAPI_DRIVER "Build the VA-API driver vulkan_drv_video" OFF)
+# VA-API code builds only with BUILD_VAAPI_DRIVER on Linux: vk_video_vaapi/, and any VA-API code in
+# the shared libraries, which sits under #if VA_API_SUPPORT. The definition is global and comes
+# before every target, so the shared libraries see it too; without the option nothing defines it.
+if(BUILD_VAAPI_DRIVER AND UNIX AND NOT APPLE AND NOT DEFINED DEQP_TARGET)
+    set(VAAPI_DRIVER_ENABLED ON)
+    add_compile_definitions(VA_API_SUPPORT=1)
+else()
+    set(VAAPI_DRIVER_ENABLED OFF)
+endif()
 # The encoder gpu tests skip (exit 77) only when a device probe that asks the
 # Vulkan loader, not the library, finds no device that encodes their codec
 # (vk_video_encoder/test/common/encode_device_probe.h). On a host that has the
@@ -833,3 +844,8 @@ if(BUILD_TESTS AND NOT DEFINED DEQP_TARGET)
     endif()
 endif()
 ############ VK_FILTER_TEST ######################################
+
+############ VULKAN_DRV_VIDEO - the VA-API driver ######################################
+if(VAAPI_DRIVER_ENABLED)
+    add_subdirectory(vk_video_vaapi)
+endif()
