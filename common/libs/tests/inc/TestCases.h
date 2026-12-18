@@ -86,6 +86,11 @@ TestCaseConfig TC015_P210_to_RGBA();        // 10-bit 4:2:2 2-plane
 TestCaseConfig TC016_YUV444_to_RGBA();      // 8-bit 4:4:4 3-plane
 TestCaseConfig TC017_Y410_to_RGBA();        // 10-bit 4:4:4 packed
 
+// Limited range
+TestCaseConfig TC018_NV12_to_RGBA_LimitedRange();   // 8-bit 4:2:0 2-plane, BT.709
+TestCaseConfig TC018b_P010_to_RGBA_LimitedRange();  // 10-bit 4:2:0 2-plane, BT.601
+TestCaseConfig TC018c_I420_to_RGBA_LimitedRange();  // 8-bit 4:2:0 3-plane, BT.2020
+
 // =============================================================================
 // Color Primaries Tests (BT.601, BT.709, BT.2020)
 // =============================================================================

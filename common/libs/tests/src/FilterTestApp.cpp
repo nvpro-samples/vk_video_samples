@@ -2162,21 +2162,33 @@ std::vector<uint8_t> FilterTestApp::generateReferenceOutput(const TestCaseConfig
                         // semi-planar or Y410. The shader fetches chroma with imageLoad at
                         // srcPos/ratio -- nearest neighbour, no filtering -- so the reference
                         // replicates chroma the same way via the canonical frame, which uses
-                        // the same x/subX, y/subY indexing.
-                        if (range != ColorRange::Full) {
-                            break;   // limited range not modelled; stays honestly unvalidated
-                        }
+                        // the same x/subX, y/subY indexing. A limited range sample is taken back to
+                        // its code at the format's bit depth: Y from 16, Cb and Cr from 128, scaled
+                        // to the 8-bit ranges 219 and 224 at that depth.
                         CanonicalFrame frame;
                         if (!unpackToCanonical(inputData, input.format,
                                                input.width, input.height, frame)) {
                             break;
                         }
                         referenceData.resize((size_t)input.width * input.height * 4);
+                        const uint32_t bits = (input.format == TestFormat::P012 || input.format == TestFormat::P212) ? 12
+                                              : (formatIs16BitSamples(input.format) || input.format == TestFormat::Y410) ? 10
+                                                                                                                          : 8;
+                        // The filter reads a 16-bit container as UNORM16: a 10-bit code v at the top of
+                        // it reads as about v / (2^10 - 1).
+                        const float codeMax = (float)((1u << bits) - 1);
+                        const float step = (float)(1u << (bits - 8));
                         for (size_t i = 0; i < (size_t)input.width * input.height; i++) {
                             YCbCrPixel ycbcr;
-                            ycbcr.y  = frame.plane[0][i];
-                            ycbcr.cb = frame.plane[1][i] - 0.5f;
-                            ycbcr.cr = frame.plane[2][i] - 0.5f;
+                            if (range == ColorRange::Full) {
+                                ycbcr.y  = frame.plane[0][i];
+                                ycbcr.cb = frame.plane[1][i] - 0.5f;
+                                ycbcr.cr = frame.plane[2][i] - 0.5f;
+                            } else {
+                                ycbcr.y  = (frame.plane[0][i] * codeMax - 16.0f * step) / (219.0f * step);
+                                ycbcr.cb = (frame.plane[1][i] * codeMax - 128.0f * step) / (224.0f * step);
+                                ycbcr.cr = (frame.plane[2][i] * codeMax - 128.0f * step) / (224.0f * step);
+                            }
                             const RGBPixel rgb = ycbcrToRgb(ycbcr, primaries);
                             referenceData[i * 4 + 0] = (uint8_t)(rgb.r * 255.0f + 0.5f);
                             referenceData[i * 4 + 1] = (uint8_t)(rgb.g * 255.0f + 0.5f);
