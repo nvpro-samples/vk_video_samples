@@ -58,7 +58,7 @@ _HEADER = re.compile(
 
 _ALLOWLIST_FILE_KEYS = frozenset({"version", "description", "encode"})
 _ALLOWLIST_ENTRY_KEYS = frozenset({
-    "vuid", "reason", "codecs", "message", "min_layer_version",
+    "vuid", "reason", "codecs", "drivers", "message", "min_layer_version",
     "max_layer_version", "bug_url"})
 
 
@@ -221,11 +221,12 @@ def parse_layer_log(text: str) -> List[LayerMessage]:
 
 
 @dataclass(frozen=True)
-class AllowedMessage:
+class AllowedMessage:  # pylint: disable=too-many-instance-attributes
     """An error of the layer an encode may report and still pass."""
     vuid: str
     reason: str
     codecs: Tuple[str, ...] = ()
+    drivers: Tuple[str, ...] = ()
     message: Optional[str] = None
     min_layer_version: Optional[Version] = None
     max_layer_version: Optional[Version] = None
@@ -248,21 +249,29 @@ class AllowedMessage:
         if not isinstance(codecs, list):
             raise ValueError(
                 f"allowlist entry {data['vuid']!r}: codecs is not a list")
+        drivers = data.get("drivers") or []
+        if not isinstance(drivers, list):
+            raise ValueError(
+                f"allowlist entry {data['vuid']!r}: drivers is not a list")
 
         def version(key):
             return parse_version(data[key]) if data.get(key) is not None else None
 
         return cls(vuid=data["vuid"], reason=data["reason"], codecs=tuple(codecs),
-                   message=data.get("message"),
+                   drivers=tuple(drivers), message=data.get("message"),
                    min_layer_version=version("min_layer_version"),
                    max_layer_version=version("max_layer_version"),
                    bug_url=data.get("bug_url"))
 
-    def allows(self, message: LayerMessage, codec: str, layer_version: Version) -> bool:
+    def allows(self, message: LayerMessage, codec: str, layer_version: Version,
+               driver: Optional[str] = None) -> bool:
         """Whether the entry covers a message of an encode of codec, reported
-        by the layer of layer_version."""
+        by the layer of layer_version, on driver (the framework's driver
+        name). An entry that names drivers covers no message whose driver is
+        unknown."""
         return (fnmatch.fnmatchcase(message.vuid, self.vuid)
                 and (not self.codecs or codec in self.codecs)
+                and (not self.drivers or driver in self.drivers)
                 and (self.message is None or self.message in message.text)
                 and (self.min_layer_version is None
                      or layer_version >= self.min_layer_version)
@@ -340,7 +349,8 @@ class LayerReport:
 
 
 def check_layer_log(log_file: Path, manifest: LayerManifest, codec: str,
-                    allowlist: List[AllowedMessage]) -> LayerReport:
+                    allowlist: List[AllowedMessage],
+                    driver: Optional[str] = None) -> LayerReport:
     """Sort the messages of an encode's layer log."""
     report = LayerReport(manifest, log_file, loaded=log_file.is_file())
     if not report.loaded:
@@ -349,7 +359,7 @@ def check_layer_log(log_file: Path, manifest: LayerManifest, codec: str,
     for message in parse_layer_log(text):
         if message.severity != "Error":
             counts = report.warnings
-        elif any(entry.allows(message, codec, manifest.api_version)
+        elif any(entry.allows(message, codec, manifest.api_version, driver)
                  for entry in allowlist):
             counts = report.allowed
         else:

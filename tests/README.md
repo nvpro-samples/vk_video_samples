@@ -289,12 +289,29 @@ of each decoded picture against the source picture it codes, plane by plane:
 | `min_mean_psnr` | Lowest mean PSNR of each plane over the pictures, in dB; 30 when not given |
 | `min_picture_psnr` | Lowest PSNR of each plane of the worst picture, in dB; not checked when not given |
 | `exact_extent` | The picture's extent must equal the window: a larger coded extent must be cropped in the stream (H.264 frame cropping, H.265 conformance window, AV1 render size, which the check reads from the frame header) |
+| `per_driver` | Thresholds for one driver, by the name the framework detects (`nvidia`, `radv`, `anv`, ...): an object with `min_mean_psnr` and/or `min_picture_psnr`, which replace the sample's own on that driver |
 
 The thresholds in `encode_samples.json` are calibrated on known-good builds on NVIDIA RTX 3080 Ti,
 RTX 4080 and RTX 5080 GPUs, over repeated runs: `min_mean_psnr` is the lowest mean of any plane
 minus 0.5 dB, and `min_picture_psnr` the lowest worst picture of any plane minus 2 dB, both rounded
 down to 0.1 dB. The margins cover the run-to-run variation of rate-controlled encodes. Recalibrate a
 sample when its command line or source changes.
+
+Another driver's encoder makes other rate control and mode decisions, so its quality differs from
+NVENC's at the same settings. A sample whose stream is valid and close to the source on such a
+driver, but below the NVIDIA thresholds, gets a `per_driver` entry calibrated the same way on that
+driver: measured mean minus 0.5 dB, measured worst picture minus 2 dB, rounded down to 0.1 dB, for
+the thresholds the driver misses only. For example:
+
+```json
+"quality_check": {
+  "min_mean_psnr": 44.5,
+  "min_picture_psnr": 40.8,
+  "per_driver": {"radv": {"min_mean_psnr": 44.1, "min_picture_psnr": 37.8}}
+}
+```
+
+The `radv` entries are calibrated on a Radeon 610M (VCN 3) with Mesa 26.2.4.
 
 The result line prints the means and the worst picture, and the JSON results carry them under
 `quality`. The check needs ffmpeg and ffprobe on `PATH`, and is faster with numpy. A sample can turn
@@ -332,6 +349,7 @@ valid encode:
 | `vuid` | Yes | The error's VUID, or a pattern of it with `*` and `?` |
 | `reason` | Yes | Why the encode is valid usage, or why the layer reports it |
 | `codecs` | No | The codecs whose encodes it applies to; all when not given |
+| `drivers` | No | The drivers it applies to, by the name the framework detects (`radv`, `anv`, `nvidia`, ...); all when not given, none when the driver is not known |
 | `min_layer_version` | No | The oldest layer that reports it, as the `api_version` of the layer's manifest |
 | `max_layer_version` | No | The newest layer that reports it; give it when a later layer is fixed |
 | `message` | No | Text the message must contain, to name one structure or one case of a VUID |

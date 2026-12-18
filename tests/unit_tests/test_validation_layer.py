@@ -39,6 +39,7 @@ from tests.libs.video_test_validation_layer import (
     DEFAULT_ALLOWLIST,
     LAYER_NAME,
     AllowedMessage,
+    LayerMessage,
     LayerManifest,
     check_layer_log,
     find_validation_layer,
@@ -284,12 +285,37 @@ class TestAllowlist:
             "vuid": "VUID-vkCmdDraw-None-09600", "reason": "r", "message": "DECODE_DPB"})
         assert not other_text.allows(draw, "h264", (1, 4, 357))
 
+    def test_entry_narrows_to_drivers(self):
+        """An entry that names drivers covers their messages alone, and none
+        when the driver is not known."""
+        draw = parse_layer_log(CURRENT_LOG)[0]
+        entry = AllowedMessage.from_dict({
+            "vuid": "VUID-vkCmdDraw-*", "reason": "r", "drivers": ["radv", "anv"]})
+        assert entry.allows(draw, "h264", (1, 4, 357), "radv")
+        assert entry.allows(draw, "h264", (1, 4, 357), "anv")
+        assert not entry.allows(draw, "h264", (1, 4, 357), "nvidia")
+        assert not entry.allows(draw, "h264", (1, 4, 357))
+        every_driver = AllowedMessage.from_dict({"vuid": "VUID-vkCmdDraw-*", "reason": "r"})
+        assert every_driver.allows(draw, "h264", (1, 4, 357))
+        assert every_driver.allows(draw, "h264", (1, 4, 357), "nvidia")
+
+    def test_committed_allowlist_06811(self):
+        """The committed allowlist covers the layer's false 06811 on RADV and
+        ANV, and not on NVIDIA."""
+        entries = load_allowlist(DEFAULT_ALLOWLIST)
+        message = LayerMessage(severity="Error", vuid="VUID-VkImageCreateInfo-pNext-06811",
+                               text="vkCreateImage(): pCreateInfo specifies flags")
+        assert any(e.allows(message, "h264", (1, 4, 357), "radv") for e in entries)
+        assert any(e.allows(message, "h265", (1, 4, 357), "anv") for e in entries)
+        assert not any(e.allows(message, "h264", (1, 4, 357), "nvidia") for e in entries)
+
     @pytest.mark.parametrize("entry", [
         {"vuid": "VUID-x", "reason": "r", "codec": ["av1"]},
         {"vuid": "VUID-x"},
         {"reason": "r"},
         {"vuid": "VUID-x", "reason": "r", "max_layer_version": "1.4"},
         {"vuid": "VUID-x", "reason": "r", "codecs": "av1"},
+        {"vuid": "VUID-x", "reason": "r", "drivers": "radv"},
         "VUID-x",
     ])
     def test_malformed_entry(self, entry):

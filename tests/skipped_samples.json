@@ -212,20 +212,6 @@
       "date_added": "2026-01-19"
     },
     {
-      "name": "h265_main10_profile",
-      "format": "vvs",
-      "drivers": [
-        "radv"
-      ],
-      "platforms": [
-        "all"
-      ],
-      "reproduction": "always",
-      "reason": "VulkanVideoCapabilities assert",
-      "bug_url": "",
-      "date_added": "2026-01-19"
-    },
-    {
       "name": "h265_ip_gop",
       "format": "vvs",
       "drivers": [

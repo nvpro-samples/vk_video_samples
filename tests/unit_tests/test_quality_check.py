@@ -242,6 +242,37 @@ def test_sample_quality_check_parsing():
         EncodeTestSample.from_dict({**base, "quality_check": {"min_psnr": 30}})
 
 
+def test_per_driver_thresholds():
+    """A driver's per_driver entry replaces the thresholds it names, on that driver alone"""
+    check = QualityCheck.from_dict({
+        "min_mean_psnr": 44.5, "min_picture_psnr": 40.8, "exact_extent": True,
+        "per_driver": {"radv": {"min_mean_psnr": 44.1, "min_picture_psnr": 37.8},
+                       "anv": {"min_picture_psnr": 39.0}}})
+    assert check.for_driver("radv") == QualityCheck(44.1, 37.8, True)
+    assert check.for_driver("anv") == QualityCheck(44.5, 39.0, True)
+    assert check.for_driver("nvidia") == QualityCheck(44.5, 40.8, True)
+    assert check.for_driver("all") == QualityCheck(44.5, 40.8, True)
+    assert check.for_driver(None) == QualityCheck(44.5, 40.8, True)
+    with pytest.raises(ValueError):
+        QualityCheck.from_dict({"per_driver": {"radv": {"min_psnr": 30}}})
+    with pytest.raises(ValueError):
+        QualityCheck.from_dict({"per_driver": {"radv": 30}})
+
+
+def test_per_driver_thresholds_reach_the_check(tmp_path):
+    """A stream is checked with the thresholds of the driver for_driver names"""
+    base = {"name": "h264_x", "codec": "h264", "width": WIDTH, "height": HEIGHT,
+            "source_url": "", "source_checksum": "", "source_filepath": "x.yuv",
+            "quality_check": {"min_mean_psnr": 99,
+                              "per_driver": {"radv": {"min_mean_psnr": 0}}}}
+    sample = EncodeTestSample.from_dict(base)
+    src = make_source(tmp_path / "src.yuv")
+    out = encode(src, tmp_path / "out.264")
+    fmt = SourceFormat(WIDTH, HEIGHT)
+    assert not check_quality(out, src, fmt, sample.quality_check.for_driver("nvidia")).passed
+    assert check_quality(out, src, fmt, sample.quality_check.for_driver("radv")).passed
+
+
 def test_report_reaches_the_json_export():
     """The JSON export carries a result's quality report, and no key without one"""
     base = {"name": "h264_x", "codec": "h264", "width": 352, "height": 288,
