@@ -135,6 +135,58 @@ int main() {
               VA_STATUS_ERROR_INVALID_IMAGE_FORMAT,
           "4: a pixel format whose value type is 255 is refused");
 
+#if VKVA_ENCODE_SYNC
+    // 5. The encode-sync attribute (va_vulkan.h) of an encode entry of the recorded RTX 5080: reported by
+    // vaGetConfigAttributes, taken by vaCreateConfig as any set of the reported bits, and reported by
+    // vaQueryConfigAttributes only for a configuration made with it. Decode entries do not report it.
+    const auto queried = [&](VAConfigID id, uint32_t* value) {
+        VAProfile profile = VAProfileNone;
+        VAEntrypoint entrypoint = VAEntrypointVLD;
+        std::vector<VAConfigAttrib> list(static_cast<size_t>(ctx.max_attributes));
+        int count = 0;
+        if (vtable.vaQueryConfigAttributes(&ctx, id, &profile, &entrypoint, list.data(), &count) != VA_STATUS_SUCCESS) {
+            return false;
+        }
+        *value = VA_ATTRIB_NOT_SUPPORTED;
+        for (int i = 0; i < count; i++) {
+            if (ClientEnum(list[i].type) == VKVA_CONFIG_ATTRIB_ENCODE_SYNC) {
+                *value = list[i].value;
+            }
+        }
+        return true;
+    };
+    for (VAEntrypoint entrypoint : {VAEntrypointEncSlice, VAEntrypointEncSliceLP}) {
+        const std::string name = (entrypoint == VAEntrypointEncSlice) ? "5: EncSlice: " : "5: EncSliceLP: ";
+        VAConfigAttrib encodeSync = {};
+        SetBits(&encodeSync.type, VKVA_CONFIG_ATTRIB_ENCODE_SYNC);
+        Check(vtable.vaGetConfigAttributes(&ctx, VAProfileH264Main, entrypoint, &encodeSync, 1) == VA_STATUS_SUCCESS,
+              name + "vaGetConfigAttributes of the encode-sync attribute");
+        Check(encodeSync.value == VKVA_ENCODE_SYNC_ANY_THREAD, name + "the encode entry reports ANY_THREAD");
+        uint32_t value = 0;
+        config = VA_INVALID_ID;
+        Check(vtable.vaCreateConfig(&ctx, VAProfileH264Main, entrypoint, nullptr, 0, &config) == VA_STATUS_SUCCESS,
+              name + "a configuration without the attribute");
+        Check(queried(config, &value) && (value == VA_ATTRIB_NOT_SUPPORTED), name + "is not reported when not set");
+        vtable.vaDestroyConfig(&ctx, config);
+        for (uint32_t bits : {VKVA_ENCODE_SYNC_ANY_THREAD, 0u}) {
+            encodeSync.value = bits;
+            config = VA_INVALID_ID;
+            Check(vtable.vaCreateConfig(&ctx, VAProfileH264Main, entrypoint, &encodeSync, 1, &config) == VA_STATUS_SUCCESS,
+                  name + "a configuration with the reported bits or none");
+            Check(queried(config, &value) && (value == bits), name + "is reported as the client set it");
+            vtable.vaDestroyConfig(&ctx, config);
+        }
+        encodeSync.value = VKVA_ENCODE_SYNC_ANY_THREAD | 0x2u;
+        config = VA_INVALID_ID;
+        Check(vtable.vaCreateConfig(&ctx, VAProfileH264Main, entrypoint, &encodeSync, 1, &config) == VA_STATUS_ERROR_INVALID_VALUE,
+              name + "a bit the entry does not report is refused");
+    }
+    VAConfigAttrib decodeEncodeSync = {};
+    SetBits(&decodeEncodeSync.type, VKVA_CONFIG_ATTRIB_ENCODE_SYNC);
+    Check((vtable.vaGetConfigAttributes(&ctx, VAProfileH264Main, VAEntrypointVLD, &decodeEncodeSync, 1) == VA_STATUS_SUCCESS) &&
+              (decodeEncodeSync.value == VA_ATTRIB_NOT_SUPPORTED),
+          "5: a decode entry does not report the encode-sync attribute");
+#else
     // 5. A driver built without the encode-sync attribute (VKVA_ENCODE_SYNC off) does not know its type: no
     // entry reports it, and an encode configuration that sets it is refused.
     for (VAEntrypoint entrypoint : {VAEntrypointEncSlice, VAEntrypointEncSliceLP, VAEntrypointVLD}) {
@@ -151,6 +203,7 @@ int main() {
         Check(vtable.vaCreateConfig(&ctx, VAProfileH264Main, entrypoint, &encodeSync, 1, &config) == VA_STATUS_ERROR_INVALID_VALUE,
               name + "a configuration that sets the encode-sync attribute is refused");
     }
+#endif
 
     vtable.vaTerminate(&ctx);
     if (g_failures) {

@@ -46,11 +46,23 @@ so any other exported symbol could interpose on the application's.
 
 ## Completion of a decode into a shared surface
 
-A surface is shared when its dma-buf may be read with no VA call in between: imported (`DRM_PRIME`, `DRM_PRIME_2`)
-or exported (`vaExportSurfaceHandle`). A decode into a shared surface completes before `vaEndPicture` returns, so a
-client that reads the dma-buf with no other synchronization reads the finished picture: NVIDIA's GL and Vulkan
-drivers do not wait for a dma-buf's implicit fences. A decode into any other surface returns from `vaEndPicture`
-after its submit; the client reads it through the driver (`vaSyncSurface`, `vaGetImage`, an encode), which waits for it.
+`include/va_vulkan.h` is for clients that know the driver. A surface is shared when its dma-buf may be read with
+no VA call in between: imported (`DRM_PRIME`, `DRM_PRIME_2`) or exported (`vaExportSurfaceHandle`). The
+private configuration attribute `VKVA_CONFIG_ATTRIB_SHARED_SURFACE_SYNC` says how a decode into one completes:
+
+| Mode | `vaEndPicture` | The reader |
+|---|---|---|
+| `END_PICTURE` (the default) | waits for the decode | reads at once: needed by clients that read the dma-buf with no other synchronization (Chromium), since NVIDIA's GL and Vulkan drivers do not wait for a dma-buf's implicit fences |
+| `CLIENT` | returns after the submit | calls `vaSyncSurface` first, on a thread of its own if it wants the decoding thread free |
+| `DMABUF_FENCE` | returns after the submit, having added the decode's completion to the dma-buf as its write fence (`DMA_BUF_IOCTL_IMPORT_SYNC_FILE`) | waits for the dma-buf's fences, implicitly or by exporting them (`DMA_BUF_IOCTL_EXPORT_SYNC_FILE`) and waiting on the GPU |
+
+`vaGetConfigAttributes` of a decode entry point reports the supported modes as a bit field: always `END_PICTURE` and
+`CLIENT`, and `DMABUF_FENCE` where the device exports sync files from binary semaphores and the kernel (Linux 6.0)
+imports them into dma-bufs. `vaCreateConfig` takes one of them; another driver refuses the attribute, so a client
+queries first. A fence the driver cannot add makes that decode complete before `vaEndPicture` returns.
+
+The CMake option `VKVA_SHARED_SURFACE_SYNC` (on by default) builds the attribute in. With it off the driver neither
+reports nor takes the attribute, and every decode into a shared surface completes before `vaEndPicture` returns.
 
 ## Decoding with the driver
 

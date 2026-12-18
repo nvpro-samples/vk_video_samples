@@ -129,6 +129,9 @@ class VkVaDevice {
     // (va_vulkan.h). An empty submission on the decode queue waits for after's entries and signals a binary
     // semaphore; the semaphore's sync file goes to the
     // dma-buf (DMA_BUF_IOCTL_IMPORT_SYNC_FILE). No host wait. Serialized.
+#if VKVA_SHARED_SURFACE_SYNC
+    VkResult AddDmaBufFence(const vk::video::dec::SurfaceAccess& after, int dmabufFd);
+#endif
 
     // The queue family RunCommands records and submits on.
     uint32_t CommandFamily() const { return m_commandFamily; }

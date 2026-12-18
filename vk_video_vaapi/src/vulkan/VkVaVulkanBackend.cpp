@@ -620,6 +620,10 @@ VAStatus VkVaVulkanBackend::CreateSurface(VkVaSurface& surface, const VkVaSurfac
                 info.planeCount++;
             }
         }
+#if VKVA_SHARED_SURFACE_SYNC
+        // A descriptor of the dma-buf of the driver's own: the client keeps and closes its descriptor.
+        state->dmabufFd = dup(prime->objects[0].fd);
+#endif
         // An encode input as a created surface is: encode usage, shared with the encode queue family. Every
         // imported surface is shared with the family of the copies when that is not the decode family.
         state->encodeInput =
@@ -1228,6 +1232,18 @@ VAStatus VkVaVulkanBackend::EndPicture(VkVaContext& context, const VkVaPicture& 
     // cannot be added makes the decode complete before vaEndPicture returns.
     VulkanSurface* targetState = StateOf(*target);
     uint32_t sharedSync = context.config->sharedSurfaceSync;
+#if VKVA_SHARED_SURFACE_SYNC
+    if (targetState->shared && (sharedSync == VKVA_SHARED_SURFACE_SYNC_DMABUF_FENCE)) {
+        vk::video::dec::SurfaceAccess access;
+        if ((targetState->dmabufFd < 0) ||
+            (m_device->decodeDevice->GetSurfaceAccess(targetId, vk::video::dec::SurfaceAccessKind::Read, &access) != VK_SUCCESS) ||
+            (m_device->AddDmaBufFence(access, targetState->dmabufFd) != VK_SUCCESS)) {
+            driver->Log(VkVaLogLevel::Warning, "picture %llu: no dma-buf fence for surface %#x; vaEndPicture waits\n",
+                        static_cast<unsigned long long>(context.pictureCount), picture.target);
+            sharedSync = VKVA_SHARED_SURFACE_SYNC_END_PICTURE;
+        }
+    }
+#endif
     if ((m_completion == Completion::EveryDecode) || ((m_completion == Completion::SharedSurfaces) && targetState->shared &&
                                                       (sharedSync == VKVA_SHARED_SURFACE_SYNC_END_PICTURE))) {
         const VkResult waited = m_device->decodeDevice->WaitSurface(targetId, 10ull * 1000 * 1000 * 1000);
@@ -1330,6 +1346,12 @@ VAStatus VkVaVulkanBackend::ExportSurface(VASurfaceID, VkVaSurface& surface, uin
     // FFmpeg do).
     VulkanSurface* exportedState = StateOf(surface);
     std::lock_guard<std::mutex> lock(exportedState->mutex);
+#if VKVA_SHARED_SURFACE_SYNC
+    if (exportedState->dmabufFd < 0) {
+        // The client owns and closes the descriptor it gets; the driver keeps one of its own.
+        exportedState->dmabufFd = dup(exported.fd);
+    }
+#endif
     exportedState->shared = true;
     if (exported.planeCount < 2) {
         return VA_STATUS_ERROR_OPERATION_FAILED;
