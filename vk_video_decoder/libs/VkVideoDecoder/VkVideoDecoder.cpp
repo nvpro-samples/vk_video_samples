@@ -1632,7 +1632,7 @@ VkResult VkVideoDecoder::SubmitPicture(const vk::video::dec::DecodePacket& packe
         m_videoFrameBuffer->SetPicNumInDecodeOrder(currPicIdx, picNumInDecodeOrder);
     }
 
-    NvVkDecodeFrameDataSlot frameDataSlot;
+    NvVkDecodeFrameDataSlot frameDataSlot{};
     int32_t retPicIdx = GetCurrentFrameData((uint32_t)currPicIdx, frameDataSlot);
     assert(retPicIdx == currPicIdx);
 
