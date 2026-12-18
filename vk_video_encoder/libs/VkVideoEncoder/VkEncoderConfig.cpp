@@ -290,6 +290,9 @@ static void printHelp(VkVideoCodecOperationFlagBitsKHR codec)
                                         Queries modifiers with VIDEO_ENCODE_SRC usage, skips LINEAR (mod=0x0).\n\
                                         -1 = disabled (default OPTIMAL), 0..N = pick by index.\n\
     --enableDebugEncoderInputDisplay  none    : Testing only - enable presenting to the display the frames input to the encoder\n\
+    --stopEncodeOnDisplayClose        none    : With the input display, closing its window or pressing Esc stops the\n\
+                                        encode: the frames already given to the encoder are finished, and the\n\
+                                        run exits with code 130. Without it the encode continues to the end.\n\
     --testOutOfOrderRecording                 : Testing only - enable testing for out-of-order-recording\n\
     --linearEncodeInput                       : Linear (VK_IMAGE_TILING_LINEAR) encode input images, which the\n\
                                         video format properties must report for VIDEO_ENCODE_SRC\n\
@@ -967,6 +970,8 @@ int EncoderConfig::ParseArguments(int argc, const char *argv[])
             // Testing only - don't use this feature for production!
             LOG_WARN("%s should only be used for testing!\n", args[i].c_str());
             enableOutOfOrderRecording = true;
+        } else if (args[i] == "--stopEncodeOnDisplayClose") {
+            stopEncodeOnDisplayClose = true;
         } else if (args[i] == "--enableDebugEncoderInputDisplay") {
             LOG_WARN("%s Enabling the display for testing encoder input frames!\n", args[i].c_str());
             enableFramePresent = true;

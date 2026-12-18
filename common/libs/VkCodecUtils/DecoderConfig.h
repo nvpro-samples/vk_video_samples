@@ -81,7 +81,6 @@ struct DecoderConfig {
         enablePostProcessFilter = -1,
         enableStreamDemuxing = true;
         deviceId = (uint32_t)-1;
-        directMode = false;
         enableHwLoadBalancing = false;
         syncTestBitstreamCopy = false;
         syncTestGpuOnlyBitstream = false;
@@ -537,11 +536,6 @@ struct DecoderConfig {
                     noDeviceFallback = true;
                     return true;
                 }},
-            {"--direct", nullptr, 0, "Direct to display mode",
-                [this](const char **args, const ProgramArgs &a) {
-                    directMode = true;
-                    return true;
-                }},
             {"--yuv", nullptr, 0, "Output raw YUV data",
                 [this](const char **args, const ProgramArgs &a) {
                     outputy4m = false;
@@ -747,7 +741,6 @@ struct DecoderConfig {
     int64_t dumpTestStopReleaseDisplayOrder;
     int32_t enablePostProcessFilter;
     uint32_t enableStreamDemuxing : 1;
-    uint32_t directMode : 1;
     uint32_t vsync : 1;
     uint32_t validate : 1;
     uint32_t validateVerbose : 1;

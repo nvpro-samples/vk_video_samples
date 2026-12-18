@@ -1098,7 +1098,7 @@ public:
     uint32_t verboseFrameStruct : 1;
     uint32_t verboseMsg : 1;
     uint32_t enableFramePresent : 1;
-    uint32_t enableFrameDirectModePresent : 1;
+    uint32_t stopEncodeOnDisplayClose : 1;
     uint32_t enableHwLoadBalancing : 1;
     uint32_t noDeviceFallback : 1;
     uint32_t selectVideoWithComputeQueue : 1;
@@ -1309,7 +1309,7 @@ public:
     , verboseFrameStruct(false)
     , verboseMsg(false)
     , enableFramePresent(false)
-    , enableFrameDirectModePresent(false)
+    , stopEncodeOnDisplayClose(false)
     , enableHwLoadBalancing(false)
     , noDeviceFallback(false)
     , selectVideoWithComputeQueue(false)

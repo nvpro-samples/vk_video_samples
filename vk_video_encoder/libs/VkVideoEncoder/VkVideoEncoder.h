@@ -39,7 +39,6 @@
 #include "VkCodecUtils/VkThreadSafeQueue.h"
 #ifdef VIDEO_DISPLAY_QUEUE_SUPPORT
 #include "VkCodecUtils/VulkanVideoEncodeDisplayQueue.h"
-#include "VkShell/Shell.h"
 #endif // VIDEO_DISPLAY_QUEUE_SUPPORT
 #include "mio/mio.hpp"
 #ifdef NV_AQ_GPU_LIB_SUPPORTED
@@ -693,53 +692,68 @@ public:
         VkVideoCodecOperationFlagBitsKHR    m_codec;
     };
 #ifdef VIDEO_DISPLAY_QUEUE_SUPPORT
+    // The queue of input frames the application shows while encoding. The application owns the
+    // queue and the window that reads it; the encoder only adds frames and stops the queue when it
+    // is done.
+    //
+    // Each frame is ready for the window when its value on the display timeline is reached. The
+    // timeline belongs to the display alone: the window may wait on a value more than once, when it
+    // shows a frame again, or never, when the frame is dropped, without affecting the encode.
     class DisplayQueue {
 
     public:
         DisplayQueue()
-        : m_displayShell()
+        : m_vkDevCtx()
         , m_videoDispayQueue()
-        , m_runLoopThread() {}
+        , m_timeline(VK_NULL_HANDLE)
+        , m_timelineValue(0) {}
 
-        VkResult AttachDisplayQueue(VkSharedBaseObj<Shell>& displayShell,
-                                    VkSharedBaseObj<VulkanVideoDisplayQueue<VulkanEncoderInputFrame>>& videoDispayQueue,
-                                    bool runDisplayQueue = true)
+        VkResult AttachDisplayQueue(const VulkanDeviceContext* vkDevCtx,
+                                    VkSharedBaseObj<VulkanVideoDisplayQueue<VulkanEncoderInputFrame>>& videoDispayQueue)
         {
-            m_displayShell = displayShell;
-            m_videoDispayQueue = videoDispayQueue;
-
-            // Run the display queue if it is enabled
-            if (runDisplayQueue) {
-                Run();
+            VkSemaphoreTypeCreateInfo timelineCreateInfo{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+            timelineCreateInfo.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+            timelineCreateInfo.initialValue = 0;
+            VkSemaphoreCreateInfo createInfo{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+            createInfo.pNext = &timelineCreateInfo;
+            VkResult result = vkDevCtx->CreateSemaphore(*vkDevCtx, &createInfo, nullptr, &m_timeline);
+            if (result != VK_SUCCESS) {
+                return result;
             }
+            m_vkDevCtx = vkDevCtx;
+            m_timelineValue = 0;
+            m_videoDispayQueue = videoDispayQueue;
             return VK_SUCCESS;
         }
 
-        bool Run() {
-            if (m_displayShell) {
-                 // Create and detach the thread
-                m_runLoopThread = std::thread(&Shell::RunLoop, m_displayShell);
-             }
-            return true;
-        }
-
+        // Stops the queue: the window shows what is left. The timeline lives until Destroy().
         void Flush() {
 
             if (m_videoDispayQueue) {
                 m_videoDispayQueue->StopQueue();
-                m_displayShell->QuitLoop();
-                if (m_runLoopThread.joinable()) {
-                    // m_runLoopThread.join();
-                }
-                m_displayShell = nullptr;
                 m_videoDispayQueue = nullptr;
+            }
+        }
+
+        // The caller has made sure no queue still waits on the timeline: the window's loop has ended
+        // and waited for its device work.
+        void Destroy() {
+            Flush();
+            if (m_timeline != VK_NULL_HANDLE) {
+                m_vkDevCtx->DestroySemaphore(*m_vkDevCtx, m_timeline, nullptr);
+                m_timeline = VK_NULL_HANDLE;
             }
         }
 
         ~DisplayQueue()
         {
-            Flush();
+            Destroy();
         }
+
+        VkSemaphore GetTimeline() const { return m_timeline; }
+
+        // The value the next staged frame signals.
+        uint64_t NextTimelineValue() { return ++m_timelineValue; }
 
         int32_t EnqueueFrame(VulkanEncoderInputFrame* pFrame)
         {
@@ -748,13 +762,14 @@ public:
 
         bool IsValid()
         {
-            return ((m_displayShell != nullptr) && (m_videoDispayQueue != nullptr));
+            return (m_videoDispayQueue != nullptr);
         }
 
     private:
-        VkSharedBaseObj<Shell> m_displayShell;
+        const VulkanDeviceContext* m_vkDevCtx;
         VkSharedBaseObj<VulkanVideoDisplayQueue<VulkanEncoderInputFrame>> m_videoDispayQueue;
-        std::thread            m_runLoopThread;
+        VkSemaphore m_timeline;
+        uint64_t m_timelineValue;
     };
 #endif // VIDEO_DISPLAY_QUEUE_SUPPORT
 public:
@@ -833,10 +848,9 @@ public:
     }
 
 #ifdef VIDEO_DISPLAY_QUEUE_SUPPORT
-    VkResult AttachDisplayQueue(VkSharedBaseObj<Shell>& displayShell,
-                                VkSharedBaseObj<VulkanVideoDisplayQueue<VulkanEncoderInputFrame>>& videoDispayQueue)
+    VkResult AttachDisplayQueue(VkSharedBaseObj<VulkanVideoDisplayQueue<VulkanEncoderInputFrame>>& videoDispayQueue)
     {
-        return m_displayQueue.AttachDisplayQueue(displayShell, videoDispayQueue);
+        return m_displayQueue.AttachDisplayQueue(m_vkDevCtx, videoDispayQueue);
     }
 #endif // VIDEO_DISPLAY_QUEUE_SUPPORT
 

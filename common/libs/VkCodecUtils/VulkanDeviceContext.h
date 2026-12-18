@@ -26,7 +26,7 @@
 #include <vulkan_interfaces.h>
 #include "VkCodecUtils/Helpers.h"
 #include <VkCodecUtils/HelpersDispatchTable.h>
-#include "VkShell/VkWsiDisplay.h"
+#include "VkCodecUtils/PresentSupport.h"
 #include "VkCodecUtils/VulkanSemaphoreDump.h"
 
 class VulkanDeviceContext : public vk::VkInterfaceFunctions {
@@ -289,7 +289,7 @@ public:
     // first.
     void RetainLoaderHandle() { m_retainedLibHandle = true; }
 
-#if !defined(VK_USE_PLATFORM_WIN32_KHR)
+#if !defined(_WIN32)
     typedef void* VulkanLibraryHandleType;
 #else
     typedef HMODULE VulkanLibraryHandleType;
@@ -304,7 +304,7 @@ public:
                                      VkInstance vkInstance = VK_NULL_HANDLE,
                                      VkVideoCodecOperationFlagsKHR videoCodecs = VIDEO_CODEC_OPERATIONS_ALL,
                                      bool enableWsi = false,
-                                     bool enableWsiDirectMode = false,
+                                     bool enableWsiDirectMode = false,  // must be false: not supported
                                      bool enableValidation = false,
                                      bool enableVerboseValidation = false,
                                      bool enbaleVerboseDump = false,
@@ -354,7 +354,7 @@ public:
                                                                    /* VK_QUEUE_TRANSFER_BIT | */
                                                                    VK_QUEUE_VIDEO_DECODE_BIT_KHR |
                                                                    VK_QUEUE_VIDEO_ENCODE_BIT_KHR ),
-                                const VkWsiDisplay* pWsiDisplay = nullptr,
+                                const PresentSupport* pPresentSupport = nullptr,
                                 const VkQueueFlags requestVideoDecodeQueueMask = VK_QUEUE_VIDEO_DECODE_BIT_KHR |
                                                                                  VK_QUEUE_TRANSFER_BIT,
                                 const VkVideoCodecOperationFlagsKHR requestVideoDecodeQueueOperations =
