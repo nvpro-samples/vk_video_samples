@@ -13,6 +13,7 @@
       "headers": "../streams/h265-x265-bpyramid-cra-64x64.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/h265-x265-bpyramid-cra-64x64.trace",
+      "packet_golden": "../golden/packet/h265-x265-bpyramid-cra-64x64.trace",
       "adapter_known": []
     },
     {
@@ -23,6 +24,7 @@
       "headers": "../streams/h265-x265-idr-64x64.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/h265-x265-idr-64x64.trace",
+      "packet_golden": "../golden/packet/h265-x265-idr-64x64.trace",
       "adapter_known": []
     },
     {
@@ -33,6 +35,7 @@
       "headers": "../streams/h265-x265-main10-64x64.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/h265-x265-main10-64x64.trace",
+      "packet_golden": "../golden/packet/h265-x265-main10-64x64.trace",
       "adapter_known": []
     },
     {
@@ -43,6 +46,7 @@
       "headers": "../streams/h265-x265-hrd-scaling-slices-sublayers-64x64.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/h265-x265-hrd-scaling-slices-sublayers-64x64.trace",
+      "packet_golden": "../golden/packet/h265-x265-hrd-scaling-slices-sublayers-64x64.trace",
       "adapter_known": []
     },
     {
@@ -51,6 +55,7 @@
       "format": "bytestream",
       "mode": "adapter",
       "adapter_golden": "../golden/adapter/h265-crafted-long-term-missing.trace",
+      "packet_golden": "../golden/packet/h265-crafted-long-term-missing.trace",
       "adapter_known": []
     },
     {
@@ -59,6 +64,7 @@
       "decode_samples": "../../../../tests/decode_samples.json",
       "md5": "../golden/md5/h265-decode-samples.md5",
       "adapter_md5": "../golden/md5/adapter-h265-decode-samples.md5",
+      "packet_md5": "../golden/md5/packet-h265-decode-samples.md5",
       "adapter_known": []
     }
   ]
