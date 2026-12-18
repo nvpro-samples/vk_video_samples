@@ -113,6 +113,11 @@ void listTests() {
         std::cout << "  " << test.name << std::endl;
     }
 
+    std::cout << "\n=== SCALE TESTS ===" << std::endl;
+    for (const auto& test : TestCases::getScaleTests()) {
+        std::cout << "  " << test.name << std::endl;
+    }
+
     // No set runs these; --test runs one by name. Each line is the case and its defect.
     std::cout << "\n=== DISABLED TESTS ===" << std::endl;
     auto disabledTests = TestCases::getDisabledTests();
@@ -128,7 +133,7 @@ void listTests() {
 static std::vector<TestCaseConfig> getAllRunnableTests() {
     std::vector<TestCaseConfig> tests = TestCases::getAllStandardTests();
     for (auto getSet : {TestCases::getRegressionTests, TestCases::getProductionTests,
-                        TestCases::getBufferIOTests, TestCases::getTransferTests}) {
+                        TestCases::getBufferIOTests, TestCases::getTransferTests, TestCases::getScaleTests}) {
         auto set = getSet();
         tests.insert(tests.end(), set.begin(), set.end());
     }
