@@ -269,6 +269,8 @@ struct DecodeContextCreateInfo {
 
 class IDecodeDevice : public VkVideoRefCountBase {
    public:
+    // Needs vkDevCtx's physical device: GetCapabilities and GetSurfaceUsage query only that. Surfaces,
+    // timelines, contexts and the access calls need its VkDevice, which the caller creates before them.
     static VkResult Create(const VulkanDeviceContext* vkDevCtx, VkSharedBaseObj<IDecodeDevice>& device);
 
     virtual const VulkanDeviceContext* GetDeviceContext() const = 0;
