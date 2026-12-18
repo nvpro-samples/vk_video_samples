@@ -962,6 +962,100 @@ static void TestH265SpsSets(void) {
 /* A rewind of one picture: the picture never takes the slot of a reference its own RPS drops, which
  * takes one more slot, and the picture encoded again gets the same results. Refusals change
  * nothing. */
+/* A session that allows one active reference, as a device without B picture references reports: a
+ * sequence with a default list 1 is refused unless its GOP says it has no B pictures, and then needs
+ * one active reference. The GOP's B pictures and an unspecified structure need list 1. */
+static void TestNoBipredictiveGop(void) {
+    VvsDpbGopInfo gop;
+    memset(&gop, 0, sizeof(gop));
+    gop.gopStructure = VVS_DPB_GOP_STRUCTURE_IRREGULAR;
+    gop.gopFrameCount = 60;
+    VvsDpbSequenceRequirements requirements;
+
+    Stream h264;
+    InitStream(&h264, 2, STD_VIDEO_H264_POC_TYPE_0, 1, 1);
+    VvsDpbCreateInfo h264CreateInfo = PoolCreateInfo(&h264, VVS_DPB_MAX_SLOTS);
+    h264CreateInfo.maxActiveReferencePictures = 1;
+    VvsDpb dpb = VK_NULL_HANDLE;
+    CHECK(vvsDpbCreate(&h264CreateInfo, NULL, &dpb) == VK_SUCCESS);
+    VvsDpbH264SequenceInfo h264Info = {&h264.sps, &h264.pps, NULL};
+    CHECK(vvsDpbH264Sequence(dpb, &h264Info, &requirements) == VK_ERROR_INVALID_VIDEO_STD_PARAMETERS_KHR);
+    h264Info.pGopInfo = &gop;
+    CHECK(vvsDpbH264Sequence(dpb, &h264Info, &requirements) == VK_SUCCESS);
+    CHECK(requirements.maxActiveReferencePictures == 1);
+    gop.consecutiveBipredictiveFrameCount = 2;
+    CHECK(vvsDpbH264Sequence(dpb, &h264Info, &requirements) == VK_ERROR_INVALID_VIDEO_STD_PARAMETERS_KHR);
+    gop.consecutiveBipredictiveFrameCount = 0;
+    gop.gopStructure = VVS_DPB_GOP_STRUCTURE_UNSPECIFIED;
+    CHECK(vvsDpbH264Sequence(dpb, &h264Info, &requirements) == VK_ERROR_INVALID_VIDEO_STD_PARAMETERS_KHR);
+    gop.gopStructure = VVS_DPB_GOP_STRUCTURE_IRREGULAR;
+    Picture picture;
+    CHECK(vvsDpbH264Sequence(dpb, &h264Info, &requirements) == VK_SUCCESS);
+    CHECK(Encode(dpb, &picture, STD_VIDEO_H264_PICTURE_TYPE_IDR, 1, 0) == VK_SUCCESS);
+    CHECK(Encode(dpb, &picture, STD_VIDEO_H264_PICTURE_TYPE_P, 1, 2) == VK_SUCCESS);
+    CHECK(picture.result.slots.referenceSlotCount == 1);
+    vvsDpbDestroy(dpb, NULL);
+    /* Without a bound, a GOP with B pictures and one without GOP information keep the B picture's
+     * list 1 reference. */
+    h264CreateInfo.maxActiveReferencePictures = 0;
+    CHECK(vvsDpbCreate(&h264CreateInfo, NULL, &dpb) == VK_SUCCESS);
+    gop.consecutiveBipredictiveFrameCount = 2;
+    CHECK(vvsDpbH264Sequence(dpb, &h264Info, &requirements) == VK_SUCCESS);
+    CHECK(requirements.maxActiveReferencePictures == 2);
+    h264Info.pGopInfo = NULL;
+    CHECK(vvsDpbH264Sequence(dpb, &h264Info, &requirements) == VK_SUCCESS);
+    CHECK(requirements.maxActiveReferencePictures == 2);
+    h264Info.pGopInfo = &gop;
+    gop.consecutiveBipredictiveFrameCount = 0;
+    vvsDpbDestroy(dpb, NULL);
+
+    H265Stream h265;
+    InitH265Stream(&h265, 2, 1, 1);
+    VvsDpbCreateInfo createInfo;
+    memset(&createInfo, 0, sizeof(createInfo));
+    createInfo.apiVersion = VVS_DPB_API_VERSION;
+    createInfo.flags = VVS_DPB_CREATE_SETUP_EVERY_PICTURE_BIT;
+    createInfo.pVideoProfile = &h265.profile;
+    createInfo.slotPolicy = VVS_DPB_SLOT_POLICY_LOWEST_FREE;
+    createInfo.resources.mode = VVS_DPB_RESOURCE_MODE_POOL;
+    createInfo.resources.resourceCount = VVS_DPB_MAX_SLOTS;
+    createInfo.resources.pResources = h265.pool;
+    createInfo.maxActiveReferencePictures = 1;
+    CHECK(vvsDpbCreate(&createInfo, NULL, &dpb) == VK_SUCCESS);
+    VvsDpbH265SequenceInfo h265Info = {&h265.sps, &h265.pps, NULL};
+    CHECK(vvsDpbH265Sequence(dpb, &h265Info, &requirements) == VK_ERROR_INVALID_VIDEO_STD_PARAMETERS_KHR);
+    h265Info.pGopInfo = &gop;
+    CHECK(vvsDpbH265Sequence(dpb, &h265Info, &requirements) == VK_SUCCESS);
+    CHECK(requirements.maxActiveReferencePictures == 1);
+    CHECK(requirements.maxDpbSlots == 3);
+    gop.consecutiveBipredictiveFrameCount = 3;
+    CHECK(vvsDpbH265Sequence(dpb, &h265Info, &requirements) == VK_ERROR_INVALID_VIDEO_STD_PARAMETERS_KHR);
+    gop.consecutiveBipredictiveFrameCount = 0;
+    CHECK(vvsDpbH265Sequence(dpb, &h265Info, &requirements) == VK_SUCCESS);
+    vvsDpbDestroy(dpb, NULL);
+    /* Without a bound, a GOP with B pictures and one without GOP information keep it. */
+    createInfo.maxActiveReferencePictures = 0;
+    CHECK(vvsDpbCreate(&createInfo, NULL, &dpb) == VK_SUCCESS);
+    gop.consecutiveBipredictiveFrameCount = 3;
+    CHECK(vvsDpbH265Sequence(dpb, &h265Info, &requirements) == VK_SUCCESS);
+    CHECK(requirements.maxActiveReferencePictures == 2);
+    h265Info.pGopInfo = NULL;
+    CHECK(vvsDpbH265Sequence(dpb, &h265Info, &requirements) == VK_SUCCESS);
+    CHECK(requirements.maxActiveReferencePictures == 2);
+    h265Info.pGopInfo = &gop;
+    gop.consecutiveBipredictiveFrameCount = 0;
+    CHECK(vvsDpbH265Sequence(dpb, &h265Info, &requirements) == VK_SUCCESS);
+    CHECK(requirements.maxActiveReferencePictures == 1);
+    H265Picture h265Picture;
+    for (int32_t poc = 0; poc < 4; poc++) {
+        const StdVideoH265PictureType type = (poc == 0) ? STD_VIDEO_H265_PICTURE_TYPE_IDR : STD_VIDEO_H265_PICTURE_TYPE_P;
+        CHECK(EncodeH265(dpb, &h265Picture, type, 1, poc) == VK_SUCCESS);
+        CheckH265Result(&h265Picture);
+        CHECK(h265Picture.result.slots.referenceSlotCount == ((poc == 0) ? 0U : 1U));
+    }
+    vvsDpbDestroy(dpb, NULL);
+}
+
 static void TestH265RewindAndRefusals(void) {
     H265Stream stream;
     InitH265Stream(&stream, 2, 1, 1);
@@ -1250,6 +1344,7 @@ int main(void) {
     TestH265Cra();
     TestH265SpsSets();
     TestH265RewindAndRefusals();
+    TestNoBipredictiveGop();
     TestAV1Ippp();
     TestAV1Hidden();
     TestAV1Refusals();

@@ -20,8 +20,10 @@
 #include <atomic>
 #include <vector>
 #include "VkCodecUtils/VkVideoRefCountBase.h"
+#include "VkCodecUtils/VulkanCommandBufferPool.h"
 #include "VkCodecUtils/VulkanVideoImagePool.h"
 #include "VkVideoEncoder/VkEncoderConfig.h"
+#include "VkVideoEncoder/VkVideoEncoderPsnrPath.h"
 #include "VkVideoEncoder/VkVideoEncoderPsnrSum.h"
 #include "vulkan/vulkan.h"
 
@@ -40,6 +42,9 @@ public:
         std::vector<uint8_t>                               psnrInputU;
         std::vector<uint8_t>                               psnrInputV;
         VkSharedBaseObj<VulkanVideoImagePoolNode>          psnrStagingImage;
+        // The compute-queue command buffer that copies the reconstruction into psnrStagingImage,
+        // when the plan places the reconstruction capture on the compute queue.
+        VkSharedBaseObj<VulkanCommandBufferPool::PoolNode> reconCaptureCmdBuffer;
         // MECHANISM-C: host-visible LINEAR copy of the ENCODER INPUT image,
         // recorded in the encode command buffer just before the coding scope.
         VkSharedBaseObj<VulkanVideoImagePoolNode>          capSrcImage;
@@ -60,19 +65,30 @@ public:
                        VkFormat imageDpbFormat,
                        const VkExtent2D& imageExtent,
                        uint32_t encodeQueueFamilyIndex,
-                       VkFormat imageInFormat = VK_FORMAT_UNDEFINED);
+                       VkFormat imageInFormat,
+                       const VkVideoEncoderPsnrCapturePlan& capturePlan,
+                       uint32_t computeQueueFamilyIndex);
 
     void CaptureInput(void* encodeFrameInfo, const uint8_t* pInputFrameData);
     // MECHANISM-C. Records (encode-source image -> host-visible LINEAR image)
     // into the ENCODE command buffer, ahead of vkCmdBeginVideoCodingKHR, so the
     // capture observes the image through the same submission and the same
     // dependency chain the encode itself does. Returns false when disabled.
-    bool CaptureSource(VkCommandBuffer cmdBuf, void* encodeFrameInfo);
+    // onEncodeQueue false: the command buffer is the input stage's, on a family without video
+    // encode; the image is handed back in its layout without naming the encode stage.
+    bool CaptureSource(VkCommandBuffer cmdBuf, void* encodeFrameInfo, bool onEncodeQueue = true);
     bool SrcCaptureEnabled() const { return m_capSrcEnabled; }
     // Records (imported linear image -> host-visible LINEAR image) into the
     // STAGING command buffer. linearImageViewVoid is a VkImageResourceView*.
     bool CaptureImported(VkCommandBuffer cmdBuf, void* encodeFrameInfo, void* linearImageViewVoid);
     bool CaptureOutput(VkCommandBuffer cmdBuf, void* encodeFrameInfo);
+    // The capture plan Configure() was given.
+    const VkVideoEncoderPsnrCapturePlan& GetCapturePlan() const { return m_capturePlan; }
+    // ComputeQueue placement: records the reconstruction capture into a command buffer of the
+    // compute-queue transfer filter and keeps it in the frame's reconCaptureCmdBuffer. The DPB
+    // image is in VIDEO_ENCODE_DPB_KHR before and after. Returns false when the frame has no
+    // capture (not a reference picture, no staging image or no command buffer free).
+    bool RecordReconCaptureOnCompute(void* encodeFrameInfo);
     void ComputeFramePsnr(void* encodeFrameInfo);
     double GetAveragePsnrY() const;
     double GetAveragePsnrU() const;
@@ -92,6 +108,12 @@ private:
     VkFormat m_imageDpbFormat = VK_FORMAT_UNDEFINED;
     VkExtent2D m_imageExtent = {};
     uint32_t m_encodeQueueFamilyIndex = 0;
+    VkVideoEncoderPsnrCapturePlan m_capturePlan;
+#ifdef VK_VIDEO_SAMPLES_COMPUTE_FILTER_SUPPORTED
+    // ComputeQueue placement: the transfer filter on the compute family, whose command buffers
+    // carry the reconstruction capture.
+    VkSharedBaseObj<VulkanFilter> m_reconCaptureFilter;
+#endif  // VK_VIDEO_SAMPLES_COMPUTE_FILTER_SUPPORTED
 
     VkSharedBaseObj<VulkanVideoImagePool> m_psnrReconImagePool;
     // MECHANISM-C state.

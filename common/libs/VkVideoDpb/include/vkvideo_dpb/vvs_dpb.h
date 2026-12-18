@@ -223,8 +223,9 @@ typedef enum VvsDpbTemporalLayerPattern {
 
 /* The client's GOP, given with the sequence call (pGopInfo). A GOP whose gopStructure is not
  * UNSPECIFIED and that sets a reference pattern, a temporal-layer pattern or a temporalLayerCount above
- * 1 is refused with VK_ERROR_FEATURE_NOT_PRESENT. Without patterns, H.264 and H.265 read nothing from
- * it, and AV1 reads consecutiveBipredictiveFrameCount. */
+ * 1 is refused with VK_ERROR_FEATURE_NOT_PRESENT. Without patterns, every codec reads
+ * consecutiveBipredictiveFrameCount: a GOP whose structure is not UNSPECIFIED and that has no
+ * bipredictive pictures needs no B picture's references. */
 typedef struct VvsDpbGopInfo {
     VvsDpbGopStructure gopStructure;
     /* In pictures; 0 assumes nothing, UINT32_MAX is infinite. keyFramePeriod: from one key picture to
@@ -574,7 +575,7 @@ typedef struct VvsDpbH264SequenceInfo {
  * kept. The rewind history is dropped, and checkpoints saved before the call are refused.
  * pRequirements, which may be NULL, receives the requirements of VvsDpbSequenceRequirements:
  * references max(max_num_ref_frames, 1), and maxActiveReferencePictures the larger of a P picture's
- * list 0 and a B picture's two lists.
+ * list 0 and, unless pGopInfo says the GOP has none, a B picture's two lists.
  * VK_ERROR_VALIDATION_FAILED: dpb, pSequenceInfo, pStdSps or pStdPps is NULL, or a context of another
  * codec.
  * VK_ERROR_INVALID_VIDEO_STD_PARAMETERS_KHR: the sequence needs more slots than VVS_DPB_MAX_SLOTS or
@@ -654,7 +655,7 @@ typedef struct VvsDpbH265SequenceInfo {
  * kept. The rewind history is dropped, and checkpoints saved before the call are refused.
  * pRequirements, which may be NULL, receives the requirements of VvsDpbSequenceRequirements:
  * references sps_max_dec_pic_buffering_minus1, and maxActiveReferencePictures the larger of a P
- * picture's and a B picture's used pictures.
+ * picture's and, unless pGopInfo says the GOP has none, a B picture's used pictures.
  * VK_ERROR_VALIDATION_FAILED: dpb, pSequenceInfo, pStdSps, pStdSps->pDecPicBufMgr or pStdPps is NULL,
  * or a context of another codec.
  * VK_ERROR_INVALID_VIDEO_STD_PARAMETERS_KHR: the sequence needs more slots than VVS_DPB_MAX_SLOTS or

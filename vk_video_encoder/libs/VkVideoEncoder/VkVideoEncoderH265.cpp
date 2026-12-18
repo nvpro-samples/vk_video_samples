@@ -89,7 +89,13 @@ VkResult VkVideoEncoderH265::InitEncoderCodec(VkSharedBaseObj<EncoderConfig>& en
         LOG_ERROR("InitEncoderCodec: the DPB context was not created (%d)\n", result);
         return result;
     }
-    const VvsDpbH265SequenceInfo dpbSequenceInfo{&m_sps.sps, &m_pps, nullptr};
+    // The GOP tells the DPB whether B pictures come, so a GOP without them needs no list 1 reference
+    // among the session's active references.
+    VvsDpbGopInfo dpbGopInfo{};
+    dpbGopInfo.gopStructure = VVS_DPB_GOP_STRUCTURE_IRREGULAR;
+    dpbGopInfo.gopFrameCount = m_encoderConfig->gopStructure.GetGopFrameCount();
+    dpbGopInfo.consecutiveBipredictiveFrameCount = m_encoderConfig->gopStructure.GetConsecutiveBFrameCount();
+    const VvsDpbH265SequenceInfo dpbSequenceInfo{&m_sps.sps, &m_pps, &dpbGopInfo};
     result = m_dpb.Sequence(dpbSequenceInfo, nullptr);
     if (result != VK_SUCCESS) {
         LOG_ERROR("InitEncoderCodec: the DPB refused the SPS and PPS (%d)\n", result);

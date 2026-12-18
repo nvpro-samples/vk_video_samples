@@ -695,3 +695,8 @@ bool vvsDpbGopHasPatterns(const VvsDpbGopInfo* pGopInfo) {
             (pGopInfo->bipredictiveReferencePattern != VVS_DPB_REFERENCE_PATTERN_UNSPECIFIED) ||
             (pGopInfo->temporalLayerPattern != VVS_DPB_TEMPORAL_LAYER_PATTERN_UNSPECIFIED) || (pGopInfo->temporalLayerCount > 1U));
 }
+
+bool vvsDpbGopMayHaveBipredictive(const VvsDpbGopInfo* pGopInfo) {
+    return (pGopInfo == NULL) || (pGopInfo->gopStructure == VVS_DPB_GOP_STRUCTURE_UNSPECIFIED) ||
+           (pGopInfo->consecutiveBipredictiveFrameCount > 0U);
+}

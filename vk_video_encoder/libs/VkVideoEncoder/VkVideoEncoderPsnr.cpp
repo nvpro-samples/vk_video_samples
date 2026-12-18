@@ -66,9 +66,12 @@ VkResult VkVideoEncoderPsnr::Configure(const VulkanDeviceContext* vkDevCtx,
                                        VkFormat imageDpbFormat,
                                        const VkExtent2D& imageExtent,
                                        uint32_t encodeQueueFamilyIndex,
-                                       VkFormat imageInFormat)
+                                       VkFormat imageInFormat,
+                                       const VkVideoEncoderPsnrCapturePlan& capturePlan,
+                                       uint32_t computeQueueFamilyIndex)
 {
     if (m_vkDevCtx == nullptr) {
+        m_capturePlan = capturePlan;
         m_imageInFormat = (imageInFormat != VK_FORMAT_UNDEFINED) ? imageInFormat : imageDpbFormat;
         m_vkDevCtx = vkDevCtx;
         m_encoderConfig = encoderConfig;
@@ -77,7 +80,17 @@ VkResult VkVideoEncoderPsnr::Configure(const VulkanDeviceContext* vkDevCtx,
         m_imageExtent = imageExtent;
         m_encodeQueueFamilyIndex = encodeQueueFamilyIndex;
 
+        // The staging images are written on the queue the reconstruction capture runs on.
+        const uint32_t reconQueueFamilyIndex =
+            (m_capturePlan.recon == VkVideoEncoderPsnrCapturePlacement::ComputeQueue) ? computeQueueFamilyIndex
+                                                                                     : m_encodeQueueFamilyIndex;
         if ((m_encoderConfig == nullptr) || !m_encoderConfig->IsPsnrMetricsEnabled()) {
+            m_initResult = VK_SUCCESS;
+        } else if (m_capturePlan.recon == VkVideoEncoderPsnrCapturePlacement::Unavailable) {
+            // Reported once, here: the encode runs, and no frame has a PSNR.
+            LOG_WARN("VkVideoEncoderPsnr: --psnr is not measured on this device: the reconstructed pictures "
+                     "cannot be read back, because %s.\n",
+                     (m_capturePlan.reconUnavailableReason != nullptr) ? m_capturePlan.reconUnavailableReason : "-");
             m_initResult = VK_SUCCESS;
         } else {
             VkResult result = VulkanVideoImagePool::Create(m_vkDevCtx, m_psnrReconImagePool);
@@ -89,7 +102,7 @@ VkResult VkVideoEncoderPsnr::Configure(const VulkanDeviceContext* vkDevCtx,
                                                        m_imageDpbFormat,
                                                        m_imageExtent,
                                                        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                                                       m_encodeQueueFamilyIndex,
+                                                       reconQueueFamilyIndex,
                                                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                                                        nullptr,
                                                        VK_IMAGE_ASPECT_COLOR_BIT,
@@ -104,6 +117,35 @@ VkResult VkVideoEncoderPsnr::Configure(const VulkanDeviceContext* vkDevCtx,
                     m_initResult = VK_SUCCESS;
                 }
             }
+
+#ifdef VK_VIDEO_SAMPLES_COMPUTE_FILTER_SUPPORTED
+            // The compute-queue capture: a transfer-only filter (no shader) whose command
+            // buffers, fences and semaphores carry one capture each. One command buffer for
+            // each staging image the frames in flight can hold.
+            if ((m_initResult == VK_SUCCESS) &&
+                (m_capturePlan.recon == VkVideoEncoderPsnrCapturePlacement::ComputeQueue)) {
+                result = VulkanFilterYuvCompute::CreateTransfer(m_vkDevCtx, computeQueueFamilyIndex, 0,
+                                                                TransferOpType::COPY_IMAGE_TO_IMAGE,
+                                                                m_reconCaptureFilter);
+                if (result == VK_SUCCESS) {
+                    result = m_reconCaptureFilter->Configure(m_vkDevCtx,
+                                                             std::min<uint32_t>(m_maxEncodeQueueDepth,
+                                                                                VulkanCommandBufferPool::maxPoolNodes),
+                                                             computeQueueFamilyIndex,
+                                                             false,    // createQueryPool
+                                                             nullptr,  // pNext
+                                                             true,     // createSemaphores
+                                                             true);    // createFences
+                }
+                if (result != VK_SUCCESS) {
+                    LOG_ERROR("VkVideoEncoderPsnr: Failed to create the compute-queue capture filter (%d).\n",
+                              result);
+                    m_reconCaptureFilter = nullptr;
+                    m_psnrReconImagePool = nullptr;
+                    m_initResult = result;
+                }
+            }
+#endif  // VK_VIDEO_SAMPLES_COMPUTE_FILTER_SUPPORTED
         }
     }
 
@@ -142,7 +184,8 @@ VkResult VkVideoEncoderPsnr::Configure(const VulkanDeviceContext* vkDevCtx,
         }
     }
 
-    if ((m_encoderConfig != nullptr) && m_encoderConfig->IsPsnrMetricsEnabled() && (m_psnrReconImagePool == nullptr)) {
+    if ((m_encoderConfig != nullptr) && m_encoderConfig->IsPsnrMetricsEnabled() && (m_psnrReconImagePool == nullptr) &&
+        (m_capturePlan.recon != VkVideoEncoderPsnrCapturePlacement::Unavailable)) {
         return m_initResult;
     }
     m_psnrSum.Reset();
@@ -228,7 +271,7 @@ void VkVideoEncoderPsnr::CaptureInput(void* encodeFrameInfoVoid, const uint8_t* 
 // work submitted to a different queue, and cannot substitute for a semaphore
 // between submissions. So if the staged copy has not landed when the encode runs,
 // it has not landed when this capture runs either.
-bool VkVideoEncoderPsnr::CaptureSource(VkCommandBuffer cmdBuf, void* encodeFrameInfoVoid)
+bool VkVideoEncoderPsnr::CaptureSource(VkCommandBuffer cmdBuf, void* encodeFrameInfoVoid, bool onEncodeQueue)
 {
     if ((encodeFrameInfoVoid == nullptr) || (m_capSrcImagePool == nullptr) || (m_vkDevCtx == nullptr)) {
         return false;
@@ -312,11 +355,13 @@ bool VkVideoEncoderPsnr::CaptureSource(VkCommandBuffer cmdBuf, void* encodeFrame
 
     // Hand the encode source back in exactly the layout it was handed to us in,
     // so the encode's own VUID-vkCmdEncodeVideoKHR-pEncodeInfo-10811 still holds.
+    // In the input stage's command buffer the queue has no video encode stage; the
+    // semaphore the encode waits on orders the encode after this barrier.
     VkImageMemoryBarrier2KHR back = bars[0];
     back.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
     back.srcAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
-    back.dstStageMask = VK_PIPELINE_STAGE_2_VIDEO_ENCODE_BIT_KHR;
-    back.dstAccessMask = VK_ACCESS_2_VIDEO_ENCODE_READ_BIT_KHR;
+    back.dstStageMask = onEncodeQueue ? VK_PIPELINE_STAGE_2_VIDEO_ENCODE_BIT_KHR : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    back.dstAccessMask = onEncodeQueue ? VK_ACCESS_2_VIDEO_ENCODE_READ_BIT_KHR : VK_ACCESS_2_NONE;
     back.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     back.newLayout = srcLayout;
     depInfo.imageMemoryBarrierCount = 1;
@@ -622,6 +667,93 @@ bool VkVideoEncoderPsnr::CaptureOutput(VkCommandBuffer cmdBuf, void* encodeFrame
     return true;
 }
 
+bool VkVideoEncoderPsnr::RecordReconCaptureOnCompute(void* encodeFrameInfoVoid)
+{
+#ifdef VK_VIDEO_SAMPLES_COMPUTE_FILTER_SUPPORTED
+    if ((encodeFrameInfoVoid == nullptr) || (m_reconCaptureFilter == nullptr) || (m_psnrReconImagePool == nullptr) ||
+        (m_encoderConfig == nullptr)) {
+        return false;
+    }
+    VkVideoEncoder::VkVideoEncodeFrameInfo& encodeFrameInfo =
+        *static_cast<VkVideoEncoder::VkVideoEncodeFrameInfo*>(encodeFrameInfoVoid);
+    if ((encodeFrameInfo.setupImageResource == nullptr) ||
+        !m_encoderConfig->gopStructure.IsFrameReference(encodeFrameInfo.gopPosition)) {
+        return false;
+    }
+    VkSharedBaseObj<VulkanCommandBufferPool::PoolNode> cmdBufNode;
+    if (!m_reconCaptureFilter->GetAvailablePoolNode(cmdBufNode) || (cmdBufNode == nullptr)) {
+        return false;
+    }
+    if (!m_psnrReconImagePool->GetAvailableImage(encodeFrameInfo.psnrFrameData.psnrStagingImage,
+                                                 VK_IMAGE_LAYOUT_UNDEFINED)) {
+        return false;
+    }
+    VkSharedBaseObj<VkImageResourceView> setupView;
+    encodeFrameInfo.setupImageResource->GetImageView(setupView);
+    VkSharedBaseObj<VkImageResourceView> stagingView;
+    encodeFrameInfo.psnrFrameData.psnrStagingImage->GetImageView(stagingView);
+    if (!setupView || !stagingView) {
+        encodeFrameInfo.psnrFrameData.psnrStagingImage = nullptr;
+        return false;
+    }
+    // The reconstructed picture's layer of the DPB image: with a layered DPB every picture
+    // resource shares one image.
+    const uint32_t dpbLayer = setupView->GetImageSubresourceRange().baseArrayLayer +
+                              encodeFrameInfo.setupImageResource->GetPictureResourceInfo()->baseArrayLayer;
+    const VkExtent3D copyExtent = {m_encoderConfig->encodeWidth, m_encoderConfig->encodeHeight, 1};
+
+    // The filter copies plane by plane, the chroma planes at the format's subsampling, and
+    // records the barriers into and out of the transfer layouts and to the host read.
+    FilterExecutionDesc execDesc;
+    execDesc.numInputs = 0;
+    execDesc.numOutputs = 1;
+    FilterIOSlot& slot = execDesc.outputs[0];
+    slot.primary = TransferResource::fromImage(setupView->GetImageResource()->GetImage(), m_imageDpbFormat,
+                                               copyExtent, VK_IMAGE_TILING_OPTIMAL,
+                                               VK_IMAGE_LAYOUT_VIDEO_ENCODE_DPB_KHR, dpbLayer);
+    slot.postTransferDest = TransferResource::fromImageResource(*stagingView->GetImageResource(),
+                                                                VK_IMAGE_LAYOUT_UNDEFINED, 0);
+    slot.postTransferDest.extent = copyExtent;
+    slot.postTransferOp = TransferOpType::COPY_IMAGE_TO_IMAGE;
+
+    cmdBufNode->ResetCommandBuffer(true, "psnrReconCaptureFence");
+    VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    VkCommandBuffer cmdBuf = cmdBufNode->BeginCommandBufferRecording(beginInfo);
+    VulkanFilterYuvCompute* filter = static_cast<VulkanFilterYuvCompute*>(m_reconCaptureFilter.get());
+    VkResult result = filter->RecordCommandBuffer(cmdBuf, cmdBufNode->GetNodePoolIndex(), execDesc);
+
+    // The filter leaves the DPB layer in TRANSFER_SRC_OPTIMAL; the encodes expect
+    // VIDEO_ENCODE_DPB_KHR. The next encode waits on this command buffer's semaphore.
+    VkImageMemoryBarrier2KHR back = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR};
+    back.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+    back.srcAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+    back.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    back.dstAccessMask = VK_ACCESS_2_NONE;
+    back.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    back.newLayout = VK_IMAGE_LAYOUT_VIDEO_ENCODE_DPB_KHR;
+    back.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    back.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    back.image = slot.primary.image;
+    back.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, dpbLayer, 1};
+    VkDependencyInfoKHR depInfo = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO_KHR};
+    depInfo.imageMemoryBarrierCount = 1;
+    depInfo.pImageMemoryBarriers = &back;
+    m_vkDevCtx->CmdPipelineBarrier2KHR(cmdBuf, &depInfo);
+
+    const VkResult endResult = cmdBufNode->EndCommandBufferRecording(cmdBuf);
+    if ((result != VK_SUCCESS) || (endResult != VK_SUCCESS)) {
+        LOG_ERROR("VkVideoEncoderPsnr: recording the compute-queue capture failed (%d, %d).\n", result, endResult);
+        encodeFrameInfo.psnrFrameData.psnrStagingImage = nullptr;
+        return false;
+    }
+    encodeFrameInfo.psnrFrameData.reconCaptureCmdBuffer = cmdBufNode;
+    return true;
+#else
+    (void)encodeFrameInfoVoid;
+    return false;
+#endif  // VK_VIDEO_SAMPLES_COMPUTE_FILTER_SUPPORTED
+}
 void VkVideoEncoderPsnr::ComputeFramePsnr(void* encodeFrameInfoVoid)
 {
     if (encodeFrameInfoVoid == nullptr) {
@@ -676,6 +808,19 @@ void VkVideoEncoderPsnr::ComputeFramePsnr(void* encodeFrameInfoVoid)
     if (syncResult != VK_SUCCESS) {
         LOG_ERROR("PSNR: wait on encoder fence failed (0x%x), skipping frame PSNR.\n", syncResult);
         return;
+    }
+    // A capture on the compute queue completes after the encode; its fence says the staging
+    // image holds the reconstruction.
+    if (encodeFrameInfo.psnrFrameData.reconCaptureCmdBuffer != nullptr) {
+        syncResult = encodeFrameInfo.psnrFrameData.reconCaptureCmdBuffer->SyncHostOnCmdBuffComplete(
+            false, "psnrReconCaptureFence");
+        encodeFrameInfo.psnrFrameData.reconCaptureCmdBuffer = nullptr;
+        if (syncResult != VK_SUCCESS) {
+            LOG_ERROR("PSNR: wait on the reconstruction capture fence failed (0x%x), skipping frame PSNR.\n",
+                      syncResult);
+            encodeFrameInfo.psnrFrameData.psnrStagingImage = nullptr;
+            return;
+        }
     }
 
     // MECHANISM-C readback. The encode fence is signalled, so the capture copy
@@ -854,6 +999,9 @@ double VkVideoEncoderPsnr::GetAveragePsnr() const
 
 void VkVideoEncoderPsnr::Deinit()
 {
+#ifdef VK_VIDEO_SAMPLES_COMPUTE_FILTER_SUPPORTED
+    m_reconCaptureFilter = nullptr;
+#endif  // VK_VIDEO_SAMPLES_COMPUTE_FILTER_SUPPORTED
     m_psnrReconImagePool = nullptr;
     m_encoderConfig = nullptr;
     m_psnrReconY.clear();

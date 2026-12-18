@@ -154,9 +154,13 @@ VVS_DPB_API VkResult vvsDpbH264Sequence(VvsDpb dpb, const VvsDpbH264SequenceInfo
     /* The references stay while the picture is encoded, so the picture takes one more slot, and a
      * rewind of one picture takes none: the picture never takes the slot of a reference. */
     requirements.maxDpbSlots = references + 1U + ((dpb->rewindDepth > 0U) ? dpb->rewindDepth - 1U : 0U);
-    /* A P picture references list 0; a B picture one list 0 entry and one or list 1's. */
-    requirements.maxActiveReferencePictures =
-        vvsDpbMax(vvsDpbMin(references, list0Count), vvsDpbMin(references, 1U + ((list0Count > 1U) ? 1U : list1Count)));
+    /* A P picture references list 0; a B picture, in a GOP that may have them, one list 0 entry and
+     * one or list 1's. */
+    const uint32_t usedP = vvsDpbMin(references, list0Count);
+    const uint32_t usedB = vvsDpbGopMayHaveBipredictive(pSequenceInfo->pGopInfo)
+                               ? vvsDpbMin(references, 1U + ((list0Count > 1U) ? 1U : list1Count))
+                               : 0U;
+    requirements.maxActiveReferencePictures = vvsDpbMax(usedP, usedB);
     if ((references > VVS_DPB_MAX_ACTIVE_REFERENCES) || (requirements.maxDpbSlots > VVS_DPB_MAX_SLOTS) ||
         ((dpb->boundSlots != 0U) && (requirements.maxDpbSlots > dpb->boundSlots)) ||
         ((dpb->boundActiveReferences != 0U) && (requirements.maxActiveReferencePictures > dpb->boundActiveReferences))) {

@@ -210,8 +210,12 @@ VkResult VulkanVideoEncoderImpl::Initialize(VkVideoCodecOperationFlagBitsKHR vid
                                             ((m_vkDevCtxt.GetVideoEncodeQueueFlag() & VK_QUEUE_TRANSFER_BIT) == 0), //  createTransferQueue
                                             false, // createGraphicsQueue
                                             false, // createDisplayQueue
-                                            ((m_encoderConfig->selectVideoWithComputeQueue == 1) ||  // createComputeQueue
-                                             m_encoderConfig->IsPreprocessComputeFilterEnabled())
+                                            // createComputeQueue; --psnr reads the reconstructed pictures
+                                            // on it where the video queues have no transfer.
+                                            ((m_encoderConfig->selectVideoWithComputeQueue == 1) ||
+                                             m_encoderConfig->IsPreprocessComputeFilterEnabled() ||
+                                             (m_encoderConfig->IsPsnrMetricsEnabled() &&
+                                              ((m_vkDevCtxt.GetVideoEncodeQueueFlag() & VK_QUEUE_TRANSFER_BIT) == 0)))
                                           );
     if (result != VK_SUCCESS) {
         LOG_S_ERROR << "[" << __FILE__ << ":" << __LINE__ << "]: "

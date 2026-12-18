@@ -183,11 +183,13 @@ VVS_DPB_API VkResult vvsDpbH265Sequence(VvsDpb dpb, const VvsDpbH265SequenceInfo
      * picture may take the slot of a reference its own RPS drops, so a rewind of N pictures takes N
      * more. */
     requirements.maxDpbSlots = references + 1U + dpb->rewindDepth;
-    /* A P picture uses the nearest pictures before it, up to list 0's default count; a B picture
-     * those before and after it that UsedAfterB() leaves. */
+    /* A P picture uses the nearest pictures before it, up to list 0's default count; a B picture, in
+     * a GOP that may have them, those before and after it that UsedAfterB() leaves. */
     const uint32_t usedP = vvsDpbMin(list0Count, VVS_DPB_H265_MAX_TOTAL_CURR);
-    const uint32_t usedB =
-        vvsDpbMin(list0Count, VVS_DPB_H265_MAX_TOTAL_CURR - UsedAfterB(list0Count)) + vvsDpbMin(list1Count, UsedAfterB(list0Count));
+    const uint32_t usedB = vvsDpbGopMayHaveBipredictive(pSequenceInfo->pGopInfo)
+                               ? vvsDpbMin(list0Count, VVS_DPB_H265_MAX_TOTAL_CURR - UsedAfterB(list0Count)) +
+                                     vvsDpbMin(list1Count, UsedAfterB(list0Count))
+                               : 0U;
     requirements.maxActiveReferencePictures = vvsDpbMin(references, vvsDpbMax(usedP, usedB));
     if ((references >= STD_VIDEO_H265_MAX_DPB_SIZE) || (requirements.maxDpbSlots > VVS_DPB_MAX_SLOTS) ||
         ((dpb->boundSlots != 0U) && (requirements.maxDpbSlots > dpb->boundSlots)) ||

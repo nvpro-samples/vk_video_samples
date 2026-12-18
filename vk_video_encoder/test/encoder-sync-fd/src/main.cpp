@@ -47,6 +47,7 @@
 
 #include <dlfcn.h>
 #include <poll.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <cerrno>
@@ -904,9 +905,21 @@ void RunFrames(enctest::Report& report, const char* path, enctest::Session& s, c
         frame.image = describe(f);
         frame.waitSemaphores = ArrayView<SemaphoreWait>(waitOn, waits);
         frame.signalSemaphores = ArrayView<SemaphoreWait>(signalOn, 1);
-        const Result result = s.submitter->SubmitFrame(frame);
+        // NotReady is flow control: the session takes the frame once it has retired earlier ones,
+        // which a slower encoder does later. The waits stay as they are: a refused submission
+        // waits on nothing.
+        Result result = s.submitter->SubmitFrame(frame);
+        for (uint32_t attempt = 0; (attempt < 2000) && (result.code() == ResultCode::NotReady); attempt++) {
+            encoded += Retire(s);
+            const struct timespec pause = {0, 1000000};
+            nanosleep(&pause, nullptr);
+            result = s.submitter->SubmitFrame(frame);
+        }
         if (!result) {
-            report.Check(false, OfFrame("the submission", f, std::string(" is accepted: ") + result.detail()).c_str());
+            report.Check(false, OfFrame("the submission", f,
+                                        std::string(" is accepted: code ") + std::to_string(static_cast<int>(result.code())) +
+                                            " (" + result.detail() + ")")
+                                    .c_str());
             // The imported acquire is waited on by nothing now; the semaphore
             // is destroyed with it pending, which a temporary import allows.
             break;

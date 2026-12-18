@@ -1036,6 +1036,9 @@ public:
     virtual VkResult SubmitVideoCodingCmds(VkSharedBaseObj<VkVideoEncodeFrameInfo>& encodeFrameInfo,
                                            uint32_t frameIdx, uint32_t ofTotalFrames);
 
+    VkResult SubmitReconCapture(VkSharedBaseObj<VulkanCommandBufferPool::PoolNode>& reconCapture,
+                                VkSemaphore encodeCompleteSemaphore);
+
     virtual VkResult AssembleBitstreamData(VkSharedBaseObj<VkVideoEncodeFrameInfo>& encodeFrameInfo,
                                            uint32_t frameIdx, uint32_t ofTotalFrames);
 
@@ -1146,7 +1149,12 @@ public:
         uint32_t width,
         uint32_t height,
         uint32_t numPlanes,
-        VkFormat format);
+        VkFormat format,
+        VkFormat dstFormat);
+
+    // The format of the linear staging images a file's frames are written into: the input format, or
+    // its 2-plane form where the device makes no linear staging image of the input format.
+    VkFormat LinearStagingFormat(EncoderConfig& encoderConfig) const;
 
     // Drain the pipeline and join every worker. Returns true when the
     // session completed everything it was given, and FALSE when it did not --
@@ -1596,6 +1604,8 @@ protected:
     VkSharedBaseObj<VulkanVideoSessionParameters> m_videoSessionParameters;
     VkFormat                              m_imageDpbFormat;
     VkFormat                              m_imageInFormat;
+    // The linear staging images' format (LinearStagingFormat()): the filter reads them in it.
+    VkFormat                              m_linearInputFormat{VK_FORMAT_UNDEFINED};
     VkExtent2D                            m_maxCodedExtent;
     uint32_t                              m_maxDpbPicturesCount;
     size_t                                m_minStreamBufferSize;
@@ -1815,6 +1825,11 @@ protected:
     VkSharedBaseObj<VulkanVideoImagePool>    m_linearQpMapImagePool;
     VkSharedBaseObj<VulkanVideoImagePool>    m_qpMapImagePool;
     VkSharedBaseObj<VkVideoEncoderPsnr>       m_psnr;
+    // Where the PSNR captures are recorded (InitEncoder).
+    VkVideoEncoderPsnrCapturePlan             m_psnrCapturePlan;
+    // The last compute-queue reconstruction capture submitted. The next encode waits on its
+    // semaphore, so no encode writes a DPB picture the capture may still read.
+    VkSharedBaseObj<VulkanCommandBufferPool::PoolNode> m_pendingReconCapture;
 
     VkVideoCrc                               m_crc;
 

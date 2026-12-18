@@ -264,6 +264,10 @@ VkResult vvsDpbSequenceCommit(VvsDpb dpb, const VvsDpbSequenceRequirements* pReq
 /* Whether the GOP asks for planning this version does not do. */
 bool vvsDpbGopHasPatterns(const VvsDpbGopInfo* pGopInfo);
 
+/* Whether the GOP may have bipredictive pictures: without GOP information, or with an unspecified
+ * structure, it may. */
+bool vvsDpbGopMayHaveBipredictive(const VvsDpbGopInfo* pGopInfo);
+
 /* The slots holding references in a state, bit i for slot i. */
 uint32_t vvsDpbReferenceMask(const VvsDpbState* pState);
 
