@@ -20,7 +20,7 @@ project(${VULKAN_VIDEO_ENCODER_LIB}, LANGUAGES CXX)
 include(FetchContent)
 FetchContent_Declare(simdjson
     GIT_REPOSITORY https://github.com/simdjson/simdjson.git
-    GIT_TAG        v3.6.2
+    GIT_TAG        v3.13.0
     GIT_SHALLOW    TRUE
 )
 FetchContent_MakeAvailable(simdjson)
