@@ -1392,6 +1392,11 @@ void VulkanAV1Decoder::DecodeSegmentationData()
     flags->segmentation_enabled = u(1);
 
     if (!flags->segmentation_enabled) {
+        // A frame without segmentation updates neither the map nor the data (5.9.14); a decoder
+        // reads these flags whatever segmentation_enabled says.
+        flags->segmentation_update_map = 0;
+        flags->segmentation_temporal_update = 0;
+        flags->segmentation_update_data = 0;
         memset(pSegmentation, 0, sizeof(*pSegmentation));
         return;
     }

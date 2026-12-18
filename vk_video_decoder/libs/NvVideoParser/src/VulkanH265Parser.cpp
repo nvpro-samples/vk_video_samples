@@ -913,6 +913,24 @@ bool VulkanH265Decoder::pic_parameter_set_rbsp()
                 }
                 pps->row_height_minus1[i] = (uint16_t)row_height_minus1;
             }
+        } else if (sps != NULL) {
+            // Uniform spacing: the widths and heights the PPS does not code, derived from the picture size in
+            // CTBs (6.5.1, equations 6-3 and 6-4) as an explicit PPS would code them. Std consumers that place
+            // the tiles from column_width_minus1 and row_height_minus1 alone read these values.
+            const uint32_t log2CtbSize = sps->log2_min_luma_coding_block_size_minus3 + 3 + sps->log2_diff_max_min_luma_coding_block_size;
+            const uint32_t ctbSize = 1u << log2CtbSize;
+            const uint32_t picWidthInCtbs = (sps->pic_width_in_luma_samples + ctbSize - 1) >> log2CtbSize;
+            const uint32_t picHeightInCtbs = (sps->pic_height_in_luma_samples + ctbSize - 1) >> log2CtbSize;
+            const uint32_t numColumns = pps->num_tile_columns_minus1 + 1u;
+            const uint32_t numRows = pps->num_tile_rows_minus1 + 1u;
+            for (uint32_t i = 0; i < pps->num_tile_columns_minus1; i++) {
+                const uint32_t width = ((i + 1) * picWidthInCtbs) / numColumns - (i * picWidthInCtbs) / numColumns;
+                pps->column_width_minus1[i] = (uint16_t)((width > 0) ? (width - 1) : 0);
+            }
+            for (uint32_t i = 0; i < pps->num_tile_rows_minus1; i++) {
+                const uint32_t height = ((i + 1) * picHeightInCtbs) / numRows - (i * picHeightInCtbs) / numRows;
+                pps->row_height_minus1[i] = (uint16_t)((height > 0) ? (height - 1) : 0);
+            }
         }
         pps->flags.loop_filter_across_tiles_enabled_flag = u(1);
     }
