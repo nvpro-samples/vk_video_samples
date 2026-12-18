@@ -45,7 +45,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
-from typing import List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence
 
 DEFAULT_MIN_MEAN_PSNR = 30.0
 # A decoded picture may exceed the source by the codec's alignment.
@@ -60,22 +60,47 @@ class QualityCheck:
     min_mean_psnr applies to each plane's mean PSNR over the pictures, and
     min_picture_psnr, when set, to each plane of the worst picture.
     exact_extent requires the decoded extent to equal the coded window.
+    per_driver maps a driver name (as the framework detects it: "radv",
+    "anv", ...) to thresholds that replace these on that driver.
     """
     min_mean_psnr: float = DEFAULT_MIN_MEAN_PSNR
     min_picture_psnr: Optional[float] = None
     exact_extent: bool = False
+    per_driver: Dict[str, Dict[str, float]] = field(default_factory=dict)
+
+    _THRESHOLDS = ("min_mean_psnr", "min_picture_psnr")
 
     @classmethod
     def from_dict(cls, data: dict) -> 'QualityCheck':
         """Create from the sample's "quality_check" object."""
-        unknown = set(data) - {"min_mean_psnr", "min_picture_psnr", "exact_extent"}
+        unknown = set(data) - {"min_mean_psnr", "min_picture_psnr", "exact_extent", "per_driver"}
         if unknown:
             raise ValueError(f"quality_check: unknown keys {sorted(unknown)}")
+        per_driver = {}
+        for driver, thresholds in (data.get("per_driver") or {}).items():
+            if not isinstance(thresholds, dict):
+                raise ValueError(f"quality_check: per_driver.{driver} is not an object")
+            unknown = set(thresholds) - set(cls._THRESHOLDS)
+            if unknown:
+                raise ValueError(
+                    f"quality_check: per_driver.{driver}: unknown keys {sorted(unknown)}")
+            per_driver[driver] = {key: float(value) for key, value in thresholds.items()}
         return cls(
             min_mean_psnr=float(data.get("min_mean_psnr", DEFAULT_MIN_MEAN_PSNR)),
             min_picture_psnr=(float(data["min_picture_psnr"])
                               if data.get("min_picture_psnr") is not None else None),
             exact_extent=bool(data.get("exact_extent", False)),
+            per_driver=per_driver,
+        )
+
+    def for_driver(self, driver: Optional[str]) -> 'QualityCheck':
+        """The thresholds that hold on driver: the sample's own, with those
+        its per_driver entry for driver gives in their place."""
+        thresholds = self.per_driver.get(driver or "", {})
+        return QualityCheck(
+            min_mean_psnr=thresholds.get("min_mean_psnr", self.min_mean_psnr),
+            min_picture_psnr=thresholds.get("min_picture_psnr", self.min_picture_psnr),
+            exact_extent=self.exact_extent,
         )
 
 
