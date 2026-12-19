@@ -473,6 +473,18 @@ static VkResult BindSparseVideoImage(const VulkanDeviceContext* vkDevCtx, const 
     return result;
 }
 
+// Whether the implementation requires image to be bound to a dedicated allocation
+// (VkMemoryDedicatedRequirements::requiresDedicatedAllocation, VUID-vkBindImageMemory-image-01445): Mesa
+// RADV requires it for every image that may be shared, such as one created for export.
+static bool RequiresDedicatedAllocation(const VulkanDeviceContext* vkDevCtx, VkDevice device, VkImage image)
+{
+    VkMemoryDedicatedRequirements dedicatedRequirements{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
+    VkMemoryRequirements2 requirements{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, &dedicatedRequirements};
+    const VkImageMemoryRequirementsInfo2 info{VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2, nullptr, image};
+    vkDevCtx->GetImageMemoryRequirements2(device, &info, &requirements);
+    return dedicatedRequirements.requiresDedicatedAllocation == VK_TRUE;
+}
+
 VkResult VkImageResource::Create(const VulkanDeviceContext* vkDevCtx,
                                  const VkImageCreateInfo* pImageCreateInfo,
                                  VkMemoryPropertyFlags memoryPropertyFlags,
@@ -514,15 +526,19 @@ VkResult VkImageResource::Create(const VulkanDeviceContext* vkDevCtx,
         VkMemoryRequirements memoryRequirements = { };
         vkDevCtx->GetImageMemoryRequirements(device, image, &memoryRequirements);
 
-        // Allocate memory for the image
+        // Allocate memory for the image: its own allocation where the implementation requires one.
+        VkMemoryDedicatedAllocateInfo dedicatedInfo{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+        dedicatedInfo.image = image;
+        const bool dedicated = !sparse && RequiresDedicatedAllocation(vkDevCtx, device, image);
         VkSharedBaseObj<VulkanDeviceMemoryImpl> vkDeviceMemory;
-        result = VulkanDeviceMemoryImpl::Create(vkDevCtx,
-                                                memoryRequirements,
-                                                memoryPropertyFlags,
-                                                nullptr,  // pInitializeMemory
-                                                0ULL,     // initializeMemorySize
-                                                false,    // clearMemory
-                                                vkDeviceMemory);
+        result = VulkanDeviceMemoryImpl::CreateWithExport(vkDevCtx,
+                                                          memoryRequirements,
+                                                          memoryPropertyFlags,
+                                                          dedicated ? &dedicatedInfo : nullptr,
+                                                          nullptr,  // pInitializeMemory
+                                                          0ULL,     // initializeMemorySize
+                                                          false,    // clearMemory
+                                                          vkDeviceMemory);
         if (result != VK_SUCCESS) {
             assert(!"Create Memory Failed!");
             break;
@@ -720,6 +736,8 @@ VkResult VkImageResource::CreateExportable(const VulkanDeviceContext* vkDevCtx,
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT};
             drmModInfo.drmFormatModifier = actualDrmModifier;
             drmModInfo.sharingMode = modifiedImageInfo.sharingMode;
+            drmModInfo.queueFamilyIndexCount = modifiedImageInfo.queueFamilyIndexCount;
+            drmModInfo.pQueueFamilyIndices = modifiedImageInfo.pQueueFamilyIndices;
 
             // Per VUID-VkPhysicalDeviceImageFormatInfo2-tiling-02313:
             // when tiling is DRM_FORMAT_MODIFIER_EXT and MUTABLE_FORMAT_BIT is
@@ -760,13 +778,17 @@ VkResult VkImageResource::CreateExportable(const VulkanDeviceContext* vkDevCtx,
                 exportMemInfo.pNext = &dedicatedInfo;
             }
         }
+        if ((exportMemInfo.pNext == nullptr) && RequiresDedicatedAllocation(vkDevCtx, device, image)) {
+            exportMemInfo.pNext = &dedicatedInfo;
+        }
 
         // Allocate memory with export capabilities
         VkSharedBaseObj<VulkanDeviceMemoryImpl> vkDeviceMemory;
         result = VulkanDeviceMemoryImpl::CreateWithExport(vkDevCtx,
                                                           memoryRequirements,
                                                           memoryPropertyFlags,
-                                                          (exportHandleTypes != 0) ? &exportMemInfo : nullptr,
+                                                          (exportHandleTypes != 0) ? static_cast<const void*>(&exportMemInfo)
+                                                                                   : exportMemInfo.pNext,
                                                           nullptr,  // pInitializeMemory
                                                           0ULL,     // initializeMemorySize
                                                           false,    // clearMemory

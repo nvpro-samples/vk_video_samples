@@ -337,6 +337,22 @@ TestCaseConfig TC017_Y410_to_RGBA() {
     return createYCbCr2RGBA("TC017_Y410_to_RGBA", TestFormat::Y410);
 }
 
+// Limited (narrow) range: Cb and Cr centred on 128 (8-bit) or 512 (10-bit), each with its own matrix.
+TestCaseConfig TC018_NV12_to_RGBA_LimitedRange() {
+    return createYCbCr2RGBA("TC018_NV12_to_RGBA_LimitedRange", TestFormat::NV12, VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709,
+                            VK_SAMPLER_YCBCR_RANGE_ITU_NARROW);
+}
+
+TestCaseConfig TC018b_P010_to_RGBA_LimitedRange() {
+    return createYCbCr2RGBA("TC018b_P010_to_RGBA_LimitedRange", TestFormat::P010, VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_601,
+                            VK_SAMPLER_YCBCR_RANGE_ITU_NARROW);
+}
+
+TestCaseConfig TC018c_I420_to_RGBA_LimitedRange() {
+    return createYCbCr2RGBA("TC018c_I420_to_RGBA_LimitedRange", TestFormat::I420, VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_2020,
+                            VK_SAMPLER_YCBCR_RANGE_ITU_NARROW);
+}
+
 // =============================================================================
 // Color Primaries Tests (BT.601, BT.709, BT.2020)
 // =============================================================================
@@ -1746,6 +1762,9 @@ std::vector<TestCaseConfig> getAllStandardTests() {
         TC015b_P212_to_RGBA(),
         TC016_YUV444_to_RGBA(),
         TC017_Y410_to_RGBA(),
+        TC018_NV12_to_RGBA_LimitedRange(),
+        TC018b_P010_to_RGBA_LimitedRange(),
+        TC018c_I420_to_RGBA_LimitedRange(),
 
         // Color primaries (BT.601, BT.709, BT.2020)
         TC020_RGBA_to_NV12_BT601(),
@@ -1892,6 +1911,9 @@ std::vector<TestCaseConfig> getYCbCr2RGBATests() {
         TC015_P210_to_RGBA(),
         TC016_YUV444_to_RGBA(),
         TC017_Y410_to_RGBA(),
+        TC018_NV12_to_RGBA_LimitedRange(),
+        TC018b_P010_to_RGBA_LimitedRange(),
+        TC018c_I420_to_RGBA_LimitedRange(),
     };
 }
 

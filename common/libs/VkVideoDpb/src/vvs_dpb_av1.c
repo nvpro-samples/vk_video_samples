@@ -167,9 +167,7 @@ VVS_DPB_API VkResult vvsDpbAV1Sequence(VvsDpb dpb, const VvsDpbAV1SequenceInfo* 
     const StdVideoAV1SequenceHeader* pHeader = pSequenceInfo->pStdSequenceHeader;
     const VkVideoEncodeAV1CapabilitiesKHR* pCaps = pSequenceInfo->pCapabilities;
     const VvsDpbGopInfo* pGop = pSequenceInfo->pGopInfo;
-    /* Without GOP information the GOP may have B pictures. */
-    const bool bipredictive = (pGop == NULL) || (pGop->gopStructure == VVS_DPB_GOP_STRUCTURE_UNSPECIFIED) ||
-                              (pGop->consecutiveBipredictiveFrameCount > 0U);
+    const bool bipredictive = vvsDpbGopMayHaveBipredictive(pGop);
     const bool intraRefresh =
         ((dpb->flags & VVS_DPB_CREATE_INTRA_REFRESH_BIT) != 0U) && (pSequenceInfo->pIntraRefreshCapabilities != NULL);
 

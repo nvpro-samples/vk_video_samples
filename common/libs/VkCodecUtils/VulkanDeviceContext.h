@@ -26,7 +26,7 @@
 #include <vulkan_interfaces.h>
 #include "VkCodecUtils/Helpers.h"
 #include <VkCodecUtils/HelpersDispatchTable.h>
-#include "VkShell/VkWsiDisplay.h"
+#include "VkCodecUtils/PresentSupport.h"
 #include "VkCodecUtils/VulkanSemaphoreDump.h"
 
 class VulkanDeviceContext : public vk::VkInterfaceFunctions {
@@ -47,6 +47,9 @@ public:
         DECODE   = VK_QUEUE_VIDEO_DECODE_BIT_KHR,
         ENCODE   = VK_QUEUE_VIDEO_ENCODE_BIT_KHR,
         PRESENT,
+        // The queue of GetVideoDecodeCopyQueueFamilyIdx(): the decode queue at index 0 when the decode
+        // family has transfers.
+        DECODE_COPY,
     };
 
     enum {
@@ -113,6 +116,21 @@ public:
     bool    GetVideoEncodeQueryResultStatusSupport() const { return m_videoEncodeQueryResultStatusSupport; }
     VkQueueFlags GetVideoDecodeQueueFlag() const { return m_videoDecodeQueueFlags; }
     VkQueueFlags GetVideoEncodeQueueFlag() const { return m_videoEncodeQueueFlags; }
+    // The family that copies the images of the video decode family (a decoder's copy to a linear image,
+    // a client's image readback or upload): the decode family when it supports transfers; otherwise
+    // the transfer-capable family a copy needs least of, by capability: a transfer-only family with a
+    // (1,1,1) image transfer granularity, then a compute family without graphics, then a graphics
+    // family. -1 without a decode family.
+    int32_t GetVideoDecodeCopyQueueFamilyIdx() const { return m_videoDecodeCopyQueueFamily; }
+    // Whether the copies of decoded images need a queue family other than the decode family. Images
+    // that both use are then created concurrent over the two families, and a copy waits for the decode
+    // on a semaphore.
+    bool HasSeparateVideoDecodeCopyQueueFamily() const {
+        return (m_videoDecodeCopyQueueFamily >= 0) && (m_videoDecodeCopyQueueFamily != m_videoDecodeQueueFamily);
+    }
+    // The queue of GetVideoDecodeCopyQueueFamilyIdx(), once the device has decode queues. A device the
+    // caller created (CreateVulkanDevice() with a VkDevice) has none in a separate family.
+    VkQueue GetVideoDecodeCopyQueue() const { return m_videoDecodeCopyQueue; }
     // The lock of a queue for one host access to it: a submit, a present or a wait for idle, which
     // Vulkan requires to be externally synchronized. The lock is the queue's, whichever role names
     // it: one VkQueue can be the graphics and the present queue, or the compute queue and a queue a
@@ -148,6 +166,9 @@ public:
                 break;
             case PRESENT:
                 m_queue = devCtx->m_presentQueue;
+                break;
+            case DECODE_COPY:
+                m_queue = devCtx->m_videoDecodeCopyQueue;
                 break;
             default:
                 assert(!"Invalid queue type!");
@@ -289,7 +310,7 @@ public:
     // first.
     void RetainLoaderHandle() { m_retainedLibHandle = true; }
 
-#if !defined(VK_USE_PLATFORM_WIN32_KHR)
+#if !defined(_WIN32)
     typedef void* VulkanLibraryHandleType;
 #else
     typedef HMODULE VulkanLibraryHandleType;
@@ -304,7 +325,7 @@ public:
                                      VkInstance vkInstance = VK_NULL_HANDLE,
                                      VkVideoCodecOperationFlagsKHR videoCodecs = VIDEO_CODEC_OPERATIONS_ALL,
                                      bool enableWsi = false,
-                                     bool enableWsiDirectMode = false,
+                                     bool enableWsiDirectMode = false,  // must be false: not supported
                                      bool enableValidation = false,
                                      bool enableVerboseValidation = false,
                                      bool enbaleVerboseDump = false,
@@ -354,7 +375,7 @@ public:
                                                                    /* VK_QUEUE_TRANSFER_BIT | */
                                                                    VK_QUEUE_VIDEO_DECODE_BIT_KHR |
                                                                    VK_QUEUE_VIDEO_ENCODE_BIT_KHR ),
-                                const VkWsiDisplay* pWsiDisplay = nullptr,
+                                const PresentSupport* pPresentSupport = nullptr,
                                 const VkQueueFlags requestVideoDecodeQueueMask = VK_QUEUE_VIDEO_DECODE_BIT_KHR |
                                                                                  VK_QUEUE_TRANSFER_BIT,
                                 const VkVideoCodecOperationFlagsKHR requestVideoDecodeQueueOperations =
@@ -439,6 +460,7 @@ private:
     int32_t  m_videoEncodeNumQueues;
     int32_t  m_videoDecodeEncodeComputeQueueFamily;
     int32_t  m_videoDecodeEncodeComputeNumQueues;
+    int32_t  m_videoDecodeCopyQueueFamily;
     VkQueueFlags m_videoDecodeQueueFlags;
     VkQueueFlags m_videoEncodeQueueFlags;
     uint32_t m_importedInstanceHandle : 1;
@@ -452,6 +474,7 @@ private:
     VkQueue                 m_computeQueue;
     VkQueue                 m_trasferQueue;
     VkQueue                 m_presentQueue;
+    VkQueue                 m_videoDecodeCopyQueue;
     std::vector<VkQueue>    m_videoDecodeQueues;
     std::vector<VkQueue>    m_videoEncodeQueues;
     // The mutex of each queue MtQueueMutex has locked, by handle (GetQueueMutex()).

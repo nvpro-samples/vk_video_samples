@@ -14,7 +14,7 @@
 * limitations under the License.
 */
 
-#if !defined(VK_USE_PLATFORM_WIN32_KHR)
+#if !defined(_WIN32)
 #include <dlfcn.h>
 #endif
 
@@ -34,10 +34,9 @@
 #include "Logger.h"
 #include "vulkan_ycbcr_image_mipmaps_nv.h"
 #ifdef VIDEO_DISPLAY_QUEUE_SUPPORT
-#include "VkShell/Shell.h"
 #endif // VIDEO_DISPLAY_QUEUE_SUPPORT
 
-#if !defined(VK_USE_PLATFORM_WIN32_KHR)
+#if !defined(_WIN32)
 PFN_vkGetInstanceProcAddr VulkanDeviceContext::LoadVk(VulkanLibraryHandleType &vulkanLibHandle,
                                                       const char * pCustomLoader)
 {
@@ -80,7 +79,7 @@ PFN_vkGetInstanceProcAddr VulkanDeviceContext::LoadVk(VulkanLibraryHandleType &v
     return reinterpret_cast<PFN_vkGetInstanceProcAddr>(symbol);
 }
 
-#else  // defined(VK_USE_PLATFORM_WIN32_KHR)
+#else  // defined(_WIN32)
 
 PFN_vkGetInstanceProcAddr VulkanDeviceContext::LoadVk(VulkanLibraryHandleType &vulkanLibHandle,
                                                       const char * pCustomLoader)
@@ -107,7 +106,7 @@ PFN_vkGetInstanceProcAddr VulkanDeviceContext::LoadVk(VulkanLibraryHandleType &v
 
     return getInstanceProcAddr;
 }
-#endif  // defined(VK_USE_PLATFORM_WIN32_KHR)
+#endif  // defined(_WIN32)
 
 VkResult VulkanDeviceContext::AddReqInstanceLayers(const char* const* requiredInstanceLayers, bool verbose)
 {
@@ -161,7 +160,7 @@ VkResult VulkanDeviceContext::AddReqInstanceExtensions(const char* const* requir
         if (name == nullptr) {
             break;
         }
-        m_reqInstanceExtensions.push_back(name);
+        AddReqInstanceExtension(name, verbose);
     }
 
     return VK_SUCCESS;
@@ -169,10 +168,17 @@ VkResult VulkanDeviceContext::AddReqInstanceExtensions(const char* const* requir
 
 VkResult VulkanDeviceContext::AddReqInstanceExtension(const char* requiredInstanceExtension, bool verbose)
 {
-    // Add the Vulkan video required instance extensions
-    if (requiredInstanceExtension) {
-        m_reqInstanceExtensions.push_back(requiredInstanceExtension);
+    // An extension is listed once: the window system's helper and this context may both name
+    // VK_KHR_surface.
+    if (requiredInstanceExtension == nullptr) {
+        return VK_SUCCESS;
     }
+    for (const char* name : m_reqInstanceExtensions) {
+        if ((name != nullptr) && (strcmp(name, requiredInstanceExtension) == 0)) {
+            return VK_SUCCESS;
+        }
+    }
+    m_reqInstanceExtensions.push_back(requiredInstanceExtension);
 
     return VK_SUCCESS;
 }
@@ -309,7 +315,7 @@ bool VulkanDeviceContext::HasAllDeviceExtensions(VkPhysicalDevice physDevice, co
     return hasAllRequiredExtensions;
 }
 
-#if !defined(VK_USE_PLATFORM_WIN32_KHR)
+#if !defined(_WIN32)
 #include <link.h>
 static int DumpSoLibs()
 {
@@ -389,7 +395,7 @@ VkResult VulkanDeviceContext::InitVkInstance(const char * pAppName, VkInstance v
         m_importedInstanceHandle = true;
     }
 
-#if !defined(VK_USE_PLATFORM_WIN32_KHR)
+#if !defined(_WIN32)
     // For debugging which .so libraries are loaded and in use
     if (false) {
         DumpSoLibs();
@@ -606,9 +612,48 @@ VkResult VulkanDeviceContext::InitDebugReport(bool validate, bool validateVerbos
     return CreateDebugReportCallbackEXT(m_instance, &debug_report_info, nullptr, &m_debugReport);
 }
 
+// The family that copies the images of videoFamily: videoFamily itself when it supports transfers. Otherwise,
+// by capability alone, a family without graphics and compute that copies images at a (1,1,1) granularity,
+// then a compute family without graphics, then a graphics family: graphics and compute families support
+// transfers whether or not they list VK_QUEUE_TRANSFER_BIT, and the less a family does, the less a copy
+// on it competes with other work.
+static int32_t SelectVideoCopyQueueFamily(const std::vector<VkQueueFamilyProperties2>& queues, int32_t videoFamily)
+{
+    if ((videoFamily < 0) || ((size_t)videoFamily >= queues.size())) {
+        return -1;
+    }
+    if ((queues[videoFamily].queueFamilyProperties.queueFlags & VK_QUEUE_TRANSFER_BIT) != 0) {
+        return videoFamily;
+    }
+    int32_t selected = -1;
+    int rank = 3;
+    for (size_t i = 0; i < queues.size(); i++) {
+        const VkQueueFamilyProperties& family = queues[i].queueFamilyProperties;
+        if (family.queueCount == 0) {
+            continue;
+        }
+        int familyRank = -1;
+        if ((family.queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0) {
+            familyRank = 2;
+        } else if ((family.queueFlags & VK_QUEUE_COMPUTE_BIT) != 0) {
+            familyRank = 1;
+        } else if (((family.queueFlags & VK_QUEUE_TRANSFER_BIT) != 0) &&
+                   (family.minImageTransferGranularity.width == 1) &&
+                   (family.minImageTransferGranularity.height == 1) &&
+                   (family.minImageTransferGranularity.depth == 1)) {
+            familyRank = 0;
+        }
+        if ((familyRank >= 0) && (familyRank < rank)) {
+            rank = familyRank;
+            selected = (int32_t)i;
+        }
+    }
+    return selected;
+}
+
 VkResult VulkanDeviceContext::InitPhysicalDevice(int32_t deviceId, const vk::DeviceUuidUtils& deviceUuid,
                                                  const VkQueueFlags requestQueueTypes,
-                                                 const VkWsiDisplay* pWsiDisplay,
+                                                 const PresentSupport* pPresentSupport,
                                                  const VkQueueFlags requestVideoDecodeQueueMask,
                                                  const VkVideoCodecOperationFlagsKHR requestVideoDecodeQueueOperations,
                                                  const VkQueueFlags requestVideoEncodeQueueMask,
@@ -816,14 +861,14 @@ VkResult VulkanDeviceContext::InitPhysicalDevice(int32_t deviceId, const vk::Dev
             }
 
             // present queue must support the surface
-            if ((pWsiDisplay != nullptr) &&
-                    (presentQueueFamily < 0) && pWsiDisplay->PhysDeviceCanPresent(physicalDevice, i)) {
+            if ((pPresentSupport != nullptr) &&
+                    (presentQueueFamily < 0) && pPresentSupport->CanPresent(physicalDevice, i)) {
                 if (dumpQueues) LOG_S_INFO << "\t Found present queue family " <<  i << "." << std::endl;
                 presentQueueFamily = i;
             }
 
             if (((foundQueueTypes & requestQueueTypes) == requestQueueTypes) &&
-                    ((pWsiDisplay == nullptr) || (presentQueueFamily >= 0))) {
+                    ((pPresentSupport == nullptr) || (presentQueueFamily >= 0))) {
 
                 // Selected a physical device
                 m_physDevice = physicalDevice;
@@ -839,6 +884,7 @@ VkResult VulkanDeviceContext::InitPhysicalDevice(int32_t deviceId, const vk::Dev
                 m_videoEncodeQueryResultStatusSupport = videoEncodeQueryResultStatus;
                 m_videoDecodeEncodeComputeQueueFamily = videoDecodeEncodeComputeQueueFamily;
                 m_videoDecodeEncodeComputeNumQueues = videoDecodeEncodeComputeNumQueues;
+                m_videoDecodeCopyQueueFamily = SelectVideoCopyQueueFamily(queues, videoDecodeQueueFamily);
                 m_transferQueueFamily = (transferQueueFamilyOnly != -1) ? transferQueueFamilyOnly : transferQueueFamily;
                 m_transferNumQueues = transferNumQueues;
 
@@ -1310,7 +1356,9 @@ VkResult VulkanDeviceContext::CreateVulkanDevice(int32_t numDecodeQueues,
             !requestQueue(numEncodeQueues > 0, m_videoEncodeQueueFamily,
                           (uint32_t)numEncodeQueues, false) ||
             !requestQueue(createComputeQueue, m_computeQueueFamily, 1, false) ||
-            !requestQueue(createTransferQueue, m_transferQueueFamily, 1, false)) {
+            !requestQueue(createTransferQueue, m_transferQueueFamily, 1, false) ||
+            !requestQueue((numDecodeQueues > 0) && HasSeparateVideoDecodeCopyQueueFamily(),
+                          m_videoDecodeCopyQueueFamily, 1, true)) {
             return VK_ERROR_INITIALIZATION_FAILED;
         }
 
@@ -1390,6 +1438,16 @@ VkResult VulkanDeviceContext::CreateVulkanDevice(int32_t numDecodeQueues,
         for (uint32_t queueIdx = 0; queueIdx < (uint32_t)numDecodeQueues; queueIdx++) {
             GetDeviceQueue(m_device, GetVideoDecodeQueueFamilyIdx(), queueIdx, &m_videoDecodeQueues[queueIdx]);
         }
+        // The copies of decoded images: on the decode queue when its family has transfers, else on a queue
+        // of the copy family, which a device created here has; a device the caller created has one known
+        // queue there only when it is the compute family's.
+        if (!HasSeparateVideoDecodeCopyQueueFamily()) {
+            m_videoDecodeCopyQueue = m_videoDecodeQueues[0];
+        } else if (!m_importedDeviceHandle) {
+            GetDeviceQueue(m_device, (uint32_t)m_videoDecodeCopyQueueFamily, 0, &m_videoDecodeCopyQueue);
+        } else if (createComputeQueue && (m_videoDecodeCopyQueueFamily == GetComputeQueueFamilyIdx())) {
+            m_videoDecodeCopyQueue = m_computeQueue;
+        }
     }
 
     if (numEncodeQueues) {
@@ -1433,6 +1491,7 @@ VulkanDeviceContext::VulkanDeviceContext()
     , m_videoEncodeNumQueues(0)
     , m_videoDecodeEncodeComputeQueueFamily(-1)
     , m_videoDecodeEncodeComputeNumQueues(0)
+    , m_videoDecodeCopyQueueFamily(-1)
     , m_videoDecodeQueueFlags(0)
     , m_videoEncodeQueueFlags(0)
     , m_importedInstanceHandle(false)
@@ -1445,6 +1504,7 @@ VulkanDeviceContext::VulkanDeviceContext()
     , m_computeQueue()
     , m_trasferQueue()
     , m_presentQueue()
+    , m_videoDecodeCopyQueue()
     , m_debugReport()
     , m_reqInstanceLayers()
     , m_reqInstanceExtensions()
@@ -1499,6 +1559,7 @@ VulkanDeviceContext::~VulkanDeviceContext() {
     m_gfxQueue = VK_NULL_HANDLE;
     m_computeQueue = VK_NULL_HANDLE;
     m_presentQueue = VK_NULL_HANDLE;
+    m_videoDecodeCopyQueue = VK_NULL_HANDLE;
     {
         std::lock_guard<std::mutex> lock(m_queueMutexesLock);
         m_queueMutexes.clear();
@@ -1519,15 +1580,15 @@ VulkanDeviceContext::~VulkanDeviceContext() {
     // own function-pointer table, another VulkanDeviceContext -- keeps
     // holding pointers into it after this object dies, and unloading it
     // underneath them is a crash rather than a leak avoided.
-#if !defined(VK_USE_PLATFORM_WIN32_KHR)
+#if !defined(_WIN32)
     if (m_libHandle && !m_retainedLibHandle) {
         dlclose(m_libHandle);
     }
-#else // defined(VK_USE_PLATFORM_WIN32_KHR)
+#else // defined(_WIN32)
     if (m_libHandle && !m_retainedLibHandle) {
         FreeLibrary(m_libHandle);
     }
-#endif // defined(VK_USE_PLATFORM_WIN32_KHR)
+#endif // defined(_WIN32)
 }
 
 const VkExtensionProperties* VulkanDeviceContext::FindExtension(const std::vector<VkExtensionProperties>& extensions,
@@ -1621,6 +1682,12 @@ VkResult VulkanDeviceContext::InitVulkanDecoderDevice(const char * pAppName,
                                                       bool enableInlineSessionParameters,
                                                       const char * pCustomLoader)
 {
+    // Presentation goes through the application's window; there is no direct-to-display path.
+    if (enableWsiDirectMode) {
+        LOG_ERROR("Direct-to-display presentation is not supported.\n");
+        return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
+
     static const char* const requiredInstanceLayers[] = {
         "VK_LAYER_KHRONOS_validation",
         nullptr
@@ -1655,7 +1722,7 @@ VkResult VulkanDeviceContext::InitVulkanDecoderDevice(const char * pAppName,
     static const char* const requiredWsiDeviceExtension[] = {
         // Add the WSI required device extensions
         VK_KHR_SWAPCHAIN_EXTENSION_NAME,
-#if !defined(VK_USE_PLATFORM_WIN32_KHR)
+#if !defined(_WIN32)
         // VK_EXT_DISPLAY_CONTROL_EXTENSION_NAME,
 #endif
         nullptr
@@ -1695,12 +1762,8 @@ VkResult VulkanDeviceContext::InitVulkanDecoderDevice(const char * pAppName,
 #ifdef VIDEO_DISPLAY_QUEUE_SUPPORT
     /********** Start WSI instance extensions support *******************************************/
     if (enableWsi) {
-        const std::vector<VkExtensionProperties>& wsiRequiredInstanceInstanceExtensions =
-                Shell::GetRequiredInstanceExtensions(enableWsiDirectMode);
-
-        for (size_t e = 0; e < wsiRequiredInstanceInstanceExtensions.size(); e++) {
-            AddReqInstanceExtension(wsiRequiredInstanceInstanceExtensions[e].extensionName);
-        }
+        // The caller adds the surface extension of its window system before this call;
+        // this context names no window system.
 
         // Add the WSI required instance extensions
         AddReqInstanceExtensions(requiredWsiInstanceExtensions);

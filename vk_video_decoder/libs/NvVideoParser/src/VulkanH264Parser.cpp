@@ -1665,7 +1665,8 @@ bool VulkanH264Decoder::dpb_sequence_start(slice_header_s *slh)
         nvParserLog("WARNING: num_ref_frames violates level restrictions (%d/%d)\n", sps->max_num_ref_frames, MaxDpbSize);
         MaxDpbSize = sps->max_num_ref_frames;
     }
-    nvsi.nMinNumDpbSlots = std::min((MaxDpbSize + 1), (MAX_DPB_SIZE + 1)); // one extra slot for the current setup
+    // The references the SPS allows and the current picture: the DPB slots the session takes.
+    nvsi.nMinNumDpbSlots = std::min<int32_t>(sps->max_num_ref_frames + 1, MAX_DPB_SIZE + 1);
     nvsi.codecProfile = sps->profile_idc;
 
     if (!init_sequence(&nvsi)) {

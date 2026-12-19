@@ -439,8 +439,10 @@ public:
             m_deNormalizeScale[cCr] = m_deNormalizeScale[cCb] = narrowCbCrdiv;
             // m_deNormalizeShift[cCb] = m_deNormalizeShift[cCb] = cbCrBitAdjOffset;
 
+            // Cb and Cr centred on zero, as the full range ones are: the offset (128 at 8 bits), not the
+            // minimum, is the zero of a chroma sample.
             m_normalizeScale[cCr] = m_normalizeScale[cCb] = ((double)renormalizeScaleValue)/narrowCbCrdiv;
-            m_normalizeShift[cCr] = m_normalizeShift[cCb] = -(((double)(cbCrMin))/renormalizeScaleValue);
+            m_normalizeShift[cCr] = m_normalizeShift[cCb] = -(((double)(cbCrBitAdjOffset))/renormalizeScaleValue);
         }
         break;
         default:

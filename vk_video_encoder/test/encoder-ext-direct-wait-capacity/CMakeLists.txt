@@ -119,6 +119,11 @@ set_tests_properties(EncoderExtLegacySubmitWaitArrayCapacity PROPERTIES
 # profile, and everything else is unchanged.
 #
 # The ceiling is the same one, for the same reason, and names the same defect.
+#
+# A device that reports no B picture references for the profile (RADV's H.265
+# encode: maxL1ReferenceCount and maxBPictureL0ReferenceCount 0) codes no B
+# picture, so the reordering under test cannot run there: the test exits 77
+# (skipped) when every other check passed.
 vvs_add_validation_gated_test(EncoderExtLegacySubmitWaitArrayCapacityH265
     TARGET ${PROJECT_NAME}
     ARGS   --h265

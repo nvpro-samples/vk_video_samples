@@ -322,7 +322,17 @@ target_include_directories(
     ${VULKAN_VIDEO_APIS_INCLUDE}
     )
 
+# The presenter of the demos and test applications that open a window (GLFW).
+if((BUILD_DEMOS OR BUILD_TESTS) AND NOT DEFINED DEQP_TARGET)
+    add_subdirectory(common/libs/VkPresent)
+endif()
+
 # Build components based on options
+
+# vkvideo-dpb, the DPB library: the encoder's planners and the decoder's slot mapper.
+add_subdirectory(common/libs/VkVideoDpb)
+# vkvideo-packet: the decode packet's trace, record and replay.
+add_subdirectory(vk_video_decoder/libs/VkVideoPacket)
 
 ############ VULKAN_VIDEO_PARSER_LIB ######################################
 if(BUILD_VIDEO_PARSER)
@@ -432,6 +442,11 @@ endif()
     if(BUILD_TESTS AND NOT DEFINED DEQP_TARGET)
         add_subdirectory(vk_video_decoder/test/vulkan-video-simple-dec)
         add_subdirectory(vk_video_decoder/test/vulkan-video-dec)
+        add_subdirectory(vk_video_decoder/test/session-memory)
+        add_subdirectory(vk_video_decoder/test/decoder-interface)
+        # How the decoder produces its linear output, device-free: the filter where the decode
+        # family has no transfer, the copy where it has.
+        add_subdirectory(vk_video_decoder/test/linear-output-path)
         # The video session parameters objects a decode keeps alive, counted by
         # a test layer over streams that send their parameter sets again with
         # every key frame.
@@ -594,8 +609,6 @@ if(BUILD_ENCODER)
             message(STATUS "Vulkan Video Encoder Lib: ${VULKAN_VIDEO_ENCODER_LIB_WITH_PATH}" )
         endif()
     endif()
-    # vkvideo-dpb, the encoder's DPB library.
-    add_subdirectory(common/libs/VkVideoDpb)
     if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/vk_video_encoder/libs")
         add_subdirectory(vk_video_encoder/libs)
     else()
