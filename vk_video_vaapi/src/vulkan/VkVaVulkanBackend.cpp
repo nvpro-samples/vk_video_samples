@@ -39,13 +39,26 @@
  * from one after it, on the queue of the surface copies; an RGB surface is an image of the backend's own,
  * which the filter uses directly. A processing picture is complete when vaEndPicture returns.
  *
- * Environment: VULKAN_VA_ASYNC, and those of VkVaDevice.h and VkVaDriver.h.
+ * Linear imports. A client such as Chromium's VA encoder imports its input frame's linear dma-buf
+ * (VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME) as a new surface every frame and destroys it after the encode,
+ * while its producer cycles through a set of buffers. A destroyed linear import leaves two things to the
+ * backend (VkVaLruCache.h): its buffer and imported memory to the import cache, under the dma-buf's identity
+ * and layout, which the next import of the same buffer takes back with no memory import; and its surface's
+ * own image to the image pool, under the image's shape, which the next linear import of that shape takes,
+ * whatever buffer it imports, with no image allocation. The content is still copied from the buffer before
+ * every GPU read, as every linear import's is. Both are open while the display has a context, so that an
+ * idle display keeps no client buffer or image alive.
+ *
+ * Environment: VULKAN_VA_ASYNC, VULKAN_VA_IMPORT_CACHE (the import cache's entries, 8 by default; 0 turns
+ * it off), VULKAN_VA_IMAGE_POOL (the image pool's, 4 by default; 0 turns it off), and those of VkVaDevice.h
+ * and VkVaDriver.h.
  */
 
 #if VA_API_SUPPORT
 
 #include <va/va_drmcommon.h>
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -55,6 +68,7 @@
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 #include "VkCodecUtils/VkBufferResource.h"
@@ -64,6 +78,7 @@
 #include "VkVaDevice.h"
 #include "VkVaDriver.h"
 #include "VkVaEncodeSession.h"
+#include "VkVaLruCache.h"
 #include "VkVaVideoProc.h"
 #include "VkVaVulkanBackend.h"
 #include "VkVideoDecoder/VkVideoDecoder.h"
@@ -145,6 +160,21 @@ Completion CompletionMode() {
     return Completion::SharedSurfaces;
 }
 
+// A cache's capacity from the environment variable name, fallback when it is unset or not a number; at most 256.
+// The import cache (VULKAN_VA_IMPORT_CACHE) holds 8 by default: Chromium's WebCodecs producers cycle through 5
+// buffers per stream. The image pool (VULKAN_VA_IMAGE_POOL) holds 4: an image is free between its surface's
+// destroy and the next import, and Chromium keeps at most 4 encodes outstanding, so no more surfaces than
+// that go between two imports.
+size_t CacheCapacity(const char* name, size_t fallback) {
+    const char* value = getenv(name);
+    if ((value == nullptr) || (*value == '\0')) {
+        return fallback;
+    }
+    char* end = nullptr;
+    const unsigned long capacity = strtoul(value, &end, 10);
+    return ((end != nullptr) && (*end == '\0')) ? std::min<unsigned long>(capacity, 256) : fallback;
+}
+
 // A storage image of video processing: an RGB surface's own image, or the intermediate a Y'CbCr surface is
 // copied into or out of. Shared by the queue family of the surface copies and the compute family.
 struct ProcImage {
@@ -177,6 +207,8 @@ struct DerivedCopy {
     std::vector<uint8_t> snapshot;
 };
 
+struct PooledImage;
+
 // What the backend keeps for a VA surface.
 struct VulkanSurface final : VkVaBackendState {
     VkVaDevice* device = nullptr;
@@ -205,10 +237,16 @@ struct VulkanSurface final : VkVaBackendState {
         VkDeviceMemory memory = VK_NULL_HANDLE;
         VkDeviceSize offsets[2] = {};
         uint32_t pitches[2] = {};
+        // A descriptor of the dma-buf of the backend's own while the import may be cached: it keeps the
+        // dma-buf, and so its inode, which names it in the cache's key, whatever the import holds. -1 for none.
+        int dmabuf = -1;
         ~LinearSource() {
             if (device) {
                 device->vkDevCtx.DestroyBuffer(device->vkDevCtx.getDevice(), buffer, nullptr);
                 device->vkDevCtx.FreeMemory(device->vkDevCtx.getDevice(), memory, nullptr);
+            }
+            if (dmabuf >= 0) {
+                close(dmabuf);
             }
         }
     };
@@ -223,16 +261,65 @@ struct VulkanSurface final : VkVaBackendState {
     std::shared_ptr<DerivedCopy> derived;
     // An RGB surface's image (format->rgb); every use of it completes before the call that makes it returns.
     std::unique_ptr<ProcImage> rgb;
+    // When a linear import goes, its buffer goes into the backend's import cache under the key it was imported
+    // with, and its own image into the image pool under the image's shape; both null for every other surface.
+    std::shared_ptr<VkVaLruCache<VkVaLinearImportKey, std::shared_ptr<LinearSource>>> importCache;
+    VkVaLinearImportKey importKey;
+    std::shared_ptr<VkVaLruCache<VkVaSurfaceImageKey, PooledImage>> imagePool;
+    VkVaSurfaceImageKey imageKey;
 
-    ~VulkanSurface() override {
+    ~VulkanSurface() override;
+};
+
+// A destroyed linear import's own image in the backend's image pool: a decode device surface. The decode
+// device keeps its access state, so the next surface that takes it waits on the GPU for the copies and
+// encodes of the surface before, and moves it from the layout they left it in. Freed as a destroyed
+// surface's image is.
+struct PooledImage {
+    VkVaDevice* device = nullptr;
+    SurfaceId id = NoSurface;
+
+    PooledImage() = default;
+    PooledImage(VkVaDevice* owner, SurfaceId surface) : device(owner), id(surface) {}
+    PooledImage(PooledImage&& other) noexcept : device(other.device), id(std::exchange(other.id, NoSurface)) {}
+    PooledImage& operator=(PooledImage&& other) noexcept {
+        if (this != &other) {
+            Release();
+            device = other.device;
+            id = std::exchange(other.id, NoSurface);
+        }
+        return *this;
+    }
+    ~PooledImage() { Release(); }
+    void Release() {
         if (id != NoSurface) {
             device->decodeDevice->DestroySurface(id);
-        }
-        if (dmabufFd >= 0) {
-            close(dmabufFd);
+            id = NoSurface;
         }
     }
 };
+using ImportCache = VkVaLruCache<VkVaLinearImportKey, std::shared_ptr<VulkanSurface::LinearSource>>;
+using ImagePool = VkVaLruCache<VkVaSurfaceImageKey, PooledImage>;
+
+// The surface goes when its last holder lets it go, after vaDestroySurfaces and after any call that still
+// uses it on another thread. A linear import's buffer and image are parked then, unless the device is lost;
+// a copy in flight holds the buffer itself. What a cache does not keep is freed here, outside its lock.
+VulkanSurface::~VulkanSurface() {
+    if (!device->lost) {
+        if (importCache && linear) {
+            importCache->Park(importKey, std::move(linear));
+        }
+        if (imagePool && (id != NoSurface)) {
+            imagePool->Park(imageKey, PooledImage(device, std::exchange(id, NoSurface)));
+        }
+    }
+    if (id != NoSurface) {
+        device->decodeDevice->DestroySurface(id);
+    }
+    if (dmabufFd >= 0) {
+        close(dmabufFd);
+    }
+}
 
 // The filter of one kind of processing picture.
 struct ProcFilterKey {
@@ -379,6 +466,21 @@ VkSamplerYcbcrModelConversion ModelOf(VkVaProcMatrix matrix) {
     }
 }
 
+// The image pool's key of a surface's own image: everything it is made from.
+VkVaSurfaceImageKey ImageKeyOf(const vk::video::dec::SurfaceCreateInfo& info) {
+    VkVaSurfaceImageKey key;
+    key.format = static_cast<uint32_t>(info.format);
+    key.extentWidth = info.extent.width;
+    key.extentHeight = info.extent.height;
+    key.usage = static_cast<uint32_t>(info.consumerUsage);
+    key.drmFormatModifier = info.drmFormatModifier;
+    key.familyCount = std::min<uint32_t>(info.queueFamilyIndexCount, 2);
+    for (uint32_t i = 0; i < key.familyCount; i++) {
+        key.families[i] = info.pQueueFamilyIndices[i];
+    }
+    return key;
+}
+
 class VkVaVulkanBackend final : public VkVaBackend {
    public:
     explicit VkVaVulkanBackend(VkVaDevice* device) : m_device(device) {
@@ -390,6 +492,15 @@ class VkVaVulkanBackend final : public VkVaBackend {
                 m_sizeAlignment = std::max<VkDeviceSize>(m_sizeAlignment, probe.minBitstreamBufferSizeAlignment);
             }
         }
+        // Closed until the first context (CreateContext).
+        m_importCache->SetOpen(false);
+        m_imagePool->SetOpen(false);
+    }
+    // vaTerminate: the surfaces are gone, and what they parked goes with the backend. A surface a call on
+    // another thread still holds finds the caches closed and frees its import and image itself.
+    ~VkVaVulkanBackend() override {
+        m_importCache->SetOpen(false);
+        m_imagePool->SetOpen(false);
     }
 
     const VkVaCapabilities& Capabilities() const override { return m_device->caps; }
@@ -439,7 +550,8 @@ class VkVaVulkanBackend final : public VkVaBackend {
     // The decode device surface of a VA surface id, without making one; NoSurface for none.
     SurfaceId FindSurface(VASurfaceID id);
     // A legacy DRM_PRIME import (VASurfaceAttribExternalBuffers): the request's buffer, in the linear
-    // layout its descriptor gives, imported as a Vulkan buffer the surface copies from.
+    // layout its descriptor gives, imported as a Vulkan buffer the surface copies from; or the import of a
+    // destroyed surface of the same dma-buf in the same layout, from the import cache.
     VAStatus ImportLinearSource(VulkanSurface& state, const VkVaSurface& surface, const VkVaSurfaceRequest& request);
     // Takes the image of an imported dma-buf from its exporter, with the picture the buffer holds.
     VAStatus AcquireImportedImage(SurfaceId id);
@@ -529,6 +641,14 @@ class VkVaVulkanBackend final : public VkVaBackend {
     std::mutex m_procMutex;
     uint32_t m_procFamilies[2] = {};
     uint32_t m_procFamilyCount = 0;
+    // What destroyed linear imports leave (the file comment). The surfaces they come from hold them too: a
+    // surface may go after the backend. Their locks come after every other lock of the backend's, and neither
+    // is taken under the other; nothing is freed under them.
+    const std::shared_ptr<ImportCache> m_importCache = std::make_shared<ImportCache>(CacheCapacity("VULKAN_VA_IMPORT_CACHE", 8));
+    const std::shared_ptr<ImagePool> m_imagePool = std::make_shared<ImagePool>(CacheCapacity("VULKAN_VA_IMAGE_POOL", 4));
+    // The decode device surface a surface's own image is made as (AcquireSurface); families holds the
+    // queue families info names.
+    vk::video::dec::SurfaceCreateInfo OwnImageInfo(const VulkanSurface& state, uint32_t families[2]) const;
 };
 
 VkResult VkVaVulkanBackend::AcquireStaging(VkDeviceSize size, bool readback, VkSharedBaseObj<VkBufferResource>& buffer) {
@@ -687,6 +807,19 @@ VAStatus VkVaVulkanBackend::CreateSurface(VkVaSurface& surface, const VkVaSurfac
         if (status != VA_STATUS_SUCCESS) {
             return status;
         }
+        // The surface's own image: a free one of its shape from the image pool, whichever buffer it held, or
+        // one AcquireSurface makes at the first GPU use. A pooled image keeps its access state (layout, the
+        // copies and encodes to wait for); contentVersion and the rest are the new surface's.
+        if (m_imagePool->Capacity() > 0) {
+            uint32_t families[2];
+            const VkVaSurfaceImageKey imageKey = ImageKeyOf(OwnImageInfo(*state, families));
+            PooledImage pooled;
+            if (!m_device->lost && m_imagePool->Take(imageKey, &pooled)) {
+                state->id = std::exchange(pooled.id, NoSurface);
+            }
+            state->imagePool = m_imagePool;
+            state->imageKey = imageKey;
+        }
         state->shared = true;
     } else if (request.memoryType != VA_SURFACE_ATTRIB_MEM_TYPE_VA) {
         return VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE;
@@ -724,6 +857,31 @@ VAStatus VkVaVulkanBackend::ImportLinearSource(VulkanSurface& state, const VkVaS
         }
     }
 
+    const int clientFd = static_cast<int>(external->buffers[request.externalIndex]);
+    // The import cache's key (VkVaLruCache.h): the dma-buf's identity and the layout the client describes.
+    VkVaLinearImportKey key;
+    struct stat dmabufStatus = {};
+    const bool keyed = (m_importCache->Capacity() > 0) && (fstat(clientFd, &dmabufStatus) == 0);
+    if (keyed) {
+        key.device = static_cast<uint64_t>(dmabufStatus.st_dev);
+        key.inode = static_cast<uint64_t>(dmabufStatus.st_ino);
+        key.dataSize = external->data_size;
+        for (uint32_t plane = 0; plane < 2; plane++) {
+            key.offsets[plane] = external->offsets[plane];
+            key.pitches[plane] = external->pitches[plane];
+        }
+        key.fourcc = state.format->fourcc;
+        key.width = surface.width;
+        key.height = surface.height;
+        std::shared_ptr<VulkanSurface::LinearSource> cached;
+        if (!m_device->lost && m_importCache->Take(key, &cached)) {
+            state.linear = std::move(cached);
+            state.importCache = m_importCache;
+            state.importKey = key;
+            return VA_STATUS_SUCCESS;
+        }
+    }
+
     VulkanDeviceContext& vkDevCtx = m_device->vkDevCtx;
     const VkDevice device = vkDevCtx.getDevice();
     auto source = std::make_shared<VulkanSurface::LinearSource>();
@@ -738,7 +896,6 @@ VAStatus VkVaVulkanBackend::ImportLinearSource(VulkanSurface& state, const VkVaS
     if (result != VK_SUCCESS) {
         return Lost(result);
     }
-    const int clientFd = static_cast<int>(external->buffers[request.externalIndex]);
     // The dma-buf's own size: the import takes the whole buffer, which holds at least the planes.
     const off_t bufferSize = lseek(clientFd, 0, SEEK_END);
     if ((bufferSize < 0) || (static_cast<VkDeviceSize>(bufferSize) < external->data_size)) {
@@ -790,6 +947,13 @@ VAStatus VkVaVulkanBackend::ImportLinearSource(VulkanSurface& state, const VkVaS
         source->pitches[plane] = external->pitches[plane];
     }
     source->device = m_device;
+    if (keyed) {
+        source->dmabuf = dup(clientFd);
+        if (source->dmabuf >= 0) {
+            state.importCache = m_importCache;
+            state.importKey = key;
+        }
+    }
     state.linear = std::move(source);
     return VA_STATUS_SUCCESS;
 }
@@ -968,21 +1132,8 @@ VAStatus VkVaVulkanBackend::AcquireSurface(VkVaSurface& surface, SurfaceId* id) 
         if (m_device->lost) {
             return VA_STATUS_ERROR_OPERATION_FAILED;
         }
-        vk::video::dec::SurfaceCreateInfo info;
-        info.format = state->format->format;
-        info.extent = state->extent;
-        info.consumerUsage = VkVaDevice::kConsumerUsage;
-        // A surface an encode can read is shared with the encode queue family, and every surface with the
-        // family of the copies when that is not the decode family: they use it with no queue family
-        // ownership transfer.
-        if (m_device->probe.surfacesEncodeInput) {
-            info.consumerUsage |= VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR;
-        }
         uint32_t sharingFamilies[2];
-        info.queueFamilyIndexCount = m_device->SurfaceSharingFamilies(m_device->probe.surfacesEncodeInput, sharingFamilies);
-        info.pQueueFamilyIndices = (info.queueFamilyIndexCount > 0) ? sharingFamilies : nullptr;
-        info.drmFormatModifier = m_device->SurfaceModifier(info.format);
-        info.exportHandleTypes = (info.drmFormatModifier != 0) ? VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT : 0;
+        const vk::video::dec::SurfaceCreateInfo info = OwnImageInfo(*state, sharingFamilies);
         const VkResult result = m_device->decodeDevice->CreateSurfaces(info, 1, &state->id);
         if (result != VK_SUCCESS) {
             state->id = NoSurface;
@@ -993,6 +1144,24 @@ VAStatus VkVaVulkanBackend::AcquireSurface(VkVaSurface& surface, SurfaceId* id) 
     }
     *id = state->id;
     return VA_STATUS_SUCCESS;
+}
+
+vk::video::dec::SurfaceCreateInfo VkVaVulkanBackend::OwnImageInfo(const VulkanSurface& state, uint32_t families[2]) const {
+    vk::video::dec::SurfaceCreateInfo info;
+    info.format = state.format->format;
+    info.extent = state.extent;
+    info.consumerUsage = VkVaDevice::kConsumerUsage;
+    // A surface an encode can read is shared with the encode queue family, and every surface with the
+    // family of the copies when that is not the decode family: they use it with no queue family
+    // ownership transfer.
+    if (m_device->probe.surfacesEncodeInput) {
+        info.consumerUsage |= VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR;
+    }
+    info.queueFamilyIndexCount = m_device->SurfaceSharingFamilies(m_device->probe.surfacesEncodeInput, families);
+    info.pQueueFamilyIndices = (info.queueFamilyIndexCount > 0) ? families : nullptr;
+    info.drmFormatModifier = m_device->SurfaceModifier(info.format);
+    info.exportHandleTypes = (info.drmFormatModifier != 0) ? VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT : 0;
+    return info;
 }
 
 SurfaceId VkVaVulkanBackend::FindSurface(VASurfaceID id) {
@@ -1037,6 +1206,8 @@ VAStatus VkVaVulkanBackend::CreateContext(VkVaContext& context) {
     {
         std::lock_guard<std::mutex> lock(m_contextsMutex);
         m_contexts.push_back(state.get());
+        m_importCache->SetOpen(true);
+        m_imagePool->SetOpen(true);
     }
     context.backend = std::move(state);
     return VA_STATUS_SUCCESS;
@@ -2504,8 +2675,24 @@ void VkVaVulkanBackend::DestroyContext(VAContextID, VkVaContext& context) {
         state->decodeContext->Flush();
     }
     std::vector<ParkedStream> released;
+    // Freed after the lock is let go.
+    std::vector<std::shared_ptr<VulkanSurface::LinearSource>> imports;
+    std::vector<PooledImage> images;
     std::lock_guard<std::mutex> lock(m_contextsMutex);
     m_contexts.erase(std::remove(m_contexts.begin(), m_contexts.end(), state), m_contexts.end());
+    // A display with no context keeps no client buffer or image alive: the caches close until the next context.
+    if (m_contexts.empty()) {
+        imports = m_importCache->SetOpen(false);
+        images = m_imagePool->SetOpen(false);
+        const ImportCache::Counts importCounts = m_importCache->Statistics();
+        const ImagePool::Counts imageCounts = m_imagePool->Statistics();
+        driver->Log(VkVaLogLevel::Info,
+                    "linear import cache: %llu hits, %llu misses, %llu evictions; image pool: %llu hits, %llu misses, %llu "
+                    "evictions\n",
+                    static_cast<unsigned long long>(importCounts.hits), static_cast<unsigned long long>(importCounts.misses),
+                    static_cast<unsigned long long>(importCounts.evictions), static_cast<unsigned long long>(imageCounts.hits),
+                    static_cast<unsigned long long>(imageCounts.misses), static_cast<unsigned long long>(imageCounts.evictions));
+    }
     if (ParksStreams(state->profile) && state->decodeContext && state->configured) {
         ParkedStream parked;
         parked.profile = state->profile;

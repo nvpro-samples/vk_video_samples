@@ -58,6 +58,7 @@ add_library(vkvideo-vaapi-core STATIC
     src/core/VkVaBackend.h
     src/core/VkVaDriver.cpp
     src/core/VkVaDriver.h
+    src/core/VkVaLruCache.h
     src/core/VkVaObjects.h
     src/core/VkVaVideoProc.cpp
     src/core/VkVaVideoProc.h
@@ -386,6 +387,16 @@ if(BUILD_TESTS)
     target_compile_options(vkva-roi-core-test PRIVATE ${VKVA_WARNINGS})
     add_test(NAME VaapiCoreRoi COMMAND vkva-roi-core-test ${CMAKE_CURRENT_BINARY_DIR}/roi-capture)
     set_tests_properties(VaapiCoreRoi PROPERTIES LABELS "device-free")
+
+    # The import cache and image pool of destroyed linear imports, device-free: key matching on every field,
+    # the LRU and its evictions, Chromium's buffer rotations, open and close, and parks and takes from several
+    # threads.
+    find_package(Threads REQUIRED)
+    add_executable(vkva-import-cache-test tests/capture/vkva_import_cache_test.cpp)
+    target_link_libraries(vkva-import-cache-test PRIVATE vkvideo-vaapi-core Threads::Threads)
+    target_compile_options(vkva-import-cache-test PRIVATE ${VKVA_WARNINGS})
+    add_test(NAME VaapiImportCache COMMAND vkva-import-cache-test)
+    set_tests_properties(VaapiImportCache PROPERTIES LABELS "device-free")
 
     # The capture format, device-free: every record kind round-trips; truncation and damage are errors.
     add_executable(vkva-trace-test tests/trace/vkva_trace_test.cpp)
