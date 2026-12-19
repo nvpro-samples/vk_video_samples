@@ -86,6 +86,11 @@ TestCaseConfig TC015_P210_to_RGBA();        // 10-bit 4:2:2 2-plane
 TestCaseConfig TC016_YUV444_to_RGBA();      // 8-bit 4:4:4 3-plane
 TestCaseConfig TC017_Y410_to_RGBA();        // 10-bit 4:4:4 packed
 
+// Limited range
+TestCaseConfig TC018_NV12_to_RGBA_LimitedRange();   // 8-bit 4:2:0 2-plane, BT.709
+TestCaseConfig TC018b_P010_to_RGBA_LimitedRange();  // 10-bit 4:2:0 2-plane, BT.601
+TestCaseConfig TC018c_I420_to_RGBA_LimitedRange();  // 8-bit 4:2:0 3-plane, BT.2020
+
 // =============================================================================
 // Color Primaries Tests (BT.601, BT.709, BT.2020)
 // =============================================================================
@@ -319,6 +324,15 @@ std::vector<TestCaseConfig> getColorPrimariesTests();
  * @brief Get transfer operation tests (pre/post transfer, transfer-only)
  */
 std::vector<TestCaseConfig> getTransferTests();
+
+// FLAG_INPUT_SCALE: scaled and cropped conversions, validated against the CPU bilinear model.
+TestCaseConfig TC130_NV12_Downscale_1920x1080_to_1280x720();
+TestCaseConfig TC131_NV12_CropUpscale_960x540_to_1920x1080();
+TestCaseConfig TC132_P010_to_NV12_Downscale();
+TestCaseConfig TC133_NV12_to_P010_Upscale();
+TestCaseConfig TC134_RGBA_to_NV12_CropDownscale();
+TestCaseConfig TC135_NV12_Scale_SameSize();
+std::vector<TestCaseConfig> getScaleTests();
 
 /**
  * @brief A defined case that no set runs, and the defect that keeps it out

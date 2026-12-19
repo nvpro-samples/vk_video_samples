@@ -25,7 +25,9 @@ set(LIBNVPARSER
   include/VulkanVideoDecoder.h
   ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkCodecUtils/VkVideoRefCountBase.h
   ${VULKAN_VIDEO_PARSER_INCLUDE}/../NvVideoParser/nvVulkanVideoUtils.h
-  ${VULKAN_VIDEO_PARSER_INCLUDE}/VulkanVideoParser.h
+  ${VULKAN_VIDEO_PARSER_INCLUDE}/VkVideoDecodePacket.h
+  ${VULKAN_VIDEO_PARSER_INCLUDE}/VkVideoDecodeDevice.h
+  ${VULKAN_VIDEO_PARSER_INCLUDE}/VkVideoPacketParser.h
   ${VULKAN_VIDEO_PARSER_INCLUDE}/VulkanVideoParserParams.h
   ${VULKAN_VIDEO_PARSER_INCLUDE}/PictureBufferBase.h
   ${VULKAN_VIDEO_PARSER_INCLUDE}/VulkanVideoParserIf.h
@@ -35,6 +37,7 @@ set(LIBNVPARSER
   src/VulkanVP9Decoder.cpp
   src/VulkanAV1GlobalMotionDec.cpp
   src/VulkanVideoDecoder.cpp
+  src/VulkanPacketParser.cpp
   src/cpudetect.cpp
 )
 
@@ -124,6 +127,9 @@ endif()
 target_link_libraries(${VULKAN_VIDEO_PARSER_LIB} ${NVPARSER_START_CODE_OBJECTS})
 
 target_include_directories(${VULKAN_VIDEO_PARSER_LIB} PUBLIC ${VULKAN_VIDEO_PARSER_INCLUDE} ${VULKAN_VIDEO_PARSER_INCLUDE}/../NvVideoParser PRIVATE include)
+# The decode packet names its reference state with the DPB library's entries (vvs_dpb_map.h); the
+# packet parser uses its types only and links nothing of it.
+target_include_directories(${VULKAN_VIDEO_PARSER_LIB} PUBLIC $<TARGET_PROPERTY:vkvideo-dpb,INTERFACE_INCLUDE_DIRECTORIES>)
 target_compile_definitions(${VULKAN_VIDEO_PARSER_LIB}
     PRIVATE NVPARSER_IMPLEMENTATION
     PUBLIC NVPARSER_SHAREDLIB
@@ -144,6 +150,7 @@ endif()
 
 add_library(${VULKAN_VIDEO_PARSER_STATIC_LIB} STATIC ${LIBNVPARSER})
 target_include_directories(${VULKAN_VIDEO_PARSER_STATIC_LIB} PUBLIC ${VULKAN_VIDEO_PARSER_INCLUDE} ${VULKAN_VIDEO_PARSER_INCLUDE}/../NvVideoParser PRIVATE include)
+target_include_directories(${VULKAN_VIDEO_PARSER_STATIC_LIB} PUBLIC $<TARGET_PROPERTY:vkvideo-dpb,INTERFACE_INCLUDE_DIRECTORIES>)
 target_link_libraries(${VULKAN_VIDEO_PARSER_STATIC_LIB} ${NVPARSER_START_CODE_OBJECTS})
 
 install(TARGETS ${VULKAN_VIDEO_PARSER_LIB} ${VULKAN_VIDEO_PARSER_STATIC_LIB}

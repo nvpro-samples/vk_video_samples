@@ -138,8 +138,9 @@ def mmco5_poc(kind, poc):
     return [0, 0]
 
 
-def compare_info(codec, report, key, kind, std, stored):
-    """ref-info: the reference's Std information against the one its picture was set up with."""
+def compare_info(codec, report, key, kind, std, stored, category="ref-info"):
+    """ref-info: the reference's Std information against the one its picture was set up with. A
+    non-existing H.264 reference's difference is filed under category "nonexisting"."""
     if stored is None:
         return
     if codec == "h264":
@@ -148,16 +149,16 @@ def compare_info(codec, report, key, kind, std, stored):
         if short_term and std.get("frame_num") == 0 and stored.get("frame_num") != 0:
             set_up = mmco5_poc(kind, set_up)
         elif short_term:
-            report.check("ref-info", key, "frame_num", stored.get("frame_num"), std.get("frame_num"))
+            report.check(category, key, "frame_num", stored.get("frame_num"), std.get("frame_num"))
         if kind in ("frame", "top"):
-            report.check("ref-info", key, f"{kind} PicOrderCnt[0]", set_up[0], poc[0])
+            report.check(category, key, f"{kind} PicOrderCnt[0]", set_up[0], poc[0])
         if kind in ("frame", "bottom"):
-            report.check("ref-info", key, f"{kind} PicOrderCnt[1]", set_up[1], poc[1])
+            report.check(category, key, f"{kind} PicOrderCnt[1]", set_up[1], poc[1])
     elif codec == "h265":
-        report.check("ref-info", key, "PicOrderCntVal", stored.get("poc"), std.get("poc"))
+        report.check(category, key, "PicOrderCntVal", stored.get("poc"), std.get("poc"))
     elif codec == "av1":
         for name in sorted(set(std) | set(stored)):
-            report.check("ref-info", key, name, stored.get(name), std.get(name))
+            report.check(category, key, name, stored.get(name), std.get(name))
 
 
 class Oracle:
@@ -248,7 +249,8 @@ class Oracle:
                 if held is not None and held[0] == res:
                     if self.codec == "vp9":
                         continue
-                    compare_info(self.codec, report, key, kind, std_fields(ref), held[1])
+                    compare_info(self.codec, report, key, kind, std_fields(ref), held[1],
+                                 "nonexisting" if nonexisting else "ref-info")
 
         names = info.get("names")
         if names is not None:

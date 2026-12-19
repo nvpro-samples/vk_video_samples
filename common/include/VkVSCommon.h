@@ -40,6 +40,9 @@ extern "C" {
 // EX_UNAVAILABLE (69) indicates a required service is unavailable
 // This is used when video codec features are not supported by hardware/driver
 #define VVS_EXIT_UNSUPPORTED  EX_UNAVAILABLE
+// The user ended the run before its end, for example by closing the window (128 + SIGINT, the code
+// a shell gives an interrupted command)
+#define VVS_EXIT_STOPPED      130
 
 #ifdef __cplusplus
 } // extern "C"

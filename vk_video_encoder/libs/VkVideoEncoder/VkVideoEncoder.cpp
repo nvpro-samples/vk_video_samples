@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <fstream>
 #include "VkVideoEncoder/VkVideoEncoder.h"
+#include "VkCodecUtils/VulkanVideoDriverQuirks.h"
 #include "VkVideoEncoder/VkVideoEncoderPsnr.h"
 #include "VkVideoCore/VulkanVideoCapabilities.h"
 #include "nvidia_utils/vulkan/ycbcrvkinfo.h"
@@ -521,7 +522,8 @@ VkResult VkVideoEncoder::LoadNextFrame(VkSharedBaseObj<VkVideoEncodeFrameInfo>& 
             std::min(m_encoderConfig->encodeWidth, m_encoderConfig->input.width),    // Width
             std::min(m_encoderConfig->encodeHeight, m_encoderConfig->input.height),  // Height
             m_encoderConfig->input.numPlanes,                              // Number of planes
-            m_encoderConfig->input.vkFormat);                              // Format for subsampling detection
+            m_encoderConfig->input.vkFormat,                               // Format for subsampling detection
+            m_linearInputFormat);                                          // The staging image's format
 
     // Linear encode input (--linearEncodeInput): the encoder reads the picture past its coded
     // extent, up to pictureAccessGranularity. The CPU that wrote the picture replicates its last
@@ -533,7 +535,7 @@ VkResult VkVideoEncoder::LoadNextFrame(VkSharedBaseObj<VkVideoEncodeFrameInfo>& 
         const VkExtent2D stagingExtent = { dstImageResource->GetImageCreateInfo().extent.width,
                                            dstImageResource->GetImageCreateInfo().extent.height };
         const VkExtent2D padded = PaddedInputExtent(*m_encoderConfig, coded, stagingExtent);
-        ReplicatePictureEdgesCPU(writeImagePtr, dstSubresourceLayout, m_encoderConfig->input.vkFormat,
+        ReplicatePictureEdgesCPU(writeImagePtr, dstSubresourceLayout, m_linearInputFormat,
                                  coded.width, coded.height, padded.width, padded.height);
     }
 
@@ -2231,6 +2233,14 @@ VkResult VkVideoEncoder::StageInputFrame(VkSharedBaseObj<VkVideoEncodeFrameInfo>
     }
 #endif  // VK_VIDEO_SAMPLES_COMPUTE_FILTER_SUPPORTED
 
+    // The encoder-input capture, where the encode family has no transfer: the last use of the
+    // encode-source image in this command buffer, after the hand-off to VIDEO_ENCODE_SRC_KHR.
+    if (m_psnr && m_psnr->SrcCaptureEnabled() &&
+        (m_psnrCapturePlan.source == VkVideoEncoderPsnrCapturePlacement::InputStage) &&
+        (encodeFrameInfo->srcEncodeImageStagedLayout != VK_IMAGE_LAYOUT_MAX_ENUM)) {
+        m_psnr->CaptureSource(cmdBuf, encodeFrameInfo.get(), false);
+    }
+
     // Stage QPMap if it needs staging. Reuse the same command buffer used for staging of the input image.
     // Only a map file is staged: LoadNextQpMapFrameFromFile fills the linear staging image, while the
     // NVIDIA AQ map library writes its maps on the device, into the map image itself.
@@ -2343,8 +2353,15 @@ void VkVideoEncoder::CopyYCbCrPlanesDirectCPU(
     uint32_t width,
     uint32_t height,
     uint32_t numPlanes,
-    VkFormat format)
+    VkFormat format,
+    VkFormat dstFormat)
 {
+    // A 3-plane file staged into a 2-plane image (LinearStagingFormat()): Y as it is, and Cb and Cr
+    // interleaved into the second plane.
+    const VkMpFormatInfo* dstFormatInfo = YcbcrVkFormatInfo(dstFormat);
+    const bool interleaveChroma = (numPlanes == 3) && (dstFormatInfo != nullptr) &&
+                                  (dstFormatInfo->planesLayout.numberOfExtraPlanes == 1);
+
     // Get format information
     const VkMpFormatInfo* formatInfo = YcbcrVkFormatInfo(format);
 
@@ -2375,6 +2392,27 @@ void VkVideoEncoder::CopyYCbCrPlanesDirectCPU(
         }
         LOG_INFO("YCbCr copy with %s subsampling (chromaHorzRatio=%d, chromaVertRatio=%d), %d-bit\n",
                subsamplingDesc, chromaHorzRatio, chromaVertRatio, bitDepth);
+    }
+
+    if (interleaveChroma) {
+        const uint32_t chromaWidth = (chromaHorzRatio > 1) ? (width + chromaHorzRatio - 1) / chromaHorzRatio : width;
+        const uint32_t chromaHeight = (chromaVertRatio > 1) ? (height + chromaVertRatio - 1) / chromaVertRatio : height;
+        const uint8_t* srcY = pInputFrameData + inputPlaneLayouts[0].offset;
+        uint8_t* dstY = writeImagePtr + dstSubresourceLayout[0].offset;
+        for (uint32_t y = 0; y < height; y++) {
+            memcpy(dstY + (size_t)y * (size_t)dstSubresourceLayout[0].rowPitch, srcY + (size_t)y * (size_t)inputPlaneLayouts[0].rowPitch,
+                   (size_t)width * bytesPerPixel);
+        }
+        for (uint32_t y = 0; y < chromaHeight; y++) {
+            const uint8_t* srcCb = pInputFrameData + inputPlaneLayouts[1].offset + (size_t)y * (size_t)inputPlaneLayouts[1].rowPitch;
+            const uint8_t* srcCr = pInputFrameData + inputPlaneLayouts[2].offset + (size_t)y * (size_t)inputPlaneLayouts[2].rowPitch;
+            uint8_t* dstCbCr = writeImagePtr + dstSubresourceLayout[1].offset + (size_t)y * (size_t)dstSubresourceLayout[1].rowPitch;
+            for (uint32_t x = 0; x < chromaWidth; x++) {
+                memcpy(dstCbCr + (2 * x) * bytesPerPixel, srcCb + x * bytesPerPixel, bytesPerPixel);
+                memcpy(dstCbCr + (2 * x + 1) * bytesPerPixel, srcCr + x * bytesPerPixel, bytesPerPixel);
+            }
+        }
+        return;
     }
 
     // Handle all planes
@@ -2454,9 +2492,24 @@ VkResult VkVideoEncoder::SubmitStagedInputFrame(VkSharedBaseObj<VkVideoEncodeFra
             ? VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
             : VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR;
 
-    const uint32_t MAX_SIGNAL_SEMAPHORES = 2;
+    const uint32_t MAX_SIGNAL_SEMAPHORES = 3;
     uint32_t signalSemaphoreCount = 0;
     VkSemaphoreSubmitInfoKHR signalSemaphoreInfos[MAX_SIGNAL_SEMAPHORES]{};
+
+#ifdef VIDEO_DISPLAY_QUEUE_SUPPORT
+    // The window's own signal for this frame, on the display timeline: the encode waits on the
+    // binary semaphore below, which must have one waiter only.
+    uint64_t displayTimelineValue = 0;
+    if (m_displayQueue.IsValid() && (m_displayQueue.GetTimeline() != VK_NULL_HANDLE)) {
+        displayTimelineValue = m_displayQueue.NextTimelineValue();
+        signalSemaphoreInfos[signalSemaphoreCount].sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR;
+        signalSemaphoreInfos[signalSemaphoreCount].semaphore = m_displayQueue.GetTimeline();
+        signalSemaphoreInfos[signalSemaphoreCount].value = displayTimelineValue;
+        signalSemaphoreInfos[signalSemaphoreCount].stageMask = stagedInputSignalStage;
+        signalSemaphoreInfos[signalSemaphoreCount].deviceIndex = 0;
+        signalSemaphoreCount++;
+    }
+#endif // VIDEO_DISPLAY_QUEUE_SUPPORT
 
     if (frameCompleteSemaphore != VK_NULL_HANDLE) {
         assert(signalSemaphoreCount < MAX_SIGNAL_SEMAPHORES);
@@ -2594,13 +2647,14 @@ VkResult VkVideoEncoder::SubmitStagedInputFrame(VkSharedBaseObj<VkVideoEncodeFra
 #ifdef VIDEO_DISPLAY_QUEUE_SUPPORT
     if (result == VK_SUCCESS) {
 
-        if (m_displayQueue.IsValid()) {
+        if (m_displayQueue.IsValid() && (displayTimelineValue != 0)) {
 
             // Optionally, submit the input frame for preview by the display, if enabled.
             VulkanEncoderInputFrame displayEncoderInputFrame;
             displayEncoderInputFrame.pictureIndex = (int32_t)encodeFrameInfo->frameInputOrderNum;
             displayEncoderInputFrame.displayOrder = encodeFrameInfo->gopPosition.inputOrder;
-            displayEncoderInputFrame.frameCompleteSemaphore = frameCompleteSemaphore;
+            displayEncoderInputFrame.frameCompleteSemaphore = m_displayQueue.GetTimeline();
+            displayEncoderInputFrame.frameCompleteDoneSemValue = displayTimelineValue;
             // displayEncoderInputFrame.frameCompleteFence = currentEncodeFrameData->m_frameCompleteFence;
             encodeFrameInfo->srcEncodeImageResource->GetImageView(
                     displayEncoderInputFrame.imageViews[VulkanEncoderInputFrame::IMAGE_VIEW_TYPE_OPTIMAL_DISPLAY].singleLevelView );
@@ -3265,6 +3319,43 @@ static VkExtent2D ChromaAlignedExtent(VkFormat format, const VkExtent2D& extent)
              subsampledY ? vk::alignedSize(extent.height, 2u) : extent.height };
 }
 
+VkFormat VkVideoEncoder::LinearStagingFormat(EncoderConfig& encoderConfig) const
+{
+    // Frames read from a file are written by the CPU into linear images, which the filter reads per
+    // plane: the usage and flags VulkanVideoImagePool gives such an image. A device may make no
+    // linear image of a 3-plane format (Mesa RADV has no 10-bit 3-plane format); the 2-plane form of
+    // the same subsampling and bit depth then holds the frame, the chroma interleaved on the CPU.
+    const VkFormat format = encoderConfig.input.vkFormat;
+    if (!encoderConfig.inputFileHandler.HasFileName() || (encoderConfig.input.numPlanes != 3)) {
+        return format;
+    }
+    const auto linearSupported = [this](VkFormat candidate) {
+        VkPhysicalDeviceImageFormatInfo2 info = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2};
+        info.format = candidate;
+        info.type = VK_IMAGE_TYPE_2D;
+        info.tiling = VK_IMAGE_TILING_LINEAR;
+        info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        info.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
+        VkImageFormatProperties2 properties = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2};
+        return m_vkDevCtx->GetPhysicalDeviceImageFormatProperties2(m_vkDevCtx->getPhysicalDevice(), &info, &properties) ==
+               VK_SUCCESS;
+    };
+    if (linearSupported(format)) {
+        return format;
+    }
+    const VkFormat semiPlanar = VkVideoCoreProfile::CodecGetVkFormat(
+        encoderConfig.input.chromaSubsampling, GetComponentBitDepthFlagBits(encoderConfig.input.bpp),
+        VkVideoCoreProfile::PLANE_LAYOUT_SEMIPLANAR_2);
+    if ((semiPlanar != VK_FORMAT_UNDEFINED) && linearSupported(semiPlanar)) {
+        if (encoderConfig.verbose) {
+            LOG_INFO("The device makes no linear image of the input format %d: the frames are staged in format %d\n",
+                     (int)format, (int)semiPlanar);
+        }
+        return semiPlanar;
+    }
+    return format;
+}
+
 VkResult VkVideoEncoder::InitEncoder(VkSharedBaseObj<EncoderConfig>& encoderConfig)
 {
 
@@ -3280,6 +3371,7 @@ VkResult VkVideoEncoder::InitEncoder(VkSharedBaseObj<EncoderConfig>& encoderConf
     }
 
     m_encoderConfig = encoderConfig;
+    m_linearInputFormat = LinearStagingFormat(*encoderConfig);
 
     m_crc.BeginCrcCalculation(encoderConfig->crcInitValue,
                               encoderConfig->outputCrcPerFrame,
@@ -3501,27 +3593,47 @@ VkResult VkVideoEncoder::InitEncoder(VkSharedBaseObj<EncoderConfig>& encoderConf
     // --psnr copies each reconstructed picture out of its DPB image, so the DPB images then also
     // need TRANSFER_SRC. The DPB images carry the session's profile, so that usage has to be one
     // the format query reports for it (VUID-VkImageCreateInfo-pNext-06811): query with the
-    // usage the images are created with.
-    const VkImageUsageFlags dpbImageUsage = VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR |
-        (encoderConfig->IsPsnrMetricsEnabled() ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
+    // usage the images are created with. A query that lists no format with TRANSFER_SRC leaves
+    // the encode without the reconstruction read: the DPB is queried and created without it.
+    // A driver whose encode DPB cannot be read (VulkanVideoDriverQuirks) gets no TRANSFER_SRC at all.
+    const VulkanVideoDriverQuirks driverQuirks = VulkanVideoDriverQuirks::Query(m_vkDevCtx);
+    VkImageUsageFlags dpbImageUsage = VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR |
+        ((encoderConfig->IsPsnrMetricsEnabled() && !driverQuirks.encodeDpbNotReadable) ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
     VkFormat supportedDpbFormats[8];
     VkFormat supportedInFormats[8];
     uint32_t formatCount = sizeof(supportedDpbFormats) / sizeof(supportedDpbFormats[0]);
     result = VulkanVideoCapabilities::GetVideoFormats(m_vkDevCtx, encoderConfig->videoCoreProfile,
                                                       dpbImageUsage,
                                                       formatCount, supportedDpbFormats);
+    const bool dpbReadListed = ((dpbImageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0) && (result == VK_SUCCESS) &&
+                               (supportedDpbFormats[0] != VK_FORMAT_UNDEFINED);
+    if (encoderConfig->IsPsnrMetricsEnabled() && !dpbReadListed && !driverQuirks.encodeDpbNotReadable) {
+        dpbImageUsage = VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR;
+        formatCount = sizeof(supportedDpbFormats) / sizeof(supportedDpbFormats[0]);
+        result = VulkanVideoCapabilities::GetVideoFormats(m_vkDevCtx, encoderConfig->videoCoreProfile,
+                                                          dpbImageUsage,
+                                                          formatCount, supportedDpbFormats);
+    }
 
-    if ((result != VK_SUCCESS) ||
-        (encoderConfig->IsPsnrMetricsEnabled() && (supportedDpbFormats[0] == VK_FORMAT_UNDEFINED))) {
-        if (encoderConfig->IsPsnrMetricsEnabled()) {
-            LOG_ERROR("InitEncoder: --psnr reads the reconstructed pictures back from the DPB, "
-                           "and no DPB format of this profile supports VK_IMAGE_USAGE_TRANSFER_SRC_BIT "
-                           "(result %d). Encode without --psnr.\n", result);
-        } else {
-            LOG_ERROR("InitEncoder: Failed to get desired video format for the DPB.\n");
-        }
+    if ((result != VK_SUCCESS) || (supportedDpbFormats[0] == VK_FORMAT_UNDEFINED)) {
+        LOG_ERROR("InitEncoder: Failed to get desired video format for the DPB.\n");
         return (result != VK_SUCCESS) ? result : VK_ERROR_FORMAT_NOT_SUPPORTED;
     }
+
+    // Where the PSNR captures are recorded: in the encode command buffer when the encode
+    // family has transfer; otherwise the reconstruction on the compute queue and the source
+    // capture in the input stage.
+#ifdef VK_VIDEO_SAMPLES_COMPUTE_FILTER_SUPPORTED
+    const bool haveTransferFilter = true;
+#else
+    const bool haveTransferFilter = false;
+#endif  // VK_VIDEO_SAMPLES_COMPUTE_FILTER_SUPPORTED
+    m_psnrCapturePlan = VkVideoEncoderChoosePsnrCapturePlan(m_vkDevCtx->GetVideoEncodeQueueFlag(),
+                                                            (m_vkDevCtx->GetComputeQueueFamilyIdx() >= 0) &&
+                                                                (m_vkDevCtx->GetComputeQueue() != VK_NULL_HANDLE),
+                                                            haveTransferFilter,
+                                                            dpbReadListed,
+                                                            driverQuirks.encodeDpbNotReadable);
 
     // Re-arm the capacity before the next query. GetVideoFormats takes formatCount by
     // REFERENCE and overwrites it with min(supportedFormatCount, formatCount)
@@ -3980,12 +4092,12 @@ VkResult VkVideoEncoder::InitEncoder(VkSharedBaseObj<EncoderConfig>& encoderConf
         const VkExtent2D granularity = {
             encoderConfig->linearEncodeInput ? std::max(encoderConfig->videoCapabilities.pictureAccessGranularity.width, 1u) : 1u,
             encoderConfig->linearEncodeInput ? std::max(encoderConfig->videoCapabilities.pictureAccessGranularity.height, 1u) : 1u };
-        const VkExtent2D linearInputImageExtent = ChromaAlignedExtent(encoderConfig->input.vkFormat, {
+        const VkExtent2D linearInputImageExtent = ChromaAlignedExtent(m_linearInputFormat, {
             std::max(vk::alignedSize(m_maxCodedExtent.width, granularity.width), encoderConfig->input.width),
             std::max(vk::alignedSize(m_maxCodedExtent.height, granularity.height), encoderConfig->input.height)});
 
         result = m_linearInputImagePool->Configure(
-            m_vkDevCtx, encoderConfig->numInputImages, encoderConfig->input.vkFormat,
+            m_vkDevCtx, encoderConfig->numInputImages, m_linearInputFormat,
             linearInputImageExtent,
             (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT),
             m_vkDevCtx->GetVideoEncodeQueueFamilyIdx(),
@@ -4250,12 +4362,19 @@ VkResult VkVideoEncoder::InitEncoder(VkSharedBaseObj<EncoderConfig>& encoderConf
     const uint32_t numEncodeImagesInFlight = std::max<uint32_t>(m_holdRefFramesInQueue + m_holdRefFramesInQueue * m_encoderConfig->gopStructure.GetConsecutiveBFrameCount(), 4);
     const uint32_t asyncAssemblySlack = m_encoderConfig->asyncAssembly ? m_encoderConfig->numBitstreamBuffersToPreallocate : 0;
     const uint32_t maxEncodeQueueDepth = std::max<uint32_t>(maxDpbPicturesCount, maxActiveReferencePicturesCount) + numEncodeImagesInFlight + asyncAssemblySlack;
+    // The compute-queue reconstruction capture reads the DPB images on the compute family:
+    // they are then CONCURRENT between the encode and compute families.
+    std::vector<uint32_t> dpbQueueFamilies = { (uint32_t)m_vkDevCtx->GetVideoEncodeQueueFamilyIdx() };
+    if (encoderConfig->IsPsnrMetricsEnabled() &&
+        (m_psnrCapturePlan.recon == VkVideoEncoderPsnrCapturePlacement::ComputeQueue)) {
+        dpbQueueFamilies.push_back((uint32_t)m_vkDevCtx->GetComputeQueueFamilyIdx());
+    }
     result = m_dpbImagePool->Configure(m_vkDevCtx,
                                        maxEncodeQueueDepth,
                                        m_imageDpbFormat,
                                        imageExtent,
                                        dpbImageUsage,
-                                       m_vkDevCtx->GetVideoEncodeQueueFamilyIdx(),
+                                       dpbQueueFamilies,
                                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                                        encoderConfig->videoCoreProfile.GetProfile(), // pVideoProfile
                                        VK_IMAGE_ASPECT_COLOR_BIT, // a whole YCbCr or RGBA image
@@ -4601,7 +4720,7 @@ VkResult VkVideoEncoder::InitEncoder(VkSharedBaseObj<EncoderConfig>& encoderConf
                                                 0, // queueIndex
                                                 encoderConfig->filterType,
                                                 encoderConfig->numInputImages,
-                                                encoderConfig->input.vkFormat,  // in filter format (can be RGB)
+                                                m_linearInputFormat,  // in filter format (can be RGB)
                                                 m_imageInFormat,  // out filter - same as input for now.
                                                 filterFlags,
                                                 &ycbcrConversionCreateInfo,
@@ -4785,7 +4904,9 @@ VkResult VkVideoEncoder::InitEncoder(VkSharedBaseObj<EncoderConfig>& encoderConf
         result = m_psnr->Configure(m_vkDevCtx, encoderConfig, maxEncodeQueueDepth,
                                   m_imageDpbFormat, imageExtent,
                                   m_vkDevCtx->GetVideoEncodeQueueFamilyIdx(),
-                                  m_imageInFormat);
+                                  m_imageInFormat,
+                                  m_psnrCapturePlan,
+                                  (uint32_t)m_vkDevCtx->GetComputeQueueFamilyIdx());
         if (result != VK_SUCCESS) {
             return result;
         }
@@ -6483,7 +6604,9 @@ VkResult VkVideoEncoder::RecordVideoCodingCmd(VkSharedBaseObj<VkVideoEncodeFrame
 
     // ===== MECHANISM-C: capture the ENCODER INPUT, one command before the
     // encode reads it, from the encode command buffer itself. =====
-    if (m_psnr && m_psnr->SrcCaptureEnabled()) {
+    // Where the encode family has no transfer, the input stage records it instead.
+    if (m_psnr && m_psnr->SrcCaptureEnabled() &&
+        (m_psnrCapturePlan.source == VkVideoEncoderPsnrCapturePlacement::EncodeCommandBuffer)) {
         m_psnr->CaptureSource(cmdBuf, encodeFrameInfo.get());
     }
 
@@ -6735,7 +6858,11 @@ VkResult VkVideoEncoder::RecordVideoCodingCmd(VkSharedBaseObj<VkVideoEncodeFrame
         }
     }
 
-    if (m_psnr && m_psnr->Enabled() && (encodeFrameInfo->setupImageResource != nullptr)) {
+    if (m_psnr && m_psnr->Enabled() && (encodeFrameInfo->setupImageResource != nullptr) &&
+        (m_psnrCapturePlan.recon == VkVideoEncoderPsnrCapturePlacement::ComputeQueue)) {
+        // Recorded now, submitted on the compute queue after this encode (SubmitVideoCodingCmds).
+        m_psnr->RecordReconCaptureOnCompute(encodeFrameInfo.get());
+    } else if (m_psnr && m_psnr->Enabled() && (encodeFrameInfo->setupImageResource != nullptr)) {
         VkSharedBaseObj<VkImageResourceView> setupEncodeImageView;
         encodeFrameInfo->setupImageResource->GetImageView(setupEncodeImageView);
         // The copy reads the reconstructed picture's layer of the DPB image (with a layered DPB
@@ -6756,6 +6883,42 @@ VkResult VkVideoEncoder::RecordVideoCodingCmd(VkSharedBaseObj<VkVideoEncodeFrame
     return result;
 }
 
+// The compute-queue reconstruction capture of a frame: waits on the encode command buffer's
+// semaphore, signals its own for the next encode and its fence for ComputeFramePsnr.
+VkResult VkVideoEncoder::SubmitReconCapture(VkSharedBaseObj<VulkanCommandBufferPool::PoolNode>& reconCapture,
+                                            VkSemaphore encodeCompleteSemaphore)
+{
+    VkCommandBufferSubmitInfoKHR cmdBufferInfo = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO_KHR };
+    cmdBufferInfo.commandBuffer = *reconCapture->GetCommandBuffer();
+
+    VkSemaphoreSubmitInfoKHR waitInfo = { VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR };
+    waitInfo.semaphore = encodeCompleteSemaphore;
+    waitInfo.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+
+    VkSemaphoreSubmitInfoKHR signalInfo = { VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR };
+    signalInfo.semaphore = reconCapture->GetSemaphore();
+    signalInfo.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+
+    VkSubmitInfo2KHR submitInfo = { VK_STRUCTURE_TYPE_SUBMIT_INFO_2_KHR };
+    submitInfo.waitSemaphoreInfoCount = 1;
+    submitInfo.pWaitSemaphoreInfos = &waitInfo;
+    submitInfo.commandBufferInfoCount = 1;
+    submitInfo.pCommandBufferInfos = &cmdBufferInfo;
+    submitInfo.signalSemaphoreInfoCount = 1;
+    submitInfo.pSignalSemaphoreInfos = &signalInfo;
+
+    const VkResult result = m_vkDevCtx->MultiThreadedQueueSubmit(VulkanDeviceContext::COMPUTE, 0, 1, &submitInfo,
+                                                                 reconCapture->GetFence(), "PSNR reconstruction capture",
+                                                                 m_encodeEncodeFrameNum, m_encodeInputFrameNum);
+    if (result != VK_SUCCESS) {
+        LOG_ERROR("Encoder: submitting the PSNR reconstruction capture failed (%d).\n", result);
+        return result;
+    }
+    reconCapture->SetCommandBufferSubmitted();
+    m_pendingReconCapture = reconCapture;
+    return VK_SUCCESS;
+}
+
 VkResult VkVideoEncoder::SubmitVideoCodingCmds(VkSharedBaseObj<VkVideoEncodeFrameInfo>& encodeFrameInfo,
                                                uint32_t frameIdx, uint32_t ofTotalFrames)
 {
@@ -6769,12 +6932,15 @@ VkResult VkVideoEncoder::SubmitVideoCodingCmds(VkSharedBaseObj<VkVideoEncodeFram
     assert(encodeFrameInfo->encodeCmdBuffer != nullptr);
 
     const VkCommandBuffer* pCmdBuf = encodeFrameInfo->encodeCmdBuffer->GetCommandBuffer();
-    // The encode command buffer pool's binary semaphore is unused — the
+    // The encode command buffer pool's binary semaphore has one consumer: the
+    // compute-queue reconstruction capture of this frame, when it has one. The
     // external input caller uses timeline semaphores (releaseSem) for sync,
     // and ProcessOutputBitstream uses fences. Signaling this binary sem
     // without a consumer triggers VUID-vkQueueSubmit2-semaphore-03868 on
-    // pool node reuse.
-    VkSemaphore frameCompleteSemaphore = VK_NULL_HANDLE;
+    // pool node reuse, so it is signalled only for a capture.
+    VkSharedBaseObj<VulkanCommandBufferPool::PoolNode> reconCapture = encodeFrameInfo->psnrFrameData.reconCaptureCmdBuffer;
+    VkSemaphore frameCompleteSemaphore = (reconCapture != nullptr) ? encodeFrameInfo->encodeCmdBuffer->GetSemaphore()
+                                                                   : VK_NULL_HANDLE;
 
     // Create command buffer submit info
     VkCommandBufferSubmitInfoKHR cmdBufferInfo = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO_KHR };
@@ -6845,6 +7011,9 @@ VkResult VkVideoEncoder::SubmitVideoCodingCmds(VkSharedBaseObj<VkVideoEncodeFram
             requiredWaits++;
         }
         if (encodeFrameInfo->qpMapCmdBuffer) {
+            requiredWaits++;
+        }
+        if (m_pendingReconCapture != nullptr) {
             requiredWaits++;
         }
         if (encodeFrameInfo->isExternalInput && !encodeFrameInfo->inputCmdBuffer) {
@@ -6959,6 +7128,18 @@ VkResult VkVideoEncoder::SubmitVideoCodingCmds(VkSharedBaseObj<VkVideoEncodeFram
         waitSemaphoreInfos[waitSemaphoreCount].stageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR;
         waitSemaphoreInfos[waitSemaphoreCount].deviceIndex = 0;
         waitSemaphoreCount++;
+    }
+    // The previous frame's compute-queue reconstruction capture reads a DPB picture and puts its
+    // layer back in VIDEO_ENCODE_DPB_KHR: this encode, which may write any DPB picture and reads
+    // the references, runs after it. Each capture's semaphore has this one waiter.
+    if (m_pendingReconCapture != nullptr) {
+        waitSemaphoreInfos[waitSemaphoreCount].sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR;
+        waitSemaphoreInfos[waitSemaphoreCount].semaphore = m_pendingReconCapture->GetSemaphore();
+        waitSemaphoreInfos[waitSemaphoreCount].value = 0; // Binary semaphore
+        waitSemaphoreInfos[waitSemaphoreCount].stageMask = VK_PIPELINE_STAGE_2_VIDEO_ENCODE_BIT_KHR;
+        waitSemaphoreInfos[waitSemaphoreCount].deviceIndex = 0;
+        waitSemaphoreCount++;
+        m_pendingReconCapture = nullptr;
     }
 
     // For external direct input (Path A: no staging, image goes directly to encode):
@@ -7194,6 +7375,11 @@ VkResult VkVideoEncoder::SubmitVideoCodingCmds(VkSharedBaseObj<VkVideoEncodeFram
                                                            m_encodeInputFrameNum);
 
     encodeFrameInfo->encodeCmdBuffer->SetCommandBufferSubmitted();
+
+    if ((result == VK_SUCCESS) && (reconCapture != nullptr)) {
+        result = SubmitReconCapture(reconCapture, frameCompleteSemaphore);
+    }
+
     bool syncCpuAfterEncoding = false;
     if (syncCpuAfterEncoding) {
         encodeFrameInfo->encodeCmdBuffer->SyncHostOnCmdBuffComplete(false, "encoderEncodeFence");
@@ -7547,6 +7733,12 @@ int32_t VkVideoEncoder::DeinitEncoder()
     if (m_vkDevCtx)
         m_vkDevCtx->MultiThreadedQueueWaitIdle(VulkanDeviceContext::ENCODE, 0);
 
+#ifdef VIDEO_DISPLAY_QUEUE_SUPPORT
+    // The application ended the window's loop, which waits for its device work, before the
+    // encoder goes: nothing waits on the display timeline any more.
+    m_displayQueue.Destroy();
+#endif // VIDEO_DISPLAY_QUEUE_SUPPORT
+
     ReportSyncTest();
     ReportEncodeTiming();
     if (m_encodeTimestampPool != VK_NULL_HANDLE) {
@@ -7597,11 +7789,13 @@ int32_t VkVideoEncoder::DeinitEncoder()
             }
             LOG_INFO("\n");
             fflush(stdout);
-        } else {
+        } else if (m_psnrCapturePlan.recon != VkVideoEncoderPsnrCapturePlacement::Unavailable) {
+            // An unavailable reconstruction read was reported once, when the encoder was configured.
             LOG_ERROR("PSNR was requested (--psnr) but metrics are unavailable (initialization may have failed).\n");
             fflush(stderr);
         }
     }
+    m_pendingReconCapture = nullptr;
     if (m_psnr) {
         m_psnr->Deinit();
     }

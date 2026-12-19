@@ -13,6 +13,7 @@
       "headers": "../streams/av1-rav1e-segmentation-64x64.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/av1-rav1e-segmentation-64x64.trace",
+      "packet_golden": "../golden/packet/av1-rav1e-segmentation-64x64.trace",
       "adapter_known": []
     },
     {
@@ -23,6 +24,7 @@
       "headers": "../streams/av1-libaom-no-order-hint-64x64.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/av1-libaom-no-order-hint-64x64.trace",
+      "packet_golden": "../golden/packet/av1-libaom-no-order-hint-64x64.trace",
       "adapter_known": []
     },
     {
@@ -33,6 +35,7 @@
       "headers": "../streams/av1-libaom-altref-aq-64x64.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/av1-libaom-altref-aq-64x64.trace",
+      "packet_golden": "../golden/packet/av1-libaom-altref-aq-64x64.trace",
       "adapter_known": []
     },
     {
@@ -43,6 +46,7 @@
       "headers": "../streams/av1-libaom-key-frames-64x64.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/av1-libaom-key-frames-64x64.trace",
+      "packet_golden": "../golden/packet/av1-libaom-key-frames-64x64.trace",
       "adapter_known": []
     },
     {
@@ -67,6 +71,7 @@
       "headers": "../streams/av1-libaom-forward-key-frames-64x64.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/av1-libaom-forward-key-frames-64x64.trace",
+      "packet_golden": "../golden/packet/av1-libaom-forward-key-frames-64x64.trace",
       "adapter_known": []
     },
     {
@@ -77,6 +82,7 @@
       "headers": "../streams/av1-libaom-timing-info-64x64.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/av1-libaom-timing-info-64x64.trace",
+      "packet_golden": "../golden/packet/av1-libaom-timing-info-64x64.trace",
       "adapter_known": []
     },
     {
@@ -87,6 +93,7 @@
       "headers": "../streams/av1-libaom-sequence-only-unit-64x64.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/av1-libaom-sequence-only-unit-64x64.trace",
+      "packet_golden": "../golden/packet/av1-libaom-sequence-only-unit-64x64.trace",
       "adapter_known": []
     },
     {
@@ -97,6 +104,7 @@
       "headers": "../streams/av1-libaom-mono-420-mono-64x64.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/av1-libaom-mono-420-mono-64x64.trace",
+      "packet_golden": "../golden/packet/av1-libaom-mono-420-mono-64x64.trace",
       "adapter_known": []
     },
     {
@@ -108,6 +116,7 @@
         "400"
       ],
       "adapter_golden": "../golden/adapter/av1-libaom-mono-420-mono-64x64-mono-refused.trace",
+      "packet_golden": "../golden/packet/av1-libaom-mono-420-mono-64x64-mono-refused.trace",
       "adapter_known": []
     },
     {
@@ -118,6 +127,7 @@
       "headers": "../streams/av1-libaom-still-after-inter-64x64.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/av1-libaom-still-after-inter-64x64.trace",
+      "packet_golden": "../golden/packet/av1-libaom-still-after-inter-64x64.trace",
       "adapter_known": []
     },
     {
@@ -128,6 +138,7 @@
       "headers": "../streams/av1-libaom-still-picture-1080p.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/av1-libaom-still-picture-1080p.trace",
+      "packet_golden": "../golden/packet/av1-libaom-still-picture-1080p.trace",
       "adapter_known": []
     },
     {
@@ -138,6 +149,7 @@
       "headers": "../streams/av1-libaom-film-grain-64x64.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/av1-libaom-film-grain-64x64.trace",
+      "packet_golden": "../golden/packet/av1-libaom-film-grain-64x64.trace",
       "adapter_known": []
     },
     {
@@ -148,6 +160,7 @@
       "headers": "../streams/av1-libaom-64-tile-rows-64x4096.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/av1-libaom-64-tile-rows-64x4096.trace",
+      "packet_golden": "../golden/packet/av1-libaom-64-tile-rows-64x4096.trace",
       "adapter_known": []
     },
     {
@@ -158,6 +171,7 @@
       "headers": "../streams/av1-libaom-128-tiles-1024x512.headers.txt",
       "known": [],
       "adapter_golden": "../golden/adapter/av1-libaom-128-tiles-1024x512.trace",
+      "packet_golden": "../golden/packet/av1-libaom-128-tiles-1024x512.trace",
       "adapter_known": []
     },
     {
@@ -166,6 +180,7 @@
       "decode_samples": "../../../../tests/decode_samples.json",
       "md5": "../golden/md5/av1-decode-samples.md5",
       "adapter_md5": "../golden/md5/adapter-av1-decode-samples.md5",
+      "packet_md5": "../golden/md5/packet-av1-decode-samples.md5",
       "adapter_known": []
     },
     {

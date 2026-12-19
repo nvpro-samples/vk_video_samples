@@ -29,8 +29,18 @@ target_include_directories(vk-video-encoder-plane-psnr PRIVATE
     ${VULKAN_VIDEO_ENCODER_INCLUDE}/../libs
 )
 
+# And where the PSNR captures are recorded (VkVideoEncoderChoosePsnrCapturePlan): from the encode
+# family's queue flags, the compute queue, the build's filter and the DPB format query.
+add_executable(vk-video-encoder-psnr-capture-plan src/psnr_capture_plan.cpp)
+target_include_directories(vk-video-encoder-psnr-capture-plan PRIVATE
+    ${VULKAN_VIDEO_ENCODER_INCLUDE}/../libs
+    ${VULKAN_HEADERS_INCLUDE_DIR}
+)
+
 enable_testing()
 add_test(NAME EncoderPsnrSumOrderIndependent COMMAND $<TARGET_FILE:${PROJECT_NAME}>)
 add_test(NAME EncoderPsnrKernel COMMAND $<TARGET_FILE:vk-video-encoder-plane-psnr>)
+add_test(NAME EncoderPsnrCapturePlan COMMAND $<TARGET_FILE:vk-video-encoder-psnr-capture-plan>)
 # LABELS: this is the CI gating set. See the top-level CMakeLists.txt note.
-set_tests_properties(EncoderPsnrSumOrderIndependent EncoderPsnrKernel PROPERTIES LABELS "device-free")
+set_tests_properties(EncoderPsnrSumOrderIndependent EncoderPsnrKernel EncoderPsnrCapturePlan
+                     PROPERTIES LABELS "device-free")

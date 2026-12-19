@@ -28,40 +28,6 @@ struct VkParserSourceDataPacket;
 struct VkParserDetectedVideoFormat;
 class StdVideoPictureParametersSet;
 
-struct VkParserPerFrameDecodeParameters {
-    enum {
-        MAX_DPB_REF_SLOTS = 16, // max 16 reference pictures.
-        MAX_DPB_REF_AND_SETUP_SLOTS = MAX_DPB_REF_SLOTS + 1, // plus 1 for the current picture (h.264 only)
-    };
-    int currPicIdx; /** Output index of the current picture                       */
-
-    // VPS
-    const StdVideoPictureParametersSet*     pStdVps;
-    // SPS
-    const StdVideoPictureParametersSet*     pStdSps;
-    // PPS
-    const StdVideoPictureParametersSet*     pStdPps;
-
-    // Bitstream data
-    uint32_t firstSliceIndex;
-    uint32_t numSlices;
-    size_t bitstreamDataOffset; // bitstream data offset in bitstreamData buffer
-    size_t bitstreamDataLen;   // Number of bytes in bitstream data buffer
-    VkSharedBaseObj<VulkanBitstreamBuffer> bitstreamData; // bitstream data for this picture (slice-layer)
-    VkVideoDecodeInfoKHR decodeFrameInfo;
-    VkVideoPictureResourceInfoKHR dpbSetupPictureResource;
-    int32_t numGopReferenceSlots;
-    int8_t pGopReferenceImagesIndexes[MAX_DPB_REF_AND_SETUP_SLOTS];
-    VkVideoPictureResourceInfoKHR pictureResources[MAX_DPB_REF_AND_SETUP_SLOTS];
-    // The list vkCmdBeginVideoCodingKHR binds: the reference slots, then the setup picture with slot
-    // index -1 unless a reference already binds it. The decode activates the setup slot, so
-    // begin-coding cannot name it yet (VUID-vkCmdBeginVideoCodingKHR-slotIndex-07239,
-    // pPictureResource-07265), and a picture is bound once (VkVideoBeginCodingInfoKHR 07238).
-    const VkVideoReferenceSlotInfoKHR* pBeginCodingReferenceSlots;
-    uint32_t beginCodingReferenceSlotCount;
-    uint32_t useInlinedPictureParameters : 1; // maintenance2 inline params on VkVideoDecode*PictureInfoKHR::pNext
-};
-
 struct VkParserFrameSyncinfo {
     uint32_t unpairedField : 1; // Generate a semaphore reference, do not return the semaphore.
     uint32_t syncToFirstField : 1; // Use the semaphore from the unpared field to wait on.

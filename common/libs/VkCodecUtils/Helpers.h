@@ -67,7 +67,9 @@ valueType alignedSize(valueType value, alignmentType alignment)
     return (value + alignment - 1) & ~(alignment - 1);
 }
 
-#if defined(VK_USE_PLATFORM_XCB_KHR) || defined (VK_USE_PLATFORM_XLIB_KHR) || defined(VK_USE_PLATFORM_WAYLAND_KHR)
+// File-descriptor handles exist on every POSIX system. They do not depend on which
+// window system, if any, the build presents to.
+#if !defined(_WIN32)
 #define VK_PLATFORM_IS_UNIX 1
 #endif
 
