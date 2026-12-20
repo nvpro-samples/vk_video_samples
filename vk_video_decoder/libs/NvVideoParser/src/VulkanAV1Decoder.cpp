@@ -310,7 +310,7 @@ bool VulkanAV1Decoder::BeginPicture(VkParserPictureData* pnvpd)
     }
 
     // This picture's size, which the frames that reference it take: frame_size_with_refs() reads
-    // a reference's (RefUpscaledWidth, RefFrameHeight), and the parser adapter gives each reference
+    // a reference's (RefUpscaledWidth, RefFrameHeight), and the packet parser gives each reference
     // picture resource the coded extent decodeSuperResWidth x decodeHeight, the size the picture is
     // stored at. decodeWidth is FrameWidth, the width before superres upscaling.
     //

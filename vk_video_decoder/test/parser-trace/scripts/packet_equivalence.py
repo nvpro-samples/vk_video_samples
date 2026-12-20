@@ -18,7 +18,7 @@
 Usage: packet_equivalence.py A B [--tags pic,setup,ref,names] [--ignore tag.key,...] [--absolute-poc] [--show N] [-q]
        packet_equivalence.py --pairs LIST [--tags ...] [--ignore ...] [--absolute-poc] [--show N]
 
-A and B are packet traces (vkvideo_packet/PacketTrace.h): one from the parser's adapter
+A and B are packet traces (vkvideo_packet/PacketTrace.h): one from the packet parser
 (vk-video-adapter-trace --packet-trace, or the decoder sample's --packetTrace), one from another
 producer of the same stream, such as the VA translator (vkva-packet-trace over a VA capture). The
 pictures are paired in decode order, by their setup POC and frame_num relative to the first picture's,

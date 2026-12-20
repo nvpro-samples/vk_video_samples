@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="480" viewBox="0 0 1000 480" font-family="Inter, 'Noto Sans', system-ui, sans-serif" role="img" aria-label="Synchronization on one surface S. A decode writes S and signals its context timeline. Another user reads S after waiting on the GPU for that write, signals its own timeline and records a read. The next decode that writes S waits for the read. The host waits for every access with WaitSurface.">
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0b0d12"/></marker>
+<marker id="ahacc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1240e0"/></marker>
+</defs>
+<rect width="1000" height="480" fill="#ffffff"/>
+<text x="20" y="30" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">One surface S: its access record holds the last write and the reads since.</text>
+<text x="20" y="94" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">Decode context</text>
+<text x="20" y="112" font-size="11.5" fill="#5a6170" font-family="Inter, 'Noto Sans', system-ui, sans-serif">timeline D</text>
+<line x1="150" y1="90" x2="980" y2="90" stroke="#5a6170" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="20" y="204" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">Another user</text>
+<text x="20" y="222" font-size="11.5" fill="#5a6170" font-family="Inter, 'Noto Sans', system-ui, sans-serif">timeline U</text>
+<line x1="150" y1="200" x2="980" y2="200" stroke="#5a6170" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="20" y="314" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">Host</text>
+<line x1="150" y1="310" x2="980" y2="310" stroke="#5a6170" stroke-width="1" stroke-dasharray="3 4"/>
+<rect x="170" y="70" width="170" height="40" rx="6" fill="#eef2ff" stroke="#1240e0" stroke-width="2"/>
+<text x="255" y="95" font-size="12" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">decode writes S, D=5</text>
+<rect x="400" y="180" width="200" height="40" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="500" y="205" font-size="12" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">reads S, signals U=3</text>
+<rect x="660" y="70" width="180" height="40" rx="6" fill="#eef2ff" stroke="#1240e0" stroke-width="2"/>
+<text x="750" y="95" font-size="12" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">decode writes S, D=9</text>
+<rect x="870" y="290" width="110" height="40" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="925" y="315" font-size="12" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">WaitSurface</text>
+<polyline points="340,104 420,178" fill="none" stroke="#1240e0" stroke-width="1.3" marker-end="url(#ahacc)"/>
+<text x="392" y="140" font-size="11.5" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif">waits D &gt;= 5</text>
+<polyline points="600,196 680,112" fill="none" stroke="#1240e0" stroke-width="1.3" marker-end="url(#ahacc)"/>
+<text x="645" y="168" font-size="11.5" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif">waits U &gt;= 3</text>
+<polyline points="840,104 900,288" fill="none" stroke="#1240e0" stroke-width="1.3" marker-end="url(#ahacc)"/>
+<text x="880" y="160" font-size="11.5" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif">D &gt;= 9</text>
+<rect x="20" y="360" width="470" height="83.5" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="30" y="381" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">Access record of S</text>
+<text x="30" y="398.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">after the first decode:  last write D=5, reads { }</text>
+<text x="30" y="415.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">after SetSurfaceAccess(Read):  last write D=5, reads { U=3 }</text>
+<text x="30" y="431.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">after the second decode:  last write D=9, reads { }</text>
+<rect x="510" y="360" width="470" height="100.0" rx="6" fill="#ffffff" stroke="#1240e0" stroke-width="2"/>
+<text x="520" y="381" font-size="12.5" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">Rules</text>
+<text x="520" y="398.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">a read waits for the last write only</text>
+<text x="520" y="415.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">a write waits for the last write and every read</text>
+<text x="520" y="431.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">waits on the context's own timeline are skipped</text>
+<text x="520" y="448.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">all are GPU waits; only WaitSurface blocks</text>
+</svg>

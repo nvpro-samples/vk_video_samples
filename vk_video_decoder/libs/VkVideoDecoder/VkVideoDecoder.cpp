@@ -1766,7 +1766,7 @@ VkResult VkVideoDecoder::SubmitPicture(const vk::video::dec::DecodePacket& packe
 
     boundSlots.setupResource.codedOffset = { 0, 0 }; // FIXME: This parameter must to be adjusted based on the interlaced mode.
     // A VP9 or AV1 picture has a size of its own, which changes inside the sequence and which the
-    // parser adapter sets for the picture and each of its references. The other codecs code the
+    // packet parser sets for the picture and each of its references. The other codecs code the
     // sequence's.
     const bool pictureHasOwnExtent = (m_videoFormat.codec == VK_VIDEO_CODEC_OPERATION_DECODE_VP9_BIT_KHR) ||
                                      (m_videoFormat.codec == VK_VIDEO_CODEC_OPERATION_DECODE_AV1_BIT_KHR);
@@ -2007,7 +2007,7 @@ VkResult VkVideoDecoder::SubmitPicture(const vk::video::dec::DecodePacket& packe
 
             if (pictureResourcesInfo[resId].image != VK_NULL_HANDLE) {
 
-                // A VP9 or AV1 reference keeps the size it was coded at, which the parser adapter sets.
+                // A VP9 or AV1 reference keeps the size it was coded at, which the packet parser sets.
                 if (!pictureHasOwnExtent) {
                     boundSlots.referenceResources[resId].codedExtent = m_codedExtent;
                 }
