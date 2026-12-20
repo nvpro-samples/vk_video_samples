@@ -82,6 +82,9 @@ ninja -C build
 | `VKVA_SHARED_SURFACE_SYNC` | `ON` | Builds in `VKVA_CONFIG_ATTRIB_SHARED_SURFACE_SYNC` (below). Disabling it preserves the default shared-target wait unless `VULKAN_VA_ASYNC` overrides it. |
 | `VKVA_ENCODE_SYNC` | `ON` | Builds in `VKVA_CONFIG_ATTRIB_ENCODE_SYNC` (below). |
 | `VKVA_TEST_RENDER_NODE` | `/dev/dri/renderD128` | Render node for the rolling intra refresh test. |
+| `VKVA_DRIVER_ONLY` | `OFF` | Builds the driver, the libraries it links, the capture driver, the tools and the tests here, and nothing else: no demos, no sample tests, no encoder library, no FFmpeg, no GLFW. Installs into the prefix it is given, and stops at configure when the libva headers are missing or older than 2.17. Distribution packages use it. |
+| `VKVA_DRIVER_INSTALL_DIR` | libva's `driverdir` under the prefix, else `<libdir>/dri` | Where `cmake --install` puts the drivers. |
+| `VKVA_TOOLS_INSTALL_DIR` | `<bindir>` | Where `cmake --install` puts the tools. |
 | `BUILD_FUZZERS` | `OFF` | With clang and `-fsanitize=fuzzer-no-link`: the libFuzzer targets `fuzz_vaapi_encode_<codec>`. |
 
 The loadable modules are in `build/vk_video_vaapi/drivers/` and test tools are in `build/bin/`.
@@ -106,7 +109,7 @@ export LIBVA_DRIVER_NAME=vulkan
 export LIBVA_DRIVERS_PATH="$PWD/build/vk_video_vaapi/drivers"
 ```
 
-For a system installation, copy the module explicitly. The samples’ install target omits it.
+For a system installation, copy the module into libva's driver directory.
 
 ```bash
 driverdir=$(pkg-config --variable=driverdir libva)
@@ -115,9 +118,22 @@ unset LIBVA_DRIVERS_PATH
 export LIBVA_DRIVER_NAME=vulkan
 ```
 
+`cmake --install` installs the driver as the component `driver`, and the capture driver and the tools
+as `tools`, under `CMAKE_INSTALL_PREFIX`: into libva's driver directory when it lies under the prefix,
+as it does for `/usr`, otherwise into `<libdir>/dri`. This tree's default prefix is
+`build/install/<build type>`; a driver-only build (`VKVA_DRIVER_ONLY`) takes the prefix it is given.
+
 On Ubuntu the driver directory is `/usr/lib/x86_64-linux-gnu/dri`. `LIBVA_DRIVER_NAME=vulkan` is still
 needed. On a machine with several GPUs, the client chooses the render node. The driver uses the
 Vulkan device behind that node, or the one `VULKAN_VA_DEVICE_UUID` names.
+
+## Packages
+
+[packaging/README.md](../packaging/README.md) builds Debian and Ubuntu packages (`va-driver-vulkan`,
+`va-driver-vulkan-tools`) and Fedora and Enterprise Linux packages (`vulkan-va-driver`,
+`vulkan-va-driver-tools`) from a checkout, in a container or on the build machine. They install the
+driver into libva's driver directory as `vulkan_drv_video.so`. It is still selected with
+`LIBVA_DRIVER_NAME=vulkan`.
 
 ## Checking with vainfo
 

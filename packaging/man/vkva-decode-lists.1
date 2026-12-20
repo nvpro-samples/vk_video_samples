@@ -1,0 +1,24 @@
+.\" Copyright 2026 NVIDIA Corporation.
+.\" SPDX-License-Identifier: Apache-2.0
+.TH VKVA\-DECODE\-LISTS 1 "December 2026" "vulkan-va-driver 0.1.0" "User Commands"
+.SH NAME
+vkva\-decode\-lists \- print the reference lists of a VA decode capture
+.SH SYNOPSIS
+.B vkva\-decode\-lists
+.I capture.vkvatrace
+.RB [ \-o
+.IR lists ]
+.SH DESCRIPTION
+.B vkva\-decode\-lists
+prints the final reference lists an H.264 or H.265 VA decode client gave each picture, or for AV1
+the order hints of the frames a frame's references select.
+One line per picture: "pic <n> l0=[..] l1=[..]", each reference as its order count relative to
+the picture's, "L" after a long-term one and "\-" for an entry with no picture; for AV1,
+"pic <n> names=[..]".
+It needs no GPU.
+.SH OPTIONS
+.TP
+.BI \-o " lists"
+Write the lists to this file instead of standard output.
+.SH SEE ALSO
+.BR vkva\-encode\-replay (1)

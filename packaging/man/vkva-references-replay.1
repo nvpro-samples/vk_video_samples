@@ -1,0 +1,29 @@
+.\" Copyright 2026 NVIDIA Corporation.
+.\" SPDX-License-Identifier: Apache-2.0
+.TH VKVA\-REFERENCES\-REPLAY 1 "December 2026" "vulkan-va-driver 0.1.0" "User Commands"
+.SH NAME
+vkva\-references\-replay \- replay a VA decode capture through the driver's reference state
+.SH SYNOPSIS
+.B vkva\-references\-replay
+.I capture.vkvatrace
+.SH DESCRIPTION
+.B vkva\-references\-replay
+replays a VA capture through the driver's reference-state builders and slot mapper, the decode
+path short of Vulkan, and prints every picture's slots and Std reference information in the
+syntax of
+.BR vk\-video\-adapter\-trace ,
+so that the two traces of one stream compare field by field.
+Surfaces are named S0, S1, ... in the order they first appear as a picture's target.
+A new context of a codec continues the decode of the last context of that codec the client
+destroyed, and the replay prints a
+.B context
+line for it.
+It needs no GPU.
+.SH EXIT STATUS
+0 when every picture replays; 1 when the builder or the slot mapper refuses a picture, which
+prints an
+.B error
+line with the status.
+.SH SEE ALSO
+.BR vkva\-trace\-dump (1),
+.BR vkva\-packet\-trace (1)

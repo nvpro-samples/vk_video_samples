@@ -53,6 +53,7 @@ a.term:hover, a.term:focus { background: #def6f5; color: #104f62; }
 <li><a href="#requirements">Requirements</a></li>
 <li><a href="#building">Building</a></li>
 <li><a href="#installing-and-selecting-the-driver">Installing and selecting the driver</a></li>
+<li><a href="#packages">Packages</a></li>
 <li><a href="#checking-with-vainfo">Checking with vainfo</a></li>
 <li><a href="#using-it-with-ffmpeg">Using it with FFmpeg</a></li>
 <li><a href="#using-it-with-chromium">Using it with Chromium</a></li>
@@ -120,6 +121,9 @@ ninja -C build</code></pre>
 <tr><td><code>VKVA_SHARED_SURFACE_SYNC</code></td><td><code>ON</code></td><td>Builds in <code>VKVA_CONFIG_ATTRIB_SHARED_SURFACE_SYNC</code> (below). Disabling it preserves the default shared-target wait unless <code>VULKAN_VA_ASYNC</code> overrides it.</td></tr>
 <tr><td><code>VKVA_ENCODE_SYNC</code></td><td><code>ON</code></td><td>Builds in <code>VKVA_CONFIG_ATTRIB_ENCODE_SYNC</code> (below).</td></tr>
 <tr><td><code>VKVA_TEST_RENDER_NODE</code></td><td><code>/dev/dri/renderD128</code></td><td>Render node for the rolling intra refresh test.</td></tr>
+<tr><td><code>VKVA_DRIVER_ONLY</code></td><td><code>OFF</code></td><td>Builds the driver, the libraries it links, the capture driver, the tools and the tests here, and nothing else: no demos, no sample tests, no encoder library, no FFmpeg, no GLFW. Installs into the prefix it is given, and stops at configure when the libva headers are missing or older than 2.17. Distribution packages use it.</td></tr>
+<tr><td><code>VKVA_DRIVER_INSTALL_DIR</code></td><td>libva's <code>driverdir</code> under the prefix, else <code>&lt;libdir&gt;/dri</code></td><td>Where <code>cmake --install</code> puts the drivers.</td></tr>
+<tr><td><code>VKVA_TOOLS_INSTALL_DIR</code></td><td><code>&lt;bindir&gt;</code></td><td>Where <code>cmake --install</code> puts the tools.</td></tr>
 <tr><td><code>BUILD_FUZZERS</code></td><td><code>OFF</code></td><td>With clang and <code>-fsanitize=fuzzer-no-link</code>: the libFuzzer targets <code>fuzz_vaapi_encode_&lt;codec&gt;</code>.</td></tr>
 </tbody>
 </table>
@@ -130,12 +134,15 @@ ninja -C build</code></pre>
 <p>Use the module directly from the build tree.</p>
 <pre><code class="language-bash">export LIBVA_DRIVER_NAME=vulkan
 export LIBVA_DRIVERS_PATH="$PWD/build/vk_video_vaapi/drivers"</code></pre>
-<p>For a system installation, copy the module explicitly. The samples’ install target omits it.</p>
+<p>For a system installation, copy the module into libva's driver directory.</p>
 <pre><code class="language-bash">driverdir=$(pkg-config --variable=driverdir libva)
 test -d "$driverdir" &amp;&amp; sudo install -m 644 build/vk_video_vaapi/drivers/vulkan_drv_video.so "$driverdir/"
 unset LIBVA_DRIVERS_PATH
 export LIBVA_DRIVER_NAME=vulkan</code></pre>
+<p><code>cmake --install</code> installs the driver as the component <code>driver</code>, and the capture driver and the tools as <code>tools</code>, under <code>CMAKE_INSTALL_PREFIX</code>: into libva's driver directory when it lies under the prefix, as it does for <code>/usr</code>, otherwise into <code>&lt;libdir&gt;/dri</code>. This tree's default prefix is <code>build/install/&lt;build type&gt;</code>; a driver-only build (<code>VKVA_DRIVER_ONLY</code>) takes the prefix it is given.</p>
 <p>On Ubuntu the driver directory is <code>/usr/lib/x86_64-linux-gnu/dri</code>. <code>LIBVA_DRIVER_NAME=vulkan</code> is still needed. On a machine with several GPUs, the client chooses the render node. The driver uses the Vulkan device behind that node, or the one <code>VULKAN_VA_DEVICE_UUID</code> names.</p>
+<h2 id="packages">Packages</h2>
+<p><a href="../packaging/README.md">packaging/README.md</a> builds Debian and Ubuntu packages (<code>va-driver-vulkan</code>, <code>va-driver-vulkan-tools</code>) and Fedora and Enterprise Linux packages (<code>vulkan-va-driver</code>, <code>vulkan-va-driver-tools</code>) from a checkout, in a container or on the build machine. They install the driver into libva's driver directory as <code>vulkan_drv_video.so</code>. It is still selected with <code>LIBVA_DRIVER_NAME=vulkan</code>.</p>
 <h2 id="checking-with-vainfo">Checking with vainfo</h2>
 <p>After selecting the driver, choose the node that belongs to your GPU. Use that same node in the examples below. Setting <code>VULKAN_VA_DEVICE_UUID</code> to another GPU can break buffer sharing.</p>
 <pre><code class="language-bash">ls /dev/dri/renderD*

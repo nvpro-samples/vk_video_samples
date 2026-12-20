@@ -12,37 +12,46 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# The VA-API driver on Vulkan Video. It builds against the libva headers and never links libva:
-# libva loads the driver. VAAPI_INCLUDE_DIR names the directory that holds va/va.h; empty, it comes
-# from pkg-config's libva, or the compiler's default include path.
-set(VAAPI_INCLUDE_DIR "" CACHE PATH "Directory holding va/va.h; empty: pkg-config libva")
-if(NOT VAAPI_INCLUDE_DIR)
-    find_package(PkgConfig QUIET)
-    if(PKG_CONFIG_FOUND)
-        pkg_check_modules(VKVA_LIBVA QUIET libva)
-    endif()
-    find_path(VKVA_VA_INCLUDE_DIR va/va.h HINTS ${VKVA_LIBVA_INCLUDE_DIRS})
-else()
-    find_path(VKVA_VA_INCLUDE_DIR va/va.h PATHS ${VAAPI_INCLUDE_DIR} NO_DEFAULT_PATH)
-endif()
-if(NOT VKVA_VA_INCLUDE_DIR)
-    message(WARNING "VA-API driver: va/va.h not found; set VAAPI_INCLUDE_DIR or install the libva headers. Not building it.")
+# The VA-API driver on Vulkan Video, against the libva headers (cmake/VkVaLibva.cmake).
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/VkVaLibva.cmake)
+if(NOT VKVA_LIBVA_USABLE)
     return()
 endif()
-# VA-API 1.17 (libva 2.17) is the oldest the driver builds with: it names the AV1 encode fields and the encode
-# attributes the driver reports.
-file(STRINGS "${VKVA_VA_INCLUDE_DIR}/va/va_version.h" VKVA_VA_VERSION_LINES REGEX "^#define VA_M(AJOR|INOR)_VERSION +[0-9]+")
-string(REGEX REPLACE ".*VA_MAJOR_VERSION +([0-9]+).*" "\\1" VKVA_VA_MAJOR "${VKVA_VA_VERSION_LINES}")
-string(REGEX REPLACE ".*VA_MINOR_VERSION +([0-9]+).*" "\\1" VKVA_VA_MINOR "${VKVA_VA_VERSION_LINES}")
-if(NOT VKVA_VA_MAJOR MATCHES "^[0-9]+$" OR NOT VKVA_VA_MINOR MATCHES "^[0-9]+$" OR
-   "${VKVA_VA_MAJOR}.${VKVA_VA_MINOR}" VERSION_LESS 1.17)
-    message(WARNING "VA-API driver: the libva headers in ${VKVA_VA_INCLUDE_DIR} are VA-API ${VKVA_VA_MAJOR}.${VKVA_VA_MINOR}; "
-                    "it needs 1.17 (libva 2.17) or newer. Not building it.")
-    return()
-endif()
-message(STATUS "VA-API driver: libva headers in ${VKVA_VA_INCLUDE_DIR}, VA-API ${VKVA_VA_MAJOR}.${VKVA_VA_MINOR}")
 
 set(VKVA_WARNINGS -Wall -Wextra)
+
+# The drivers and tools load every library they use from the system: no RUNPATH in what installs
+# (cmake/LinuxSettings.cmake sets one for the samples), and no DT_NEEDED entry for a library they do
+# not call (the tree links the Vulkan loader into every target; the driver dlopens it).
+set(CMAKE_INSTALL_RPATH "")
+add_link_options(-Wl,--as-needed)
+
+# The capture driver, the tools and the tests come with BUILD_TESTS, and always in a driver-only build,
+# which turns BUILD_TESTS off for the rest of the tree.
+if(BUILD_TESTS OR VKVA_DRIVER_ONLY)
+    set(VKVA_BUILD_TESTS ON)
+else()
+    set(VKVA_BUILD_TESTS OFF)
+endif()
+
+# Where `cmake --install` puts the drivers: libva's driver directory (pkg-config's libva driverdir) when
+# it lies under CMAKE_INSTALL_PREFIX, as it does for a /usr prefix, otherwise <libdir>/dri under the
+# prefix. A relative value is relative to the prefix.
+include(GNUInstallDirs)
+set(VKVA_DRIVER_INSTALL_DIR_DEFAULT "${CMAKE_INSTALL_LIBDIR}/dri")
+if(PKG_CONFIG_FOUND AND VKVA_LIBVA_FOUND)
+    pkg_get_variable(VKVA_LIBVA_DRIVERDIR libva driverdir)
+    string(LENGTH "${CMAKE_INSTALL_PREFIX}/" VKVA_PREFIX_LENGTH)
+    string(SUBSTRING "${VKVA_LIBVA_DRIVERDIR}" 0 ${VKVA_PREFIX_LENGTH} VKVA_DRIVERDIR_HEAD)
+    if(VKVA_DRIVERDIR_HEAD STREQUAL "${CMAKE_INSTALL_PREFIX}/")
+        string(SUBSTRING "${VKVA_LIBVA_DRIVERDIR}" ${VKVA_PREFIX_LENGTH} -1 VKVA_DRIVER_INSTALL_DIR_DEFAULT)
+    endif()
+endif()
+set(VKVA_DRIVER_INSTALL_DIR "${VKVA_DRIVER_INSTALL_DIR_DEFAULT}" CACHE PATH
+    "VA driver install directory: libva's driverdir under the prefix, else <libdir>/dri")
+# The tools are commands, as libva-utils' vainfo is.
+set(VKVA_TOOLS_INSTALL_DIR "${CMAKE_INSTALL_BINDIR}" CACHE PATH "Install directory of the VA driver's tools (vkva-*)")
+message(STATUS "VA-API driver: installs into ${VKVA_DRIVER_INSTALL_DIR}, tools into ${VKVA_TOOLS_INSTALL_DIR}")
 
 # The capture format: written by the driver, read by the tests and tools.
 add_library(vkvideo-vaapi-trace STATIC
@@ -253,8 +262,9 @@ if(TARGET ${VULKAN_VIDEO_DECODER_STATIC_LIB})
     vkva_driver_module(vulkan_drv_video)
     # libva dlcloses the driver at vaTerminate: the device cache (VkVaDevice.h) stays loaded.
     target_link_options(vulkan_drv_video PRIVATE -Wl,-z,nodelete)
+    install(TARGETS vulkan_drv_video LIBRARY DESTINATION ${VKVA_DRIVER_INSTALL_DIR} COMPONENT driver)
 
-    if(BUILD_TESTS)
+    if(VKVA_BUILD_TESTS)
         # The probe and VA capabilities of a GPU, for the capability test's recorded devices. Opens
         # the GPU: run by hand.
         add_executable(vkva-device-probe tests/caps/vkva_device_probe.cpp)
@@ -365,12 +375,16 @@ if(TARGET ${VULKAN_VIDEO_DECODER_STATIC_LIB})
         add_executable(vkva-encode-device tests/encode/vkva_encode_device.cpp)
         target_link_libraries(vkva-encode-device PRIVATE vkvideo-encode-context vkvideo-vaapi-encode vkvideo-vaapi-trace)
         target_compile_options(vkva-encode-device PRIVATE ${VKVA_WARNINGS})
+
+        install(TARGETS vkva-device-probe vkva-encode-device RUNTIME DESTINATION ${VKVA_TOOLS_INSTALL_DIR} COMPONENT tools)
     endif()
+elseif(VKVA_DRIVER_ONLY)
+    message(FATAL_ERROR "VA-API driver: vulkan_drv_video needs the decoder library (${VULKAN_VIDEO_DECODER_STATIC_LIB}), which this configuration does not build")
 else()
     message(STATUS "VA-API driver: vulkan_drv_video needs the decoder library (BUILD_DECODER); only the capture driver is built")
 endif()
 
-if(BUILD_TESTS)
+if(VKVA_BUILD_TESTS)
     # The device-free capture driver (tests/capture/VkVaCaptureDriver.cpp).
     add_library(vulkan_capture_drv_video MODULE tests/capture/VkVaCaptureDriver.cpp)
     target_include_directories(vulkan_capture_drv_video PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/encode)
@@ -537,4 +551,9 @@ if(BUILD_TESTS)
     target_include_directories(vkva-trace-dump PRIVATE ${VKVA_VA_INCLUDE_DIR})
     target_link_libraries(vkva-trace-dump PRIVATE vkvideo-vaapi-trace)
     target_compile_options(vkva-trace-dump PRIVATE ${VKVA_WARNINGS})
+
+    # The capture driver beside the device driver, and the device-free readers of captures.
+    install(TARGETS vulkan_capture_drv_video LIBRARY DESTINATION ${VKVA_DRIVER_INSTALL_DIR} COMPONENT tools)
+    install(TARGETS vkva-trace-dump vkva-references-replay vkva-packet-trace vkva-encode-replay vkva-decode-lists
+            RUNTIME DESTINATION ${VKVA_TOOLS_INSTALL_DIR} COMPONENT tools)
 endif()

@@ -1,0 +1,76 @@
+.\" Copyright 2026 NVIDIA Corporation.
+.\" SPDX-License-Identifier: Apache-2.0
+.TH VKVA\-ENCODE\-DEVICE 1 "December 2026" "vulkan-va-driver 0.1.0" "User Commands"
+.SH NAME
+vkva\-encode\-device \- encode a VA encode capture on a GPU
+.SH SYNOPSIS
+.B vkva\-encode\-device
+.I capture
+.B \-\-source
+.I file
+.B \-\-size
+.I W\fBx\fPH
+.B \-\-out
+.I stream
+.RB [ \-\-source\-format
+.IR yuv420p | p010 ]
+.RB [ \-\-device\-id
+.IR 0xNNNN ]
+.RB [ \-\-depth
+.IR n ]
+.RB [ \-\-validate ]
+.RB [ \-\-report
+.IR file ]
+.br
+.B vkva\-encode\-device
+.I capture
+.B \-\-source
+.I file
+.B \-\-size
+.I W\fBx\fPH
+.B \-\-faults
+.RB [ \-\-device\-id
+.IR 0xNNNN ]
+.RB [ \-\-validate ]
+.RB [ \-\-report
+.IR file ]
+.SH DESCRIPTION
+.B vkva\-encode\-device
+encodes a VA encode capture on a GPU: each picture goes through its codec's encode translator and
+the encode context of the samples' encoder, and the coded pictures are written as a stream, Annex B
+for H.264 and H.265 and IVF for AV1.
+The source is the raw 4:2:0 file the capture's client read.
+It opens the GPU.
+.SH OPTIONS
+.TP
+.BI \-\-source " file"
+The raw frames the client encoded.
+.TP
+.BI \-\-size " W" x H
+The size of the source frames.
+.TP
+.BI \-\-out " stream"
+The coded stream to write.
+.TP
+.BR \-\-source\-format " yuv420p|p010"
+The format of the source file: 8-bit 4:2:0 (the default) or P010.
+.TP
+.BI \-\-device\-id " 0xNNNN"
+The Vulkan device to use.
+.TP
+.BI \-\-depth " n"
+Pictures submitted before the first is waited for, 1 to 8 (default 4).
+.TP
+.B \-\-validate
+Enable the Khronos validation layer.
+.TP
+.BI \-\-report " file"
+One line per picture: its index, source frame, status, prefix and coded bytes.
+.TP
+.B \-\-faults
+Instead of encoding the capture, run failure scenarios on its first pictures and print PASS or
+FAIL for each.
+.SH EXIT STATUS
+0 when every picture encodes (or every scenario passes); 1 when one does not; 2 for a usage error.
+.SH SEE ALSO
+.BR vkva\-encode\-replay (1)

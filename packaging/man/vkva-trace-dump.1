@@ -1,0 +1,19 @@
+.\" Copyright 2026 NVIDIA Corporation.
+.\" SPDX-License-Identifier: Apache-2.0
+.TH VKVA\-TRACE\-DUMP 1 "December 2026" "vulkan-va-driver 0.1.0" "User Commands"
+.SH NAME
+vkva\-trace\-dump \- list the records of a VA capture
+.SH SYNOPSIS
+.B vkva\-trace\-dump
+.I capture.vkvatrace
+.SH DESCRIPTION
+.B vkva\-trace\-dump
+prints one line per record of a capture written by the VA-API driver on Vulkan Video
+(\fBVULKAN_VA_CAPTURE_DIR\fR), with each picture's buffers by type and size.
+Ids are printed as captured.
+It needs no GPU.
+.SH SEE ALSO
+.BR vkva\-references\-replay (1),
+.BR vkva\-packet\-trace (1),
+.BR vkva\-encode\-replay (1),
+.BR vainfo (1)

@@ -4,10 +4,13 @@ if(POLICY CMP0148)
 endif()
 project(vulkan_video_codec LANGUAGES CXX C)
 
-# Set installation paths explicitly
-set(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT TRUE)
-if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
-    set(CMAKE_INSTALL_PREFIX "${CMAKE_BINARY_DIR}/install/${CMAKE_BUILD_TYPE}" CACHE PATH "Installation prefix" FORCE)
+# Set installation paths explicitly. A VA-API driver-only build (VKVA_DRIVER_ONLY, below) is what
+# distribution packages configure, and installs into the prefix it is given.
+if(NOT (BUILD_VAAPI_DRIVER AND VKVA_DRIVER_ONLY))
+    set(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT TRUE)
+    if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+        set(CMAKE_INSTALL_PREFIX "${CMAKE_BINARY_DIR}/install/${CMAKE_BUILD_TYPE}" CACHE PATH "Installation prefix" FORCE)
+    endif()
 endif()
 
 # Common includes and options
@@ -72,6 +75,23 @@ if(BUILD_VAAPI_DRIVER AND UNIX AND NOT APPLE AND NOT DEFINED DEQP_TARGET)
 else()
     set(VAAPI_DRIVER_ENABLED OFF)
 endif()
+if(VAAPI_DRIVER_ENABLED)
+    # A driver-only build, for distribution packages: vulkan_drv_video.so with the libraries it links,
+    # and the capture driver, tools and tests of vk_video_vaapi/. No demos, no sample tests, no encoder
+    # library (simdjson), no FFmpeg and no GLFW. With FETCHCONTENT_FULLY_DISCONNECTED it downloads
+    # nothing: the Vulkan headers come from FETCHCONTENT_SOURCE_DIR_VULKAN-HEADERS and glslang from the
+    # system. It installs into CMAKE_INSTALL_PREFIX, and fails at configure when the driver cannot build.
+    option(VKVA_DRIVER_ONLY "Build only the VA-API driver, its tools and its tests (for packaging)" OFF)
+    if(VKVA_DRIVER_ONLY)
+        # The libva headers first: too old or missing, the configure stops before any other check.
+        include(${CMAKE_CURRENT_SOURCE_DIR}/vk_video_vaapi/cmake/VkVaLibva.cmake)
+        set(BUILD_DEMOS OFF)
+        set(BUILD_TESTS OFF)
+        set(BUILD_ENCODER OFF)
+        set(BUILD_DECODER ON)
+        set(BUILD_VIDEO_PARSER ON)
+    endif()
+endif()
 # The encoder gpu tests skip (exit 77) only when a device probe that asks the
 # Vulkan loader, not the library, finds no device that encodes their codec
 # (vk_video_encoder/test/common/encode_device_probe.h). On a host that has the
@@ -108,6 +128,9 @@ set(VVS_FFMPEG AUTO CACHE STRING "Link FFmpeg for demuxing: AUTO, ON or OFF")
 set_property(CACHE VVS_FFMPEG PROPERTY STRINGS AUTO ON OFF)
 if(NOT VVS_FFMPEG MATCHES "^(AUTO|ON|OFF)$")
     message(FATAL_ERROR "VVS_FFMPEG is ${VVS_FFMPEG}; it takes AUTO, ON or OFF")
+endif()
+if(VAAPI_DRIVER_ENABLED AND VKVA_DRIVER_ONLY)
+    set(VVS_FFMPEG OFF)
 endif()
 
 ############ VULKAN_FFMPEG_LIB_PATH ######################################

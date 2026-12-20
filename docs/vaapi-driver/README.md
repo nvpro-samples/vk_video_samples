@@ -7,6 +7,7 @@ libraries. Choose a guide by task.
 |---|---|---|
 | Build the driver, choose a GPU, run a client, troubleshoot or replay a capture | [User guide](../../vk_video_vaapi/README.md) | [User guide](vaapi-driver-guide.html) |
 | Follow a picture through decode, processing and encode, or check ownership and synchronization | [Architecture](vaapi-driver-architecture.md) | [Architecture](vaapi-driver-architecture.html) |
+| Build Debian, Ubuntu, Fedora or Enterprise Linux packages | [Packaging](../../packaging/README.md) | |
 | Look up a term | [Glossary](glossary.md) | [Glossary in the architecture guide](vaapi-driver-architecture.html#glossary) |
 
 Open the HTML files in a browser. Each includes its own styles, diagrams where applicable and
