@@ -107,7 +107,15 @@ picture. An AV1 picture that applies film grain names a second picture of the po
 ### An external VA-style producer
 
 A producer that has complete pictures does not use the parser. It calls the decode device and the
-decode context directly, in the order a VA-API driver receives its calls:
+decode context directly. The table and the diagram show a producer that configures the decode
+context when it creates it.
+
+The [Vulkan VA-API driver](../vaapi-driver/vaapi-driver-architecture.md) defers these calls. It
+collects the VA buffers, creates or resumes the decode context at the context's first
+`vaEndPicture`, translates the picture, configures the session when the sequence changes and
+submits the picture. It creates a driver-allocated YUV image at the surface's first use. A
+`DRM_PRIME_2` descriptor is imported as an image (`IDecodeDevice::ImportSurface`). A linear
+`DRM_PRIME` import is a buffer the driver copies into an image of its own.
 
 | VA-API call | Decode interface |
 |---|---|
@@ -122,14 +130,14 @@ decode context directly, in the order a VA-API driver receives its calls:
 | `vaDestroySurfaces` | `IDecodeDevice::DestroySurface` |
 | `vaDestroyContext` | release the context |
 
-VA-API has no sequence event. A VA-style producer calls `Configure` when it creates the context,
+VA-API has no sequence event. The example producer calls `Configure` when it creates the context,
 and again with `DecodeFormat::sequenceUpdate` set when the format or the picture size changes.
 The player's `--contextConfigureAsVa N` option configures a context this way: with `N` DPB slots
 (0 when the producer does not know), no largest coded extent, and, for VP9 and AV1, a sequence
 update before each picture whose size differs from the last one configured
 (`VulkanVideoProcessor::ConfigureContext` and `SubmitContextPicture`).
 
-![A VA-style producer. Each VA-API call maps to one call of the decode interface.](figures/va-sequence.svg)
+![Example of an eager VA-style producer. The Vulkan VA-API driver defers decode configuration until it has picture parameters.](figures/va-sequence.svg)
 
 ## The decode device and the decode context
 

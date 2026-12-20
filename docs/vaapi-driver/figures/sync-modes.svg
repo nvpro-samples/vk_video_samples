@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 564" width="960" height="564" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1f2328" role="img" aria-label="Four completion cases of a decode: a surface that is not shared, and a shared surface in END_PICTURE, CLIENT and DMABUF_FENCE mode; when vaEndPicture returns and how the reader waits.">
+  <defs>
+    <marker id="sync-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect width="960" height="564" fill="#ffffff"/>
+
+  <!-- axis and column titles -->
+  <text x="20" y="28" font-weight="700" font-size="12.5">Surface and mode</text>
+  <text x="270" y="28" font-weight="700" font-size="12.5">Decoding thread and GPU</text>
+  <text x="660" y="28" font-weight="700" font-size="12.5">The reader</text>
+  <line x1="270" y1="42" x2="630" y2="42" stroke="#57606a" stroke-width="1" marker-end="url(#sync-arrow)"/>
+  <text x="634" y="46" fill="#57606a" font-size="11">time</text>
+
+  <!-- row template: CPU lane at y+18..y+38, GPU lane at y+48..y+68 -->
+  <!-- row 1 -->
+  <rect x="20" y="56" width="920" height="88" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="30" y="80" font-weight="700">Not shared</text>
+  <text x="30" y="98">any configuration</text>
+  <text x="30" y="116" fill="#57606a">driver-allocated, not exported</text>
+  <text x="230" y="84" fill="#57606a" font-size="11">CPU</text>
+  <text x="230" y="114" fill="#57606a" font-size="11">GPU</text>
+  <rect x="270" y="70" width="90" height="20" rx="3" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="315" y="84" text-anchor="middle" font-size="11">vaEndPicture</text>
+  <text x="366" y="84" font-size="11" fill="#57606a">returns after the submit</text>
+  <rect x="360" y="100" width="250" height="20" rx="3" fill="#fef3c7" stroke="#b45309"/>
+  <text x="485" y="114" text-anchor="middle" font-size="11">decode</text>
+  <text x="660" y="80">vaSyncSurface, vaGetImage, an</text>
+  <text x="660" y="96">encode or a processing input</text>
+  <text x="660" y="112">waits for the decode</text>
+
+  <!-- row 2 -->
+  <rect x="20" y="154" width="920" height="88" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="30" y="178" font-weight="700">Shared, END_PICTURE</text>
+  <text x="30" y="196">the default mode</text>
+  <text x="30" y="214" fill="#57606a">imported or exported surface</text>
+  <text x="230" y="182" fill="#57606a" font-size="11">CPU</text>
+  <text x="230" y="212" fill="#57606a" font-size="11">GPU</text>
+  <rect x="270" y="168" width="340" height="20" rx="3" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="440" y="182" text-anchor="middle" font-size="11">vaEndPicture waits for the decode</text>
+  <rect x="360" y="198" width="250" height="20" rx="3" fill="#fef3c7" stroke="#b45309"/>
+  <text x="485" y="212" text-anchor="middle" font-size="11">decode</text>
+  <text x="660" y="178">reads the dma-buf at once,</text>
+  <text x="660" y="194">with no other synchronization</text>
+
+  <!-- row 3 -->
+  <rect x="20" y="252" width="920" height="88" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="30" y="276" font-weight="700">Shared, CLIENT</text>
+  <text x="30" y="294">chosen at vaCreateConfig</text>
+  <text x="30" y="312" fill="#57606a">(include/va_vulkan.h)</text>
+  <text x="230" y="280" fill="#57606a" font-size="11">CPU</text>
+  <text x="230" y="310" fill="#57606a" font-size="11">GPU</text>
+  <rect x="270" y="266" width="90" height="20" rx="3" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="315" y="280" text-anchor="middle" font-size="11">vaEndPicture</text>
+  <text x="366" y="280" font-size="11" fill="#57606a">returns after the submit</text>
+  <rect x="360" y="296" width="250" height="20" rx="3" fill="#fef3c7" stroke="#b45309"/>
+  <text x="485" y="310" text-anchor="middle" font-size="11">decode</text>
+  <text x="660" y="276">calls vaSyncSurface first, on a</text>
+  <text x="660" y="292">thread of its own if it wants the</text>
+  <text x="660" y="308">decoding thread free</text>
+
+  <!-- row 4 -->
+  <rect x="20" y="350" width="920" height="88" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="30" y="374" font-weight="700">Shared, DMABUF_FENCE</text>
+  <text x="30" y="392">where the device exports sync</text>
+  <text x="30" y="410" fill="#57606a">files and Linux is 6.0 or newer</text>
+  <text x="230" y="378" fill="#57606a" font-size="11">CPU</text>
+  <text x="230" y="408" fill="#57606a" font-size="11">GPU</text>
+  <rect x="270" y="364" width="90" height="20" rx="3" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="315" y="378" text-anchor="middle" font-size="11">vaEndPicture</text>
+  <text x="366" y="378" font-size="11" fill="#57606a">returns after submit and fence attach</text>
+  <rect x="360" y="394" width="250" height="20" rx="3" fill="#fef3c7" stroke="#b45309"/>
+  <text x="485" y="408" text-anchor="middle" font-size="11">decode</text>
+  <line x1="610" y1="390" x2="610" y2="420" stroke="#b45309" stroke-width="2"/>
+  <text x="614" y="430" font-size="11" fill="#b45309">fence</text>
+  <text x="660" y="374">waits for the dma-buf's write</text>
+  <text x="660" y="390">fence: implicitly, or through an</text>
+  <text x="660" y="406">exported sync file on the GPU;</text>
+  <text x="660" y="422">no CPU waits</text>
+
+  <!-- notes -->
+  <rect x="20" y="450" width="920" height="102" rx="6" fill="#ffffff" stroke="#8c959f"/>
+  <text x="32" y="470">AV1 film grain writes the reconstruction and a separate display surface. A host wait or a fence covers each shared one.</text>
+  <text x="32" y="488">A host wait lasts at most ten seconds, and vaEndPicture returns its result (a timeout, a decode error).</text>
+  <text x="32" y="506">A fence that cannot be attached triggers a host wait. VULKAN_VA_ASYNC=0 requests a host wait for every decode. Setting it</text>
+  <text x="32" y="524">to 1 removes the host waits, and a fence that cannot be attached then fails vaEndPicture.</text>
+  <text x="32" y="542">An encode returns after submission. The client collects the result with vaMapBuffer. Video processing completes in vaEndPicture.</text>
+</svg>

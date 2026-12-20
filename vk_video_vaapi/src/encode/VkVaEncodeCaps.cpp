@@ -430,7 +430,7 @@ bool VkVaEncodeProfileCaps(VAProfile profile, VAEntrypoint entrypoint, const std
     }
     // VAConfigAttribMaxFrameSize is not reported. The translators hand a client's bound to each codec's
     // rate-control layer (useMaxFrameSize), but Vulkan has no capability that says a device keeps pictures
-    // under it, and the NVIDIA driver does not (D5): a client that is told the bound is not kept drops it,
+    // under it, and the NVIDIA driver does not: a client that is told the bound is not kept drops it,
     // as FFmpeg drops -max_frame_size, rather than rely on it.
     result.attributes.push_back({VAConfigAttribEncInterlaced, VA_ENC_INTERLACED_NONE});
     result.attributes.push_back({VAConfigAttribEncQualityRange,

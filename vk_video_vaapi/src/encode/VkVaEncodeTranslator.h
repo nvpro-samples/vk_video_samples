@@ -99,8 +99,8 @@ inline VAStatus VkVaEncodeStatusOf(VkResult result) {
         case VK_ERROR_VALIDATION_FAILED:
             return VA_STATUS_ERROR_INVALID_PARAMETER;
         case VK_ERROR_TOO_MANY_OBJECTS:
-            // The device's encode sessions are all in use: NVIDIA's driver refuses the session past its limit
-            // ("AuthorizeEncoderSession") with this result when the context creates its session.
+            // The device's encode sessions are all in use: NVIDIA's driver refuses a session past its limit
+            // with this result when the context creates its session.
             return VA_STATUS_ERROR_MAX_NUM_EXCEEDED;
         case VK_ERROR_VIDEO_PROFILE_OPERATION_NOT_SUPPORTED_KHR:
         case VK_ERROR_VIDEO_PROFILE_FORMAT_NOT_SUPPORTED_KHR:

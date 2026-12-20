@@ -29,7 +29,7 @@
  * one, in an IVF frame of its own, once the frames before the hidden one in display order are in the
  * stream.
  *
- * It opens the GPU: run it under the machine's GPU lock.
+ * It opens the GPU.
  *
  *   vkva-encode-device <capture> --source <file> --size WxH --out <stream> [--source-format yuv420p|p010]
  *       [--device-id 0xNNNN] [--depth N] [--validate] [--report <file>]

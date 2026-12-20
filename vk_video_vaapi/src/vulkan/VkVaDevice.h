@@ -29,7 +29,8 @@
  * when its sandbox starts (its broker process is forked then). vaInitialize and the configuration
  * queries need only the physical device.
  *
- * The device has one decode queue, an encode queue when the GPU has one, and a compute queue. It
+ * The device has every decode queue of the GPU's decode family (VkVaVulkanBackend spreads each decode
+ * context's pictures over them), an encode queue when the GPU has one, and a compute queue. It
  * owns the decode device (VkVideoDecodeDevice) whose surfaces back the VA surfaces, and the probe
  * of what it decodes (VkVaCapabilityModel.h).
  *

@@ -30,8 +30,7 @@
 # frame FFmpeg decoded (showinfo). FFmpeg's reference keeps each frame's own size (-noautoscale).
 #
 # Environment: FFMPEG and FFPROBE (default: from PATH), GST_LAUNCH and GST_INSPECT (default: gst-launch-1.0 and
-# gst-inspect-1.0 from PATH), VULKAN_VA_DEVICE_UUID to name the GPU. The run opens the GPU: on a
-# shared machine, hold its GPU lock.
+# gst-inspect-1.0 from PATH), VULKAN_VA_DEVICE_UUID to name the GPU. The run opens the GPU.
 #
 # Exit status: 0 when every stream passes, 1 when one fails, 77 (skipped) when GStreamer, its va
 # plugin, FFmpeg, python3 or every stream is missing, or the plugin offers no decoder of the driver.

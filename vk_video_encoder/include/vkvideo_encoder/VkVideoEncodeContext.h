@@ -39,7 +39,7 @@
  *
  * An H.265 packet whose nal_unit_type is a leading picture's (RADL, RASL) gets that type in the NAL
  * unit headers of the implementation's slice segments: Vulkan cannot ask the implementation for
- * one, which writes them as trailing pictures (D6), and a leading picture's slice segment header has
+ * one, which writes them as trailing pictures, and a leading picture's slice segment header has
  * the syntax of a trailing picture's.
  *
  * The caller owns the input pictures: images of the input format Configure reports, created for the

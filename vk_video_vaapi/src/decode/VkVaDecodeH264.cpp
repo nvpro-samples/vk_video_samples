@@ -17,8 +17,8 @@
 /*
  * VkVaDecodeH264.cpp: an H.264 VA picture as a decode packet (VkVaDecode.h).
  *
- * The Std SPS and PPS come from VAPictureParameterBufferH264 and VAIQMatrixBufferH264, by the field
- * table of research/decode-h264-h265-mapping.md section 2. Two values VA leaves out are found in
+ * The Std SPS and PPS come from VAPictureParameterBufferH264 and VAIQMatrixBufferH264, field by
+ * field. Two values VA leaves out are found in
  * the slice header:
  *  - num_ref_idx_l0/l1_default_active_minus1, which the decoder reads to parse the slice header
  *    itself: a P, SP or B slice with num_ref_idx_active_override_flag 0 uses the PPS default, so

@@ -17,8 +17,8 @@
 /*
  * VkVaDecodeAV1.cpp: an AV1 VA picture as a decode packet (VkVaDecode.h).
  *
- * The Std sequence header and picture information come from VADecPictureParameterBufferAV1, by the
- * field table of research/decode-av1-vp9-mapping.md section 2. What VA leaves out:
+ * The Std sequence header and picture information come from VADecPictureParameterBufferAV1, field by
+ * field. What VA leaves out:
  *  - the sequence flags VA has no field for (enable_warped_motion, enable_superres,
  *    enable_restoration) and the color config flags separate_uv_delta_q and
  *    color_description_present_flag: 1, so that every frame's own decoded flags and values hold;

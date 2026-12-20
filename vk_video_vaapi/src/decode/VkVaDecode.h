@@ -29,8 +29,7 @@
  * picture uses id 0. The H.264 and H.265 slice data carry their NAL units with no start code; the
  * bytes of the job put a three-byte start code before each slice, and the slice offsets point at it.
  *
- * What VA does not send, and how each value is found, is in the field tables of the design's
- * research/decode-h264-h265-mapping.md and research/decode-av1-vp9-mapping.md.
+ * What VA does not send, and how each value is found, is described in each codec's translator.
  */
 
 #ifndef VK_VA_DECODE_H_

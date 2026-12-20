@@ -256,7 +256,7 @@ if(TARGET ${VULKAN_VIDEO_DECODER_STATIC_LIB})
 
     if(BUILD_TESTS)
         # The probe and VA capabilities of a GPU, for the capability test's recorded devices. Opens
-        # the GPU: run by hand, under the GPU lock.
+        # the GPU: run by hand.
         add_executable(vkva-device-probe tests/caps/vkva_device_probe.cpp)
         target_link_libraries(vkva-device-probe PRIVATE vkvideo-vaapi-vulkan)
         target_compile_options(vkva-device-probe PRIVATE ${VKVA_WARNINGS})
@@ -361,7 +361,7 @@ if(TARGET ${VULKAN_VIDEO_DECODER_STATIC_LIB})
         endif()
 
         # A VA encode capture encoded on a GPU through the encode context, as a stream for the
-        # reference decoders. Opens the GPU: run by hand, under the GPU lock.
+        # reference decoders. Opens the GPU: run by hand.
         add_executable(vkva-encode-device tests/encode/vkva_encode_device.cpp)
         target_link_libraries(vkva-encode-device PRIVATE vkvideo-encode-context vkvideo-vaapi-encode vkvideo-vaapi-trace)
         target_compile_options(vkva-encode-device PRIVATE ${VKVA_WARNINGS})

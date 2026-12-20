@@ -19,7 +19,7 @@
  *
  * VA sends the decoder's view of a VP9 frame: per-segment quantizer scales and loop filter levels,
  * not base_q_idx, the delta_q values, the loop filter deltas or the segmentation feature data that
- * Vulkan's Std picture information carries (research/decode-av1-vp9-mapping.md section 3). The
+ * Vulkan's Std picture information carries. The
  * slice data holds the whole frame, uncompressed header first, so the translator reads that header
  * (VP9 6.2) as NvVideoParser's VulkanVP9Decoder does, and keeps what it carries from frame to frame:
  * the loop filter deltas, the segmentation features and probabilities, and the size and visibility

@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1f2328" role="img" aria-label="Four kinds of VA surface and what each allows, and the path of a linear import through the import cache, the copy and the image pool.">
+  <defs>
+    <marker id="surf-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect width="960" height="560" fill="#ffffff"/>
+
+  <!-- four kinds -->
+  <g>
+    <rect x="20" y="16" width="215" height="232" rx="6" fill="#ffffff" stroke="#1a56c4"/>
+    <rect x="20" y="16" width="215" height="46" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+    <text x="127" y="35" text-anchor="middle" font-weight="700" font-size="12.5">Allocated by the driver</text>
+    <text x="127" y="53" text-anchor="middle">MEM_TYPE_VA</text>
+    <text x="30" y="82">Image: the driver's, made at its</text>
+    <text x="30" y="98">first use or export</text>
+    <text x="30" y="122">Shared: no, until export</text>
+    <text x="30" y="140">Decode target: yes</text>
+    <text x="30" y="158">Encode input: yes *</text>
+    <text x="30" y="176">vaDeriveImage: yes</text>
+    <text x="30" y="194">Export: with a modifier</text>
+    <text x="30" y="218">Decode returns after the</text>
+    <text x="30" y="234">submit; readers go through VA</text>
+  </g>
+  <g>
+    <rect x="255" y="16" width="215" height="232" rx="6" fill="#ffffff" stroke="#1a56c4"/>
+    <rect x="255" y="16" width="215" height="46" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+    <text x="362" y="35" text-anchor="middle" font-weight="700" font-size="12.5">Exported</text>
+    <text x="362" y="53" text-anchor="middle">vaExportSurfaceHandle</text>
+    <text x="265" y="82">Image: the driver's; the client</text>
+    <text x="265" y="98">gets a DRM_PRIME_2 dma-buf</text>
+    <text x="265" y="122">Shared: yes</text>
+    <text x="265" y="140">Decode target: yes</text>
+    <text x="265" y="158">Encode input: yes *</text>
+    <text x="265" y="176">vaDeriveImage: yes</text>
+    <text x="265" y="194">Layers: composed or separate</text>
+    <text x="265" y="218">Decode completes: as the</text>
+    <text x="265" y="234">configuration's mode says</text>
+  </g>
+  <g>
+    <rect x="490" y="16" width="215" height="232" rx="6" fill="#ffffff" stroke="#b45309"/>
+    <rect x="490" y="16" width="215" height="46" rx="6" fill="#fef3c7" stroke="#b45309"/>
+    <text x="597" y="35" text-anchor="middle" font-weight="700" font-size="12.5">Imported with a modifier</text>
+    <text x="597" y="53" text-anchor="middle">MEM_TYPE_DRM_PRIME_2</text>
+    <text x="500" y="82">Image: the client's dma-buf,</text>
+    <text x="500" y="98">one object, its modifier</text>
+    <text x="500" y="122">Shared: yes</text>
+    <text x="500" y="140">Decode target: yes</text>
+    <text x="500" y="158">Encode input: if the device</text>
+    <text x="500" y="174">imports the modifier for encode</text>
+    <text x="500" y="192">vaDeriveImage: no</text>
+    <text x="500" y="218">Decode completes: as the</text>
+    <text x="500" y="234">configuration's mode says</text>
+  </g>
+  <g>
+    <rect x="725" y="16" width="215" height="232" rx="6" fill="#ffffff" stroke="#b45309"/>
+    <rect x="725" y="16" width="215" height="46" rx="6" fill="#fef3c7" stroke="#b45309"/>
+    <text x="832" y="35" text-anchor="middle" font-weight="700" font-size="12.5">Imported linear</text>
+    <text x="832" y="53" text-anchor="middle">MEM_TYPE_DRM_PRIME</text>
+    <text x="735" y="82">Buffer: the client's, copied into</text>
+    <text x="735" y="98">an optimal image of the driver's</text>
+    <text x="735" y="122">Shared: yes</text>
+    <text x="735" y="140">Decode target: no</text>
+    <text x="735" y="158">Encode input: yes *</text>
+    <text x="735" y="176">vaDeriveImage, vaPutImage: no</text>
+    <text x="735" y="194">Export: no</text>
+    <text x="735" y="218">Read by: encode, processing</text>
+    <text x="735" y="234">input, vaGetImage</text>
+  </g>
+  <text x="20" y="270" fill="#57606a">* when the DRM format modifier the device chose for its surfaces takes encode usage, with the image shared by the decode and encode families.</text>
+
+  <!-- linear import path -->
+  <text x="20" y="306" font-weight="700" font-size="13">A linear import, frame by frame</text>
+  <rect x="20" y="318" width="150" height="80" rx="6" fill="#f3f4f6" stroke="#6b7280"/>
+  <text x="95" y="340" text-anchor="middle" font-weight="700">Client dma-buf</text>
+  <text x="95" y="360" text-anchor="middle">linear, no modifier;</text>
+  <text x="95" y="376" text-anchor="middle">a new fd every frame</text>
+
+  <rect x="195" y="318" width="180" height="80" rx="6" fill="#fef3c7" stroke="#b45309"/>
+  <text x="285" y="340" text-anchor="middle" font-weight="700">Import cache</text>
+  <text x="285" y="360" text-anchor="middle">dma-buf inode + layout</text>
+  <text x="285" y="376" text-anchor="middle">→ VkBuffer and memory</text>
+
+  <rect x="400" y="318" width="180" height="80" rx="6" fill="#fef3c7" stroke="#b45309"/>
+  <text x="490" y="340" text-anchor="middle" font-weight="700">Copy, copy family</text>
+  <text x="490" y="360" text-anchor="middle">before every GPU read;</text>
+  <text x="490" y="376" text-anchor="middle">edges padded</text>
+
+  <rect x="605" y="318" width="160" height="80" rx="6" fill="#fef3c7" stroke="#b45309"/>
+  <text x="685" y="340" text-anchor="middle" font-weight="700">Own optimal image</text>
+  <text x="685" y="360" text-anchor="middle">from the image pool,</text>
+  <text x="685" y="376" text-anchor="middle">by shape</text>
+
+  <rect x="790" y="318" width="150" height="80" rx="6" fill="#dcf3e3" stroke="#2b7a3d"/>
+  <text x="865" y="340" text-anchor="middle" font-weight="700">Reader</text>
+  <text x="865" y="360" text-anchor="middle">encode, processing</text>
+  <text x="865" y="376" text-anchor="middle">input, vaGetImage</text>
+
+  <line x1="170" y1="358" x2="193" y2="358" stroke="#57606a" stroke-width="1.5" marker-end="url(#surf-arrow)"/>
+  <line x1="375" y1="358" x2="398" y2="358" stroke="#57606a" stroke-width="1.5" marker-end="url(#surf-arrow)"/>
+  <line x1="580" y1="358" x2="603" y2="358" stroke="#57606a" stroke-width="1.5" marker-end="url(#surf-arrow)"/>
+  <line x1="765" y1="358" x2="788" y2="358" stroke="#57606a" stroke-width="1.5" marker-end="url(#surf-arrow)"/>
+
+  <rect x="20" y="436" width="920" height="108" rx="6" fill="#f6f8fa" stroke="#8c959f"/>
+  <line x1="285" y1="434" x2="285" y2="400" stroke="#57606a" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#surf-arrow)"/>
+  <line x1="685" y1="434" x2="685" y2="400" stroke="#57606a" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#surf-arrow)"/>
+  <text x="32" y="456" font-weight="700" font-size="12.5">vaDestroySurfaces of a linear import</text>
+  <text x="32" y="476">The buffer and its imported memory park in the import cache (VULKAN_VA_IMPORT_CACHE, 8 by default), keyed by st_dev, st_ino and layout.</text>
+  <text x="32" y="494">The surface's own image parks in the image pool (VULKAN_VA_IMAGE_POOL, 4 by default), keyed by format, extent, usage, modifier and sharing.</text>
+  <text x="32" y="512">The next import of the same buffer takes the import back; the next linear import of that shape takes the image, whichever buffer it imports.</text>
+  <text x="32" y="530">Both caches are open only while the display has a context. The content is copied from the buffer before every GPU read.</text>
+</svg>

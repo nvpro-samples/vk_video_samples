@@ -31,8 +31,8 @@
  * The tuning mode is part of the Vulkan profile, so each entry point has its own probes; the quality
  * levels differ between them.
  *
- * The attributes are those this driver implements; a capability the device has and the driver
- * does not yet use (quantization maps for ROI, intra refresh) is not reported.
+ * The attributes are those this driver implements, each where every probe of the entry point has
+ * the capability it needs.
  */
 
 #ifndef VK_VA_ENCODE_CAPS_H_

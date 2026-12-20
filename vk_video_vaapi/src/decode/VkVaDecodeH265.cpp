@@ -18,8 +18,8 @@
  * VkVaDecodeH265.cpp: an H.265 VA picture as a decode packet (VkVaDecode.h).
  *
  * The Std VPS, SPS and PPS come from VAPictureParameterBufferHEVC (with its range extension for the
- * 12-bit profile) and VAIQMatrixBufferHEVC, by the field table of
- * research/decode-h264-h265-mapping.md section 3. VA has no VPS and resolves the SPS's reference
+ * 12-bit profile) and VAIQMatrixBufferHEVC, field by field.
+ * VA has no VPS and resolves the SPS's reference
  * picture sets into its reference flags: the VPS, profile-tier-level and DPB sizes hold values that
  * describe one sub-layer, and the SPS's short-term and long-term sets hold zeros. The decoder reads
  * the counts and not the sets.

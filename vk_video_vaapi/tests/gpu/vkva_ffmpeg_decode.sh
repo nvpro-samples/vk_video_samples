@@ -27,8 +27,7 @@
 # software decoder. Both runs skip cropping (-apply_cropping 0): the VA frames are not cropped. AV1
 # names FFmpeg's native decoder, the one with the VA hwaccel.
 #
-# Environment: FFMPEG and FFPROBE (default: from PATH). The run opens the GPU: on a shared machine,
-# hold its GPU lock.
+# Environment: FFMPEG and FFPROBE (default: from PATH). The run opens the GPU.
 #
 # Exit status: 0 when every stream passes, 1 when one fails, 77 (skipped) when there is no FFmpeg
 # with VA-API, no stream, or no render node the driver takes.

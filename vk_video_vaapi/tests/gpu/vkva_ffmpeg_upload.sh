@@ -23,7 +23,7 @@
 # equal in both formats.
 #
 # Environment: FFMPEG (default: from PATH), VULKAN_VA_DEVICE_UUID to name the GPU. The run opens the
-# GPU: on a shared machine, hold its GPU lock.
+# GPU.
 #
 # Exit status: 0 when every size passes, 1 when one fails, 77 (skipped) when there is no FFmpeg with
 # VA-API or no render node the driver takes.

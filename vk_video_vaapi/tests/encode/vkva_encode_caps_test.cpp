@@ -94,7 +94,7 @@ void TestRtx5080() {
           "H.264 delta QP per 16x16 block, one byte each");
     CheckValue(h264, VAConfigAttribEncIntraRefresh, VA_ENC_INTRA_REFRESH_ROLLING_ROW | VA_ENC_INTRA_REFRESH_P_FRAME,
                "H.264 rolling intra refresh by rows, of P pictures");
-    CheckValue(h264, VAConfigAttribMaxFrameSize, VA_ATTRIB_NOT_SUPPORTED, "no maximum frame size (D5)");
+    CheckValue(h264, VAConfigAttribMaxFrameSize, VA_ATTRIB_NOT_SUPPORTED, "no maximum frame size");
     const VkVaProfileCaps h264Lp = CapsOf(VAProfileH264ConstrainedBaseline, VAEntrypointEncSliceLP, probes, &offered);
     CheckValue(h264Lp, VAConfigAttribEncQualityRange, 7, "H.264 low-latency levels");
 

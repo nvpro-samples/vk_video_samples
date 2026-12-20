@@ -17,8 +17,8 @@
 /*
  * vkva-device-probe <DRM node> [probe file] [capabilities file]: the probe of the Vulkan device that
  * drives a DRM node, and the VA capabilities the driver makes of it (VkVaCapabilityModel.h), as the
- * text the device-free capability test (vkva_capability_test.cpp) reads. Opens the GPU: run it
- * under the machine's GPU lock. Without files, prints both.
+ * text the device-free capability test (vkva_capability_test.cpp) reads. Opens the GPU.
+ * Without files, prints both.
  */
 
 #if VA_API_SUPPORT

@@ -122,6 +122,14 @@ argument types are part of the function’s C++ symbol in `libvkvideo-decoder.so
 application built against headers with another signature does not find that symbol when it
 starts, whatever it passes. Build the application against the headers of the library it loads.
 
+### Optional Linux VA-API driver
+
+Install `libva-dev` (libva 2.17 or newer) and `vainfo`. Add `-DBUILD_VAAPI_DRIVER=ON` when
+configuring the project and keep `BUILD_DECODER` enabled. Build the `vulkan_drv_video` target.
+The module is in `build/vk_video_vaapi/drivers/` and requires separate selection through libva.
+See the [VA-API user guide](vk_video_vaapi/README.md) for the complete build, selection and
+verification commands.
+
 ### Linux Build Steps
 
 1. Execute the dependency script:

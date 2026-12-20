@@ -365,7 +365,7 @@ struct Picture {
 bool IsLeadingNalUnitType(uint8_t type) { return (type >= 6) && (type <= 9); }
 
 // Sets the nal_unit_type of every TRAIL_N and TRAIL_R NAL unit of an H.265 byte stream to type: the
-// slice segments of a leading picture, which Vulkan cannot ask the implementation for (D6). A
+// slice segments of a leading picture, which Vulkan cannot ask the implementation for. A
 // leading picture's slice segment header has the syntax of a trailing picture's, so only the NAL
 // unit header changes.
 void SetLeadingNalUnitType(uint8_t* bytes, size_t size, uint8_t type) {
