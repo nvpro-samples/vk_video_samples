@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="800" viewBox="0 0 1000 800" font-family="DejaVu Sans, Verdana, Arial, sans-serif" role="img" aria-label="cmake/Glfw.cmake: an existing glfw target is used; otherwise VVS_GLFW_SOURCE chooses. AUTO uses an installed GLFW 3.4 or fetches release 3.4; SYSTEM requires an installed one; FETCH always fetches. The glfw target is linked by vkvideo-present, which the presenting executables link.">
+  <title>cmake/Glfw.cmake: an existing glfw target is used; otherwise VVS_GLFW_SOURCE chooses. AUTO uses an installed GLFW 3.4 or fetches release 3.4; SYSTEM requires an installed one; FETCH always fetches. The glfw target is linked by vkvideo-present, which the presenting executables link.</title>
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f2937"/></marker>
+    <marker id="ahacc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker>
+  </defs>
+  <rect width="1000" height="800" fill="#ffffff"/>
+  <rect x="300" y="20" width="400" height="56" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="500.0" y="43.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">include(Glfw)</text>
+  <text x="500.0" y="61.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">from common/libs/VkPresent/CMakeLists.txt</text>
+  <polyline points="500,76 500,98" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="300" y="100" width="400" height="56" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="500.0" y="123.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">Does a glfw target exist already?</text>
+  <text x="500.0" y="141.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">for example from a parent project</text>
+  <polyline points="700,128 758,128" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <text x="729" y="120" font-size="12.5" fill="#4b5563" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">yes</text>
+  <rect x="760" y="100" width="220" height="56" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2" stroke-dasharray="5 4"/>
+  <text x="870.0" y="123.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">Use it</text>
+  <text x="870.0" y="141.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">nothing is searched</text>
+  <polyline points="500,156 500,178" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <text x="510" y="172" font-size="12.5" fill="#4b5563" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="start">no</text>
+  <rect x="300" y="180" width="400" height="56" rx="6" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
+  <text x="500.0" y="203.5" font-size="13" font-weight="700" fill="#1d4ed8" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">VVS_GLFW_SOURCE</text>
+  <text x="500.0" y="221.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">AUTO (default), SYSTEM or FETCH</text>
+  <polyline points="500,236 500,262" fill="none" stroke="#1f2937" stroke-width="1.4"/>
+  <polyline points="180,262 820,262" fill="none" stroke="#1f2937" stroke-width="1.4"/>
+  <polyline points="180,262 180,288" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <polyline points="500,262 500,288" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <polyline points="820,262 820,288" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="40" y="290" width="280" height="74" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="180.0" y="322.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">FETCH</text>
+  <text x="180.0" y="340.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">no search</text>
+  <rect x="360" y="290" width="280" height="74" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="500.0" y="313.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">AUTO</text>
+  <text x="500.0" y="331.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans Mono, Consolas, monospace" text-anchor="middle">find_package(glfw3 3.4</text>
+  <text x="500.0" y="349.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans Mono, Consolas, monospace" text-anchor="middle">  CONFIG QUIET)</text>
+  <rect x="680" y="290" width="280" height="74" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="820.0" y="313.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">SYSTEM</text>
+  <text x="820.0" y="331.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans Mono, Consolas, monospace" text-anchor="middle">find_package(glfw3 3.4</text>
+  <text x="820.0" y="349.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans Mono, Consolas, monospace" text-anchor="middle">  CONFIG REQUIRED)</text>
+  <polyline points="180,364 180,428" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <polyline points="400,364 400,428" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <text x="406" y="400" font-size="12.5" fill="#4b5563" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="start">not found</text>
+  <polyline points="600,364 600,428" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <text x="606" y="400" font-size="12.5" fill="#4b5563" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="start">found</text>
+  <polyline points="720,364 720,428" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <text x="726" y="400" font-size="12.5" fill="#4b5563" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="start">found</text>
+  <polyline points="900,364 900,428" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <text x="906" y="400" font-size="12.5" fill="#4b5563" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="start">not found</text>
+  <rect x="40" y="430" width="400" height="92" rx="6" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
+  <text x="240.0" y="453.5" font-size="13" font-weight="700" fill="#1d4ed8" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">Fetch GLFW 3.4</text>
+  <text x="240.0" y="471.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">FetchContent, tag 3.4, from GitHub;</text>
+  <text x="240.0" y="489.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">docs, tests, examples, install off;</text>
+  <text x="240.0" y="507.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">Linux: X11 and Wayland back ends</text>
+  <rect x="480" y="430" width="280" height="92" rx="6" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
+  <text x="620.0" y="453.5" font-size="13" font-weight="700" fill="#1d4ed8" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">Installed GLFW 3.4+</text>
+  <text x="620.0" y="471.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">found through its</text>
+  <text x="620.0" y="489.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">glfw3Config.cmake</text>
+  <text x="620.0" y="507.5" font-size="12.5" fill="#4b5563" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">CMAKE_PREFIX_PATH / glfw3_DIR</text>
+  <rect x="800" y="430" width="160" height="92" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2" stroke-dasharray="5 4"/>
+  <text x="880.0" y="471.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">Configure</text>
+  <text x="880.0" y="489.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">error</text>
+  <polyline points="240,522 240,573 298,573" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <polyline points="620,522 620,546" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="300" y="548" width="400" height="50" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="500.0" y="577.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">glfw target</text>
+  <polyline points="500,598 500,624" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="300" y="626" width="400" height="56" rx="6" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
+  <text x="500.0" y="649.5" font-size="13" font-weight="700" fill="#1d4ed8" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">vkvideo-present</text>
+  <text x="500.0" y="667.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">static library, links glfw PRIVATE</text>
+  <polyline points="500,682 500,708" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="200" y="710" width="600" height="66" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="500.0" y="738.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">Executables that present</text>
+  <text x="500.0" y="756.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">vk-video-dec-test, vulkan-video-dec-test, vk-video-enc-test</text>
+</svg>

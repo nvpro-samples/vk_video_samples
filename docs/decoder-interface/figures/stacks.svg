@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="500" viewBox="0 0 1000 500" font-family="Inter, 'Noto Sans', system-ui, sans-serif" role="img" aria-label="Two stacks side by side. In VA-API an application parses and manages references and a VA-API driver decodes one picture into one surface. In the samples the player and the packet parser take the application's place, and the decode context with its slot mapper takes the driver's place. An external VA-style producer feeds the same decode context.">
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0b0d12"/></marker>
+<marker id="ahacc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1240e0"/></marker>
+</defs>
+<rect width="1000" height="500" fill="#ffffff"/>
+<rect x="10" y="10" width="440" height="480" rx="10" fill="#eef2ff" stroke="#0b0d12" stroke-width="1" stroke-dasharray="4 4" stroke-opacity="0.6"/>
+<text x="24" y="30" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">VA-API</text>
+<rect x="470" y="10" width="520" height="480" rx="10" fill="#eef2ff" stroke="#0b0d12" stroke-width="1" stroke-dasharray="4 4" stroke-opacity="0.6"/>
+<text x="484" y="30" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">Vulkan Video Samples</text>
+<rect x="30" y="46" width="400" height="83.5" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="40" y="67" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">Application (a media framework, a browser)</text>
+<text x="40" y="84.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">parses the stream</text>
+<text x="40" y="101.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">runs the DPB process, chooses output order</text>
+<text x="40" y="117.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">creates surfaces, renders buffers</text>
+<rect x="30" y="168" width="400" height="50.5" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="40" y="189" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">libva</text>
+<text x="40" y="206.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">loads the driver; no parsing, no DPB</text>
+<rect x="30" y="250" width="400" height="67.0" rx="6" fill="#ffffff" stroke="#1240e0" stroke-width="2"/>
+<text x="40" y="271" font-size="12.5" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">VA-API driver</text>
+<text x="40" y="288.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">maps one picture onto the hardware</text>
+<text x="40" y="305.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">decodes into one surface; sync, export</text>
+<rect x="30" y="400" width="400" height="50.5" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="40" y="421" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">Vulkan implementation</text>
+<text x="40" y="438.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">video session, decode queue</text>
+<rect x="490" y="46" width="230" height="67.0" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="500" y="67" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">Player</text>
+<text x="500" y="84.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">VulkanVideoProcessor</text>
+<text x="500" y="101.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">IParserItemHandler</text>
+<rect x="740" y="46" width="230" height="67.0" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1" stroke-dasharray="5 4"/>
+<text x="750" y="67" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">External producer</text>
+<text x="750" y="84.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">a VA-style translator</text>
+<text x="750" y="101.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">complete pictures</text>
+<rect x="490" y="150" width="230" height="67.0" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="500" y="171" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">Packet parser</text>
+<text x="500" y="188.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">NvVideoParser + VulkanPacketParser</text>
+<text x="500" y="205.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">parses, DPB process, output order</text>
+<rect x="490" y="262" width="480" height="34" rx="6" fill="#eef2ff" stroke="#1240e0" stroke-width="1.5"/>
+<text x="730" y="284" font-size="12" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700" text-anchor="middle">DecodePacket: surfaces by id, Std structures, reference state, bytes</text>
+<rect x="490" y="314" width="480" height="67.0" rx="6" fill="#ffffff" stroke="#1240e0" stroke-width="2"/>
+<text x="500" y="335" font-size="12.5" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">Decode context (VkVideoDecoder) and decode device</text>
+<text x="500" y="352.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">session, slot mapper (VkVideoDpb), jobs, timeline</text>
+<text x="500" y="369.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">surfaces, recording, submission, waits, export</text>
+<rect x="490" y="400" width="480" height="50.5" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="500" y="421" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">Vulkan implementation</text>
+<text x="500" y="438.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">video session, decode queue</text>
+<polyline points="605,132 605,148" fill="none" stroke="#0b0d12" stroke-width="1.3" marker-end="url(#ah)"/>
+<polyline points="605,238 605,260" fill="none" stroke="#0b0d12" stroke-width="1.3" marker-end="url(#ah)"/>
+<polyline points="855,120 855,260" fill="none" stroke="#0b0d12" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#ah)"/>
+<polyline points="730,298 730,312" fill="none" stroke="#1240e0" stroke-width="1.3" marker-end="url(#ahacc)"/>
+<polyline points="730,382 730,398" fill="none" stroke="#0b0d12" stroke-width="1.3" marker-end="url(#ah)"/>
+<polyline points="230,148 230,166" fill="none" stroke="#0b0d12" stroke-width="1.3" marker-end="url(#ah)"/>
+<polyline points="230,214 230,248" fill="none" stroke="#0b0d12" stroke-width="1.3" marker-end="url(#ah)"/>
+<polyline points="230,316 230,398" fill="none" stroke="#0b0d12" stroke-width="1.3" marker-end="url(#ah)"/>
+<text x="230" y="474" font-size="12" fill="#5a6170" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-style="italic" text-anchor="middle">the application decides; the driver decodes</text>
+<text x="730" y="474" font-size="12" fill="#5a6170" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-style="italic" text-anchor="middle">the producer decides; the decode context decodes</text>
+</svg>

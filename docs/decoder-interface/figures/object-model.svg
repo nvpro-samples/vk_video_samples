@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="540" viewBox="0 0 1000 540" font-family="Inter, 'Noto Sans', system-ui, sans-serif" role="img" aria-label="Objects of the decode interface. The decode device owns the surface table. Each decode context owns its session, slot mapper, jobs and timeline, and resolves the surface ids a packet names through the device. Other users of a surface take its access state and signal their own timeline.">
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0b0d12"/></marker>
+<marker id="ahacc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1240e0"/></marker>
+</defs>
+<rect width="1000" height="540" fill="#ffffff"/>
+<rect x="10" y="10" width="980" height="520" rx="10" fill="#eef2ff" stroke="#0b0d12" stroke-width="1" stroke-dasharray="4 4" stroke-opacity="0.6"/>
+<text x="24" y="30" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">IDecodeDevice (VkVideoDecodeDevice)</text>
+<rect x="30" y="46" width="330" height="116.5" rx="6" fill="#ffffff" stroke="#1240e0" stroke-width="2"/>
+<text x="40" y="67" font-size="12.5" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">Surface table</text>
+<text x="40" y="84.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">SurfaceId (32-bit) -&gt; DecodeSurface</text>
+<text x="40" y="101.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">image or image layer, view, usage</text>
+<text x="40" y="117.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">format, extent, coded extent</text>
+<text x="40" y="134.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">access record: layout, last write,</text>
+<text x="40" y="150.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">reads since, decode status</text>
+<rect x="30" y="230" width="330" height="83.5" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="40" y="251" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">Surface sources</text>
+<text x="40" y="268.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">CreateSurfaces (exclusive or concurrent)</text>
+<text x="40" y="285.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">ImportSurface: dma-buf, OPAQUE_FD, image</text>
+<text x="40" y="301.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">implicit: a context creates them</text>
+<rect x="30" y="368" width="330" height="83.5" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="40" y="389" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">Device calls</text>
+<text x="40" y="406.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">WaitSurface, QuerySurface, ExportSurface</text>
+<text x="40" y="423.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">DestroySurface (deferred to last use)</text>
+<text x="40" y="439.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">GetSurfaceAccess, SetSurfaceAccess</text>
+<rect x="420" y="46" width="330" height="83.5" rx="6" fill="#ffffff" stroke="#1240e0" stroke-width="2"/>
+<text x="430" y="67" font-size="12.5" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">IDecodeContext (VkVideoDecoder)</text>
+<text x="430" y="84.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">Configure(DecodeFormat)</text>
+<text x="430" y="101.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">SubmitPicture(DecodePacket)</text>
+<text x="430" y="117.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">ReleaseSurface, Flush</text>
+<rect x="420" y="168" width="330" height="116.5" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="430" y="189" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">Owned by the context</text>
+<text x="430" y="206.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">VulkanVideoSession, session parameters</text>
+<text x="430" y="223.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">slot mapper (vvs_dpb_map)</text>
+<text x="430" y="239.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">job pool or frame buffer</text>
+<text x="430" y="256.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">timeline semaphore</text>
+<text x="430" y="272.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">context DPB image (when needed)</text>
+<rect x="420" y="334" width="330" height="100.0" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="430" y="355" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">DecodePacket</text>
+<text x="430" y="372.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">target, output: SurfaceId</text>
+<text x="430" y="389.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">reference state: SurfaceId + flags</text>
+<text x="430" y="405.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">Std picture info, parameter sets, bytes</text>
+<text x="430" y="422.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">no slots, no Vulkan handles</text>
+<rect x="790" y="46" width="180" height="67.0" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1" stroke-dasharray="5 4"/>
+<text x="800" y="67" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">Another context</text>
+<text x="800" y="84.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">its own session</text>
+<text x="800" y="101.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">and timeline</text>
+<rect x="790" y="168" width="180" height="67.0" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1" stroke-dasharray="5 4"/>
+<text x="800" y="189" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">Another user</text>
+<text x="800" y="206.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">encode, copy, upload</text>
+<text x="800" y="223.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">CreateTimeline</text>
+<polyline points="418,100 362,100" fill="none" stroke="#1240e0" stroke-width="1.3" marker-end="url(#ahacc)"/>
+<text x="372" y="92" font-size="11" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif">resolves</text>
+<polyline points="585,332 585,286" fill="none" stroke="#0b0d12" stroke-width="1.3" marker-end="url(#ah)"/>
+<polyline points="880,236 880,484 195,484 195,455" fill="none" stroke="#0b0d12" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#ah)"/>
+<text x="560" y="504" font-size="11" fill="#5a6170" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">GetSurfaceAccess, SetSurfaceAccess: waits and records</text>
+<polyline points="195,228 195,160" fill="none" stroke="#0b0d12" stroke-width="1.3" marker-end="url(#ah)"/>
+<polyline points="788,80 752,80" fill="none" stroke="#0b0d12" stroke-width="1.3" stroke-dasharray="5 4"/>
+</svg>

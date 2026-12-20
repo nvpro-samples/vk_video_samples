@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="600" viewBox="0 0 1000 600" font-family="Inter, 'Noto Sans', system-ui, sans-serif" role="img" aria-label="Sequence of calls between the player, the packet parser, the decode context and the decode device for one sequence and one picture.">
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0b0d12"/></marker>
+<marker id="ahacc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1240e0"/></marker>
+</defs>
+<rect width="1000" height="600" fill="#ffffff"/>
+<rect x="20.0" y="14" width="140" height="30" rx="6" fill="#eef2ff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="90" y="34" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700" text-anchor="middle">Player</text>
+<line x1="90" y1="44" x2="90" y2="590" stroke="#5a6170" stroke-width="1" stroke-dasharray="3 4"/>
+<rect x="260.0" y="14" width="140" height="30" rx="6" fill="#eef2ff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="330" y="34" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700" text-anchor="middle">Packet parser</text>
+<line x1="330" y1="44" x2="330" y2="590" stroke="#5a6170" stroke-width="1" stroke-dasharray="3 4"/>
+<rect x="550.0" y="14" width="140" height="30" rx="6" fill="#eef2ff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="620" y="34" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700" text-anchor="middle">Decode context</text>
+<line x1="620" y1="44" x2="620" y2="590" stroke="#5a6170" stroke-width="1" stroke-dasharray="3 4"/>
+<rect x="810.0" y="14" width="140" height="30" rx="6" fill="#eef2ff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="880" y="34" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700" text-anchor="middle">Decode device</text>
+<line x1="880" y1="44" x2="880" y2="590" stroke="#5a6170" stroke-width="1" stroke-dasharray="3 4"/>
+<polyline points="90,76 330,76" fill="none" stroke="#0b0d12" stroke-width="1.3" marker-end="url(#ah)"/>
+<text x="210.0" y="70" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">Parse(bytes)</text>
+<polyline points="330,116 90,116" fill="none" stroke="#1240e0" stroke-width="1.3" marker-end="url(#ahacc)"/>
+<text x="210.0" y="110" font-size="11.5" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">HandleItem(Sequence: DecodeFormat)</text>
+<polyline points="90,150 620,150" fill="none" stroke="#0b0d12" stroke-width="1.3" marker-end="url(#ah)"/>
+<text x="355.0" y="144" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">Configure(format)</text>
+<polyline points="620,184 90,184" fill="none" stroke="#0b0d12" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#ah)"/>
+<text x="355.0" y="178" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">ConfigureResult: pictureCount, session</text>
+<polyline points="330,224 90,224" fill="none" stroke="#1240e0" stroke-width="1.3" marker-end="url(#ahacc)"/>
+<text x="210.0" y="218" font-size="11.5" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">HandleItem(ParameterSet)</text>
+<polyline points="90,258 620,258" fill="none" stroke="#0b0d12" stroke-width="1.3" marker-end="url(#ah)"/>
+<text x="355.0" y="252" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">UpdatePictureParameters(set)</text>
+<polyline points="330,298 90,298" fill="none" stroke="#1240e0" stroke-width="1.3" marker-end="url(#ahacc)"/>
+<text x="210.0" y="292" font-size="11.5" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">AcquirePicture(), AcquireBitstreamBuffer()</text>
+<polyline points="330,338 90,338" fill="none" stroke="#1240e0" stroke-width="1.3" marker-end="url(#ahacc)"/>
+<text x="210.0" y="332" font-size="11.5" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">HandleItem(Picture: DecodePacket)</text>
+<polyline points="90,372 620,372" fill="none" stroke="#0b0d12" stroke-width="1.3" marker-end="url(#ah)"/>
+<text x="355.0" y="366" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">SubmitPicture(packet)</text>
+<polyline points="620,406 880,406" fill="none" stroke="#0b0d12" stroke-width="1.3" marker-end="url(#ah)"/>
+<text x="750.0" y="400" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">resolve ids, record access</text>
+<rect x="500" y="430" width="240" height="52" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="620" y="450" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">slot mapper, record, submit</text>
+<text x="620" y="468" font-size="11.5" fill="#5a6170" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">on the caller's thread</text>
+<polyline points="620,508 90,508" fill="none" stroke="#0b0d12" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#ah)"/>
+<text x="355.0" y="502" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">SubmitResult: timeline value, released surfaces</text>
+<polyline points="330,548 90,548" fill="none" stroke="#1240e0" stroke-width="1.3" marker-end="url(#ahacc)"/>
+<text x="210.0" y="542" font-size="11.5" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">HandleItem(Output: surface, timestamp)</text>
+<polyline points="90,582 880,582" fill="none" stroke="#0b0d12" stroke-width="1.3" marker-end="url(#ah)"/>
+<text x="485.0" y="576" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">wait for the picture, then show or read it</text>
+</svg>

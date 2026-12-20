@@ -17,7 +17,7 @@
 /*
  * VkVideoDecodePacket.h: the input of one picture decode, and the decode context that takes it.
  *
- * A producer, the parser's adapter or a VA-API translator, builds one DecodePacket per picture and
+ * A producer, the packet parser or a VA-API translator, builds one DecodePacket per picture and
  * hands it to IDecodeContext::SubmitPicture. The packet holds the Vulkan data of the picture: its
  * pictures, parameter sets, codec picture information, reference state and bitstream. It holds no
  * DPB slot and no image, image view or other Vulkan handle: the decode context's slot mapper

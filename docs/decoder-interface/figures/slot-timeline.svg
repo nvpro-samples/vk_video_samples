@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="480" viewBox="0 0 1000 480" font-family="Inter, 'Noto Sans', system-ui, sans-serif" role="img" aria-label="Slot assignment over an H.264 stream with max_num_ref_frames 2, so three DPB slots, in decode order I0, P1, P2, b3 (not a reference), P4. Each picture takes the lowest free slot; a slot is released when the reference state stops listing its picture.">
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0b0d12"/></marker>
+<marker id="ahacc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1240e0"/></marker>
+</defs>
+<rect width="1000" height="480" fill="#ffffff"/>
+<text x="20" y="30" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">H.264, max_num_ref_frames = 2: session and mapper with 3 slots. Each column is one SubmitPicture.</text>
+<text x="20" y="78" font-size="12" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">picture</text>
+<text x="20" y="104" font-size="12" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">reference state</text>
+<text x="20" y="128" font-size="12" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">released</text>
+<text x="250.0" y="78" font-size="13" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700" text-anchor="middle">I0</text>
+<text x="250.0" y="104" font-size="12" fill="#0b0d12" font-family="'JetBrains Mono', 'DejaVu Sans Mono', monospace" text-anchor="middle">{ }</text>
+<text x="410.0" y="78" font-size="13" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700" text-anchor="middle">P1</text>
+<text x="410.0" y="104" font-size="12" fill="#0b0d12" font-family="'JetBrains Mono', 'DejaVu Sans Mono', monospace" text-anchor="middle">{I0}</text>
+<text x="570.0" y="78" font-size="13" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700" text-anchor="middle">P2</text>
+<text x="570.0" y="104" font-size="12" fill="#0b0d12" font-family="'JetBrains Mono', 'DejaVu Sans Mono', monospace" text-anchor="middle">{I0, P1}</text>
+<text x="730.0" y="78" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700" text-anchor="middle">b3</text>
+<text x="730.0" y="104" font-size="12" fill="#0b0d12" font-family="'JetBrains Mono', 'DejaVu Sans Mono', monospace" text-anchor="middle">{P1, P2}</text>
+<text x="730.0" y="128" font-size="11.5" fill="#b42318" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">releases I0</text>
+<text x="890.0" y="78" font-size="13" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700" text-anchor="middle">P4</text>
+<text x="890.0" y="104" font-size="12" fill="#0b0d12" font-family="'JetBrains Mono', 'DejaVu Sans Mono', monospace" text-anchor="middle">{P1, P2}</text>
+<text x="890.0" y="128" font-size="11.5" fill="#b42318" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">releases b3</text>
+<text x="20" y="188" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">slot 0</text>
+<rect x="180" y="160" width="140" height="46" rx="6" fill="#eef2ff" stroke="#1240e0" stroke-width="2"/>
+<text x="250.0" y="180" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700" text-anchor="middle">I0</text>
+<text x="250.0" y="197" font-size="11" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">setup</text>
+<rect x="340" y="160" width="140" height="46" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="410.0" y="180" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700" text-anchor="middle">I0</text>
+<text x="410.0" y="197" font-size="11" fill="#5a6170" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">reference</text>
+<rect x="500" y="160" width="140" height="46" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="570.0" y="180" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700" text-anchor="middle">I0</text>
+<text x="570.0" y="197" font-size="11" fill="#5a6170" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">reference</text>
+<rect x="660" y="160" width="140" height="46" rx="6" fill="#eef2ff" stroke="#1240e0" stroke-width="2"/>
+<text x="730.0" y="180" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700" text-anchor="middle">b3</text>
+<text x="730.0" y="197" font-size="11" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">setup</text>
+<rect x="820" y="160" width="140" height="46" rx="6" fill="#eef2ff" stroke="#1240e0" stroke-width="2"/>
+<text x="890.0" y="180" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700" text-anchor="middle">P4</text>
+<text x="890.0" y="197" font-size="11" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">setup</text>
+<text x="20" y="258" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">slot 1</text>
+<rect x="180" y="230" width="140" height="46" rx="6" fill="#ffffff" stroke="#5a6170" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="250.0" y="258" font-size="11" fill="#5a6170" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">free</text>
+<rect x="340" y="230" width="140" height="46" rx="6" fill="#eef2ff" stroke="#1240e0" stroke-width="2"/>
+<text x="410.0" y="250" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700" text-anchor="middle">P1</text>
+<text x="410.0" y="267" font-size="11" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">setup</text>
+<rect x="500" y="230" width="140" height="46" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="570.0" y="250" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700" text-anchor="middle">P1</text>
+<text x="570.0" y="267" font-size="11" fill="#5a6170" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">reference</text>
+<rect x="660" y="230" width="140" height="46" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="730.0" y="250" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700" text-anchor="middle">P1</text>
+<text x="730.0" y="267" font-size="11" fill="#5a6170" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">reference</text>
+<rect x="820" y="230" width="140" height="46" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="890.0" y="250" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700" text-anchor="middle">P1</text>
+<text x="890.0" y="267" font-size="11" fill="#5a6170" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">reference</text>
+<text x="20" y="328" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">slot 2</text>
+<rect x="180" y="300" width="140" height="46" rx="6" fill="#ffffff" stroke="#5a6170" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="250.0" y="328" font-size="11" fill="#5a6170" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">free</text>
+<rect x="340" y="300" width="140" height="46" rx="6" fill="#ffffff" stroke="#5a6170" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="410.0" y="328" font-size="11" fill="#5a6170" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">free</text>
+<rect x="500" y="300" width="140" height="46" rx="6" fill="#eef2ff" stroke="#1240e0" stroke-width="2"/>
+<text x="570.0" y="320" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700" text-anchor="middle">P2</text>
+<text x="570.0" y="337" font-size="11" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">setup</text>
+<rect x="660" y="300" width="140" height="46" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="730.0" y="320" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700" text-anchor="middle">P2</text>
+<text x="730.0" y="337" font-size="11" fill="#5a6170" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">reference</text>
+<rect x="820" y="300" width="140" height="46" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="890.0" y="320" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700" text-anchor="middle">P2</text>
+<text x="890.0" y="337" font-size="11" fill="#5a6170" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">reference</text>
+<text x="20" y="400" font-size="12" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">b3 is not a reference, yet it takes a setup slot: every picture gets one.</text>
+<text x="20" y="422" font-size="12" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">P4's reference state does not list b3, so b3's slot is released and P4 takes the lowest free slot, 0.</text>
+<text x="20" y="444" font-size="12" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">The parser's sliding window drops I0 after P2; the slot mapper only follows the reference state.</text>
+</svg>

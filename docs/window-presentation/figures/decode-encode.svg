@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="640" viewBox="0 0 1000 640" font-family="DejaVu Sans, Verdana, Arial, sans-serif" role="img" aria-label="Decoder demos: the window loop on the main thread pulls each picture from the decoder, so the window drives the decode. Encoder demo: the encode runs on its own thread and hands input pictures to the window through a display queue that never blocks either side for long.">
+  <title>Decoder demos: the window loop on the main thread pulls each picture from the decoder, so the window drives the decode. Encoder demo: the encode runs on its own thread and hands input pictures to the window through a display queue that never blocks either side for long.</title>
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f2937"/></marker>
+    <marker id="ahacc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker>
+  </defs>
+  <rect width="1000" height="640" fill="#ffffff"/>
+  <rect x="20" y="14" width="470" height="612" rx="10" fill="#eef2ff" stroke="none"/>
+  <text x="34" y="36" font-size="13.5" font-weight="700" fill="#1d4ed8" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="start">Decoder demos</text>
+  <rect x="510" y="14" width="470" height="612" rx="10" fill="#eef2ff" stroke="none"/>
+  <text x="524" y="36" font-size="13.5" font-weight="700" fill="#1d4ed8" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="start">Encoder input window</text>
+  <rect x="45" y="50" width="420" height="56" rx="6" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
+  <text x="255.0" y="73.5" font-size="13" font-weight="700" fill="#1d4ed8" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">GLFW loop, main thread</text>
+  <text x="255.0" y="91.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">RunLoop(): acquire, OnFrame(), present</text>
+  <polyline points="255,106 255,142" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="45" y="144" width="420" height="74" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="255.0" y="167.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">Decoder frame processor</text>
+  <text x="255.0" y="185.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">OnFrame(): release the last picture,</text>
+  <text x="255.0" y="203.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">GetNextFrame()</text>
+  <polyline points="255,218 255,254" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="45" y="256" width="420" height="74" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="255.0" y="279.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">VulkanVideoProcessor</text>
+  <text x="255.0" y="297.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">parse and decode until a picture</text>
+  <text x="255.0" y="315.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">is ready (one picture per call)</text>
+  <polyline points="255,330 255,366" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="45" y="368" width="420" height="74" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="255.0" y="391.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">Draw</text>
+  <text x="255.0" y="409.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">sample the YCbCr picture into the</text>
+  <text x="255.0" y="427.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">swapchain image (graphics queue)</text>
+  <polyline points="255,442 255,478" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="45" y="480" width="420" height="56" rx="6" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
+  <text x="255.0" y="503.5" font-size="13" font-weight="700" fill="#1d4ed8" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">vkQueuePresentKHR</text>
+  <text x="255.0" y="521.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">present queue</text>
+  <text x="49" y="572" font-size="12.5" fill="#4b5563" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="start">The window drives the decode. While the window</text>
+  <text x="49" y="590" font-size="12.5" fill="#4b5563" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="start">is minimized, nothing is decoded.</text>
+  <rect x="535" y="50" width="420" height="92" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="745.0" y="73.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">Encode thread</text>
+  <text x="745.0" y="91.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">sleeps 200 ms, LoadNextFrame(), stages</text>
+  <text x="745.0" y="109.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">the picture and signals its value on</text>
+  <text x="745.0" y="127.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">the display timeline</text>
+  <polyline points="745,142 745,166" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="535" y="168" width="420" height="92" rx="6" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
+  <text x="745.0" y="191.5" font-size="13" font-weight="700" fill="#1d4ed8" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">VulkanVideoDisplayQueue</text>
+  <text x="745.0" y="209.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">at most 4 pending; the producer waits</text>
+  <text x="745.0" y="227.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">at most 100 ms, then drops the oldest;</text>
+  <text x="745.0" y="245.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">states: open, draining, closed</text>
+  <polyline points="745,260 745,284" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="535" y="286" width="420" height="92" rx="6" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
+  <text x="745.0" y="309.5" font-size="13" font-weight="700" fill="#1d4ed8" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">GLFW loop, main thread</text>
+  <text x="745.0" y="327.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">GetNextFrame() waits at most 50 ms,</text>
+  <text x="745.0" y="345.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">else shows the last picture again;</text>
+  <text x="745.0" y="363.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">waits for the timeline value, draws</text>
+  <polyline points="745,378 745,402" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="535" y="404" width="420" height="56" rx="6" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
+  <text x="745.0" y="427.5" font-size="13" font-weight="700" fill="#1d4ed8" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">vkQueuePresentKHR</text>
+  <text x="745.0" y="445.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">present queue</text>
+  <rect x="535" y="484" width="420" height="110" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2" stroke-dasharray="5 4"/>
+  <text x="745.0" y="516.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">Window closed or Esc</text>
+  <text x="745.0" y="534.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">CloseQueue(): later pictures are dropped;</text>
+  <text x="745.0" y="552.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">the encode continues to the end, or stops</text>
+  <text x="745.0" y="570.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">with --stopEncodeOnDisplayClose (exit 130)</text>
+</svg>

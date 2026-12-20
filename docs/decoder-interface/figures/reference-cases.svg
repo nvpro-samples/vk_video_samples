@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="520" viewBox="0 0 1000 520" font-family="Inter, 'Noto Sans', system-ui, sans-serif" role="img" aria-label="Four reference cases: the second field of an H.264 pair keeps its slot; an H.264 gap frame takes a free slot index bound to the nearest decoded reference; a missing H.265 reference becomes no reference picture; an AV1 or VP9 name without a decoded picture is refused.">
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0b0d12"/></marker>
+<marker id="ahacc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1240e0"/></marker>
+</defs>
+<rect width="1000" height="520" fill="#ffffff"/>
+<rect x="10" y="10" width="485" height="245" rx="10" fill="#eef2ff" stroke="#0b0d12" stroke-width="1" stroke-dasharray="4 4" stroke-opacity="0.6"/>
+<text x="24" y="30" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">H.264 second field</text>
+<rect x="26" y="48" width="453" height="83.5" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="36" y="69" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">In the packet</text>
+<text x="36" y="86.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">packet: field, target = surface S</text>
+<text x="36" y="103.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">S holds the first field, other parity</text>
+<text x="36" y="119.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">same frame_num</text>
+<rect x="26" y="142" width="453" height="83.5" rx="6" fill="#ffffff" stroke="#1240e0" stroke-width="2"/>
+<text x="36" y="163" font-size="12.5" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">The slot mapper</text>
+<text x="36" y="180.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">S keeps its slot</text>
+<text x="36" y="197.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">complementary_field_pair = 1</text>
+<text x="36" y="213.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">bound once in begin-coding (07238)</text>
+<polyline points="252,128 252,140" fill="none" stroke="#1240e0" stroke-width="1.3" marker-end="url(#ahacc)"/>
+<rect x="505" y="10" width="485" height="245" rx="10" fill="#eef2ff" stroke="#0b0d12" stroke-width="1" stroke-dasharray="4 4" stroke-opacity="0.6"/>
+<text x="519" y="30" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">H.264 frame_num gap</text>
+<rect x="521" y="48" width="453" height="67.0" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="531" y="69" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">In the packet</text>
+<text x="531" y="86.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">entry: no surface, NON_EXISTING,</text>
+<text x="531" y="103.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">or a surface never decoded</text>
+<rect x="521" y="142" width="453" height="83.5" rx="6" fill="#ffffff" stroke="#1240e0" stroke-width="2"/>
+<text x="531" y="163" font-size="12.5" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">The slot mapper</text>
+<text x="531" y="180.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">next free slot index</text>
+<text x="531" y="197.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">resource: decoded reference nearest</text>
+<text x="531" y="213.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">in order count</text>
+<polyline points="747,128 747,140" fill="none" stroke="#1240e0" stroke-width="1.3" marker-end="url(#ahacc)"/>
+<rect x="10" y="265" width="485" height="245" rx="10" fill="#eef2ff" stroke="#0b0d12" stroke-width="1" stroke-dasharray="4 4" stroke-opacity="0.6"/>
+<text x="24" y="285" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">H.265 missing reference</text>
+<rect x="26" y="303" width="453" height="67.0" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="36" y="324" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">In the packet</text>
+<text x="36" y="341.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">entry with no decoded picture</text>
+<text x="36" y="358.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">(a RASL picture after a seek)</text>
+<rect x="26" y="397" width="453" height="83.5" rx="6" fill="#ffffff" stroke="#1240e0" stroke-width="2"/>
+<text x="36" y="418" font-size="12.5" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">The slot mapper</text>
+<text x="36" y="435.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">not bound</text>
+<text x="36" y="452.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">STD_VIDEO_H265_NO_REFERENCE_PICTURE</text>
+<text x="36" y="468.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">at its RefPicSet positions</text>
+<polyline points="252,383 252,395" fill="none" stroke="#1240e0" stroke-width="1.3" marker-end="url(#ahacc)"/>
+<rect x="505" y="265" width="485" height="245" rx="10" fill="#eef2ff" stroke="#0b0d12" stroke-width="1" stroke-dasharray="4 4" stroke-opacity="0.6"/>
+<text x="519" y="285" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">AV1 or VP9 empty name</text>
+<rect x="521" y="303" width="453" height="67.0" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="531" y="324" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">In the packet</text>
+<text x="531" y="341.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">a reference name selects a surface</text>
+<text x="531" y="358.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">the mapper never decoded</text>
+<rect x="521" y="397" width="453" height="83.5" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="531" y="418" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">The slot mapper</text>
+<text x="531" y="435.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">packet refused:</text>
+<text x="531" y="452.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">VK_ERROR_FORMAT_NOT_SUPPORTED</text>
+<text x="531" y="468.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">nothing recorded</text>
+<polyline points="747,383 747,395" fill="none" stroke="#1240e0" stroke-width="1.3" marker-end="url(#ahacc)"/>
+</svg>
