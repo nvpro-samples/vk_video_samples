@@ -160,6 +160,13 @@ Completion CompletionMode() {
     return Completion::SharedSurfaces;
 }
 
+// Whether decode contexts spread their pictures over every decode queue: yes unless VULKAN_VA_HW_LOAD_BALANCING
+// is 0. The decode context uses one queue when the device has only one.
+bool HwLoadBalancing() {
+    const char* value = getenv("VULKAN_VA_HW_LOAD_BALANCING");
+    return (value == nullptr) || (strcmp(value, "0") != 0);
+}
+
 // A cache's capacity from the environment variable name, fallback when it is unset or not a number; at most 256.
 // The import cache (VULKAN_VA_IMPORT_CACHE) holds 8 by default: Chromium's WebCodecs producers cycle through 5
 // buffers per stream. The image pool (VULKAN_VA_IMAGE_POOL) holds 4: an image is free between its surface's
@@ -1247,6 +1254,9 @@ VAStatus VkVaVulkanBackend::StartDecode(VulkanContext& state, const std::vector<
     }
     vk::video::dec::DecodeContextCreateInfo info;
     info.queueIndex = m_device->vkDevCtx.GetVideoDecodeDefaultQueueIndex();
+    // The pictures go round robin over every decode queue, so concurrent contexts, in this process and
+    // in others, share every decode engine instead of all running on the first.
+    info.hwLoadBalancing = HwLoadBalancing();
     const VkResult result = m_device->decodeDevice->CreateContext(info, state.decodeContext);
     return (result == VK_SUCCESS) ? VA_STATUS_SUCCESS : Lost(result);
 }

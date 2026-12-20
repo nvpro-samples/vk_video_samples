@@ -2446,7 +2446,7 @@ VkResult VkVideoDecoder::SubmitPicture(const vk::video::dec::DecodePacket& packe
         waitSemaphoreInfos[waitSemaphoreCount].sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR;
         waitSemaphoreInfos[waitSemaphoreCount].pNext = nullptr;
         waitSemaphoreInfos[waitSemaphoreCount].semaphore = m_hwLoadBalancingTimelineSemaphore;
-        waitSemaphoreInfos[waitSemaphoreCount].value = m_decodePicCount; // wait for the current value to be signaled
+        waitSemaphoreInfos[waitSemaphoreCount].value = m_hwLoadBalancingValue; // the previous picture's decode
         waitSemaphoreInfos[waitSemaphoreCount].stageMask = VK_PIPELINE_STAGE_2_VIDEO_DECODE_BIT_KHR;
         waitSemaphoreInfos[waitSemaphoreCount].deviceIndex = 0;
         waitSemaphoreCount++;
@@ -2454,7 +2454,7 @@ VkResult VkVideoDecoder::SubmitPicture(const vk::video::dec::DecodePacket& packe
         signalSemaphoreInfos[signalSemaphoreCount].sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR;
         signalSemaphoreInfos[signalSemaphoreCount].pNext = nullptr;
         signalSemaphoreInfos[signalSemaphoreCount].semaphore = m_hwLoadBalancingTimelineSemaphore;
-        signalSemaphoreInfos[signalSemaphoreCount].value = m_decodePicCount + 1; // signal the future m_decodePicCount value
+        signalSemaphoreInfos[signalSemaphoreCount].value = m_hwLoadBalancingValue + 1; // this picture's decode
         signalSemaphoreInfos[signalSemaphoreCount].stageMask = VK_PIPELINE_STAGE_2_VIDEO_DECODE_BIT_KHR;
         signalSemaphoreInfos[signalSemaphoreCount].deviceIndex = 0;
         signalSemaphoreCount++;
@@ -2571,6 +2571,13 @@ VkResult VkVideoDecoder::SubmitPicture(const vk::video::dec::DecodePacket& packe
         }
         return result;
     }
+    // The next picture waits for this decode, on the next queue. Both advance with the submit, so a
+    // later error of this picture cannot signal the same value twice.
+    if (m_hwLoadBalancingTimelineSemaphore != VK_NULL_HANDLE) {
+        m_hwLoadBalancingValue++;
+        m_currentVideoQueueIndx++;
+        m_currentVideoQueueIndx %= m_vkDevCtx->GetVideoDecodeNumQueues();
+    }
 
     if (m_copyOnSeparateQueue) {
         // The copy to the linear image, on the copy family after the decode: it signals the frame-complete
@@ -2641,7 +2648,7 @@ VkResult VkVideoDecoder::SubmitPicture(const vk::video::dec::DecodePacket& packe
 
        const bool waitOnTlSemaphore = false;
        if (waitOnTlSemaphore) {
-           uint64_t value = m_decodePicCount + 1; // wait on the future m_decodePicCount
+           uint64_t value = m_hwLoadBalancingValue; // this picture's decode
            VkSemaphoreWaitInfo waitInfo = { VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, nullptr, VK_SEMAPHORE_WAIT_ANY_BIT, 1,
                                         &m_hwLoadBalancingTimelineSemaphore, &value };
            LOG_S_INFO << "\t TL semaphore wait for value: " << value << std::endl;
@@ -2681,11 +2688,6 @@ VkResult VkVideoDecoder::SubmitPicture(const vk::video::dec::DecodePacket& packe
             LOG_S_INFO << "\t => Decode Status for CurrPicIdx: " << currPicIdx << std::endl
                       << "\t\tdecodeStatus: " << decodeStatus << std::endl;
         }
-    }
-
-    if (m_hwLoadBalancingTimelineSemaphore != VK_NULL_HANDLE) {
-        m_currentVideoQueueIndx++;
-        m_currentVideoQueueIndx %= m_vkDevCtx->GetVideoDecodeNumQueues();
     }
 
     if (m_enableDecodeComputeFilter) {
@@ -3236,7 +3238,8 @@ VkResult VkVideoDecoder::CreateContext(const VkSharedBaseObj<vk::video::dec::VkV
         return VK_ERROR_INITIALIZATION_FAILED;
     }
     VkSharedBaseObj<VulkanVideoFrameBuffer> noFrameBuffer;
-    VkSharedBaseObj<VkVideoDecoder> decoder(new VkVideoDecoder(vkDevCtx, noFrameBuffer, info.queueIndex));
+    const uint32_t features = (info.hwLoadBalancing && (vkDevCtx->GetVideoDecodeNumQueues() > 1)) ? ENABLE_HW_LOAD_BALANCING : 0;
+    VkSharedBaseObj<VkVideoDecoder> decoder(new VkVideoDecoder(vkDevCtx, noFrameBuffer, info.queueIndex, features));
     if (!decoder) {
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }

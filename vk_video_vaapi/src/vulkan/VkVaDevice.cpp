@@ -421,7 +421,9 @@ VAStatus VkVaDevice::CreateDevice(std::string* error) {
 }
 
 VAStatus VkVaDevice::CreateDeviceOnce(std::string* error) {
-    VkResult result = vkDevCtx.CreateVulkanDevice(1, m_encodeQueue ? 1 : 0, m_codecOperations, false, false, false, true);
+    // Every decode queue of the family: on NVIDIA GPUs each is one decode engine, and the decode
+    // contexts spread their pictures over them (VkVaVulkanBackend::CreateDecodeContext).
+    VkResult result = vkDevCtx.CreateVulkanDevice(-1, m_encodeQueue ? 1 : 0, m_codecOperations, false, false, false, true);
     if (result != VK_SUCCESS) {
         *error = "vkCreateDevice failed (" + std::to_string(result) + ")";
         return VA_STATUS_ERROR_UNKNOWN;
