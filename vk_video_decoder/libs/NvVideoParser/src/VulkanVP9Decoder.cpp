@@ -224,7 +224,8 @@ bool VulkanVP9Decoder::ParseFrameHeader(uint32_t framesize)
     m_PicData.tilesOffset += addOffset;
 
     *m_pVkPictureData = VkParserPictureData();
-    m_pVkPictureData->CodecSpecific.vp9 = m_PicData;
+    // Copied whole, with the unused bits of its flags words, which are zero.
+    memcpy(&m_pVkPictureData->CodecSpecific.vp9, &m_PicData, sizeof(m_PicData));
     m_pVkPictureData->numSlices = m_PicData.numTiles;
     m_pVkPictureData->bitstreamDataLen = (framesize + addOffset + m_bufferSizeAlignment - 1) & ~(m_bufferSizeAlignment - 1); // buffer is already aligned so, no issues.
     m_pVkPictureData->bitstreamData = m_bitstreamData.GetBitstreamBuffer();

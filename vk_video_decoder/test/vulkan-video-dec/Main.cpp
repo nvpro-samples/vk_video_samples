@@ -23,7 +23,7 @@
 #include "VkCodecUtils/VulkanFrame.h"
 #include "VkCodecUtils/VulkanDecoderFrameProcessor.h"
 #include "VkDecoderUtils/VideoStreamDemuxer.h"
-#include "VkShell/Shell.h"
+#include "VkPresent/GlfwPresenter.h"
 
 static void DumpDecoderStreamInfo(VkSharedBaseObj<VulkanVideoDecoder>& vulkanVideoDecoder)
 {
@@ -81,11 +81,22 @@ int main(int argc, const char** argv)
 
 
     VulkanDeviceContext vkDevCtxt;
+    if (!decoderConfig.noPresent) {
+        // The surface extensions of the window system the presenter opens its window on.
+        std::vector<const char*> windowExtensions;
+        if (GlfwPresenter::GetRequiredInstanceExtensions(windowExtensions) != VK_SUCCESS) {
+            LOG_ERROR("Cannot present: no window system. Use --noPresent to decode without one.\n");
+            return EXIT_FAILURE;
+        }
+        for (const char* extension : windowExtensions) {
+            vkDevCtxt.AddReqInstanceExtension(extension);
+        }
+    }
     result = vkDevCtxt.InitVulkanDecoderDevice(decoderConfig.appName.c_str(),
                                                VK_NULL_HANDLE,
                                                videoCodecOperation,
                                                !decoderConfig.noPresent,
-                                               decoderConfig.directMode,
+                                               false,  // no direct-to-display
                                                decoderConfig.validate,
                                                decoderConfig.validateVerbose,
                                                decoderConfig.verbose,
@@ -121,10 +132,9 @@ int main(int argc, const char** argv)
 
         VkSharedBaseObj<Shell> displayShell;
         const Shell::Configuration configuration(decoderConfig.appName.c_str(),
-                                                 decoderConfig.backBufferCount,
-                                                 decoderConfig.directMode);
+                                                 decoderConfig.backBufferCount);
 
-        result = Shell::Create(&vkDevCtxt, configuration, displayShell);
+        result = GlfwPresenter::Create(&vkDevCtxt, configuration, displayShell);
         if (result != VK_SUCCESS) {
             fprintf(stderr, "Can't allocate display shell!\n");
             return EXIT_FAILURE;
@@ -143,7 +153,7 @@ int main(int argc, const char** argv)
             fprintf(stderr, "Can't initialize the Vulkan physical device!\n");
             return IsVideoUnsupportedResult(result) ? VVS_EXIT_UNSUPPORTED : EXIT_FAILURE;
         }
-        assert(displayShell->PhysDeviceCanPresent(vkDevCtxt.getPhysicalDevice(),
+        assert(displayShell->CanPresent(vkDevCtxt.getPhysicalDevice(),
                                                   vkDevCtxt.GetPresentQueueFamilyIdx()));
 
         vkDevCtxt.CreateVulkanDevice(numDecodeQueues,

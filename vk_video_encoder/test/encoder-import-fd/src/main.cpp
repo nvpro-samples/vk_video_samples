@@ -847,17 +847,28 @@ void RunCase(enctest::Report& report, const Instance& instance, const ImageSpec&
         report.Check(s.submitter->SubmitFrame(noFd) == ResultCode::InvalidArgument,
                      Label(spec, "an fd-backed image with no fd is refused as an invalid argument").c_str());
 
-        // The session is unharmed by the refusals: one more frame encodes.
-        const int fd = producer.Export(1, spec.handleType);
-        FrameSubmit after;
-        after.frameId = frameId;
-        after.pts = frameId * 3000;
-        after.image = Describe(instance, spec, producer.ImageAt(1), fd, ownership);
-        const Result afterResult = s.submitter->SubmitFrame(after);
-        report.Check(afterResult.ok(), Label(spec, "a valid frame after the refusals is accepted").c_str());
-        if (!transfer) {
-            close(fd);
+        // The session is unharmed by the refusals: one more frame encodes. NotReady is flow
+        // control, as above: retire what is ready and submit again, with a new fd under Transfer.
+        Result afterResult(ResultCode::NotReady);
+        for (uint32_t attempt = 0; (attempt < 100) && (afterResult.code() == ResultCode::NotReady); attempt++) {
+            const int fd = producer.Export(1, spec.handleType);
+            FrameSubmit after;
+            after.frameId = frameId;
+            after.pts = frameId * 3000;
+            after.image = Describe(instance, spec, producer.ImageAt(1), fd, ownership);
+            afterResult = s.submitter->SubmitFrame(after);
+            if (!transfer) {
+                close(fd);
+            }
+            if (afterResult.code() == ResultCode::NotReady) {
+                encoded += Retire(s);
+            }
         }
+        if (!afterResult.ok()) {
+            fprintf(stderr, "        %s: the frame after the refusals: code %d (%s)\n", spec.name,
+                    static_cast<int>(afterResult.code()), afterResult.detail());
+        }
+        report.Check(afterResult.ok(), Label(spec, "a valid frame after the refusals is accepted").c_str());
         if (afterResult.ok()) {
             ++accepted;
             ++frameId;

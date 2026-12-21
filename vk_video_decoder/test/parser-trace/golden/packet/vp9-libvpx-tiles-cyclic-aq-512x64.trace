@@ -1,0 +1,223 @@
+packet-trace version=1 codec=vp9
+seq codec=vp9 width=512 height=64 display=[0,0,512,64] chroma=2 bitDepth=8 profile=0 minDecodeSurfaces=9 maxDpbSlots=9 flags=progressive result=17
+pic index=0 target=P0 output=-
+  picture flags=progressive|ref width=512 height=64
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=- pps=- inline=0
+  info bytes=132 crc=5fbd913c
+  vp9 profile=0 frame_type=0 refresh=0xff flags=show uncompressed=0 compressed=18 tiles=171
+  setup extent=512x64
+  names refs=[-,-,-]
+  bits size=4096 firstSlice=0 slices=2 crc=36e1696c
+  result status=0 inSlot=1 released=[]
+disp pic=P0 ts=0
+pic index=1 target=P1 output=-
+  picture flags=progressive|ref width=512 height=64
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=- pps=- inline=0
+  info bytes=220 crc=04eeb022
+  vp9 profile=0 frame_type=1 refresh=0x1 flags=show uncompressed=0 compressed=26 tiles=81
+  setup extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  names refs=[P0,P0,P0]
+  bits size=1536 firstSlice=0 slices=2 crc=18e7799a
+  result status=0 inSlot=1 released=[]
+disp pic=P1 ts=333333
+pic index=2 target=P2 output=-
+  picture flags=progressive|ref width=512 height=64
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=- pps=- inline=0
+  info bytes=220 crc=fe9db1be
+  vp9 profile=0 frame_type=1 refresh=0x1 flags=show uncompressed=0 compressed=26 tiles=44
+  setup extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P1 flags=- extent=512x64
+  names refs=[P1,P0,P0]
+  bits size=768 firstSlice=0 slices=2 crc=4b48e9d7
+  result status=0 inSlot=1 released=[]
+disp pic=P2 ts=666666
+pic index=3 target=P3 output=-
+  picture flags=progressive|ref width=512 height=64
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=- pps=- inline=0
+  info bytes=220 crc=a3f23934
+  vp9 profile=0 frame_type=1 refresh=0x1 flags=show uncompressed=0 compressed=23 tiles=33
+  setup extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P2 flags=- extent=512x64
+  names refs=[P2,P0,P0]
+  bits size=768 firstSlice=0 slices=2 crc=c1f84018
+  result status=0 inSlot=1 released=[P1]
+disp pic=P3 ts=999999
+pic index=4 target=P4 output=-
+  picture flags=progressive|ref width=512 height=64
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=- pps=- inline=0
+  info bytes=220 crc=8b8fe12e
+  vp9 profile=0 frame_type=1 refresh=0x1 flags=show uncompressed=0 compressed=26 tiles=41
+  setup extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P3 flags=- extent=512x64
+  names refs=[P3,P0,P0]
+  bits size=768 firstSlice=0 slices=2 crc=425e0404
+  result status=0 inSlot=1 released=[P2]
+disp pic=P4 ts=1333332
+pic index=5 target=P5 output=-
+  picture flags=progressive|ref width=512 height=64
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=- pps=- inline=0
+  info bytes=220 crc=0a4383b8
+  vp9 profile=0 frame_type=1 refresh=0x1 flags=show uncompressed=0 compressed=26 tiles=35
+  setup extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P4 flags=- extent=512x64
+  names refs=[P4,P0,P0]
+  bits size=1024 firstSlice=0 slices=2 crc=23e6ff37
+  result status=0 inSlot=1 released=[P3]
+disp pic=P5 ts=1666665
+pic index=6 target=P6 output=-
+  picture flags=progressive|ref width=512 height=64
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=- pps=- inline=0
+  info bytes=220 crc=7b95d00f
+  vp9 profile=0 frame_type=1 refresh=0x1 flags=show uncompressed=0 compressed=26 tiles=35
+  setup extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P5 flags=- extent=512x64
+  names refs=[P5,P0,P0]
+  bits size=768 firstSlice=0 slices=2 crc=51395dd2
+  result status=0 inSlot=1 released=[P4]
+disp pic=P6 ts=1999998
+pic index=7 target=P7 output=-
+  picture flags=progressive|ref width=512 height=64
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=- pps=- inline=0
+  info bytes=220 crc=ffb60dda
+  vp9 profile=0 frame_type=1 refresh=0x1 flags=show uncompressed=0 compressed=26 tiles=35
+  setup extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P6 flags=- extent=512x64
+  names refs=[P6,P0,P0]
+  bits size=768 firstSlice=0 slices=2 crc=625b8527
+  result status=0 inSlot=1 released=[P5]
+disp pic=P7 ts=2333331
+pic index=8 target=P8 output=-
+  picture flags=progressive|ref width=512 height=64
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=- pps=- inline=0
+  info bytes=220 crc=bb907094
+  vp9 profile=0 frame_type=1 refresh=0x1 flags=show uncompressed=0 compressed=26 tiles=35
+  setup extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P7 flags=- extent=512x64
+  names refs=[P7,P0,P0]
+  bits size=768 firstSlice=0 slices=2 crc=71394a1d
+  result status=0 inSlot=1 released=[P6]
+disp pic=P8 ts=2666664
+pic index=9 target=P9 output=-
+  picture flags=progressive|ref width=512 height=64
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=- pps=- inline=0
+  info bytes=220 crc=94e8714d
+  vp9 profile=0 frame_type=1 refresh=0x1 flags=show uncompressed=0 compressed=26 tiles=36
+  setup extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P8 flags=- extent=512x64
+  names refs=[P8,P0,P0]
+  bits size=1024 firstSlice=0 slices=2 crc=65568f2c
+  result status=0 inSlot=1 released=[P7]
+disp pic=P9 ts=2999997
+pic index=10 target=P10 output=-
+  picture flags=progressive|ref width=512 height=64
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=- pps=- inline=0
+  info bytes=220 crc=7d1b3a79
+  vp9 profile=0 frame_type=1 refresh=0x1 flags=show uncompressed=0 compressed=26 tiles=33
+  setup extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P9 flags=- extent=512x64
+  names refs=[P9,P0,P0]
+  bits size=768 firstSlice=0 slices=2 crc=b3c95c2a
+  result status=0 inSlot=1 released=[P8]
+disp pic=P10 ts=3333330
+pic index=11 target=P11 output=-
+  picture flags=progressive|ref width=512 height=64
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=- pps=- inline=0
+  info bytes=220 crc=3d7ea1ba
+  vp9 profile=0 frame_type=1 refresh=0x1 flags=show uncompressed=0 compressed=26 tiles=39
+  setup extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P0 flags=- extent=512x64
+  ref pic=P10 flags=- extent=512x64
+  names refs=[P10,P0,P0]
+  bits size=768 firstSlice=0 slices=2 crc=d15daf03
+  result status=0 inSlot=1 released=[P9]
+disp pic=P11 ts=3666663
+eos pictures=12 displayed=12

@@ -310,7 +310,7 @@ bool VulkanAV1Decoder::BeginPicture(VkParserPictureData* pnvpd)
     }
 
     // This picture's size, which the frames that reference it take: frame_size_with_refs() reads
-    // a reference's (RefUpscaledWidth, RefFrameHeight), and the parser adapter gives each reference
+    // a reference's (RefUpscaledWidth, RefFrameHeight), and the packet parser gives each reference
     // picture resource the coded extent decodeSuperResWidth x decodeHeight, the size the picture is
     // stored at. decodeWidth is FrameWidth, the width before superres upscaling.
     //
@@ -1392,6 +1392,11 @@ void VulkanAV1Decoder::DecodeSegmentationData()
     flags->segmentation_enabled = u(1);
 
     if (!flags->segmentation_enabled) {
+        // A frame without segmentation updates neither the map nor the data (5.9.14); a decoder
+        // reads these flags whatever segmentation_enabled says.
+        flags->segmentation_update_map = 0;
+        flags->segmentation_temporal_update = 0;
+        flags->segmentation_update_data = 0;
         memset(pSegmentation, 0, sizeof(*pSegmentation));
         return;
     }

@@ -1,0 +1,15 @@
+packet-trace version=1 codec=av1
+params kind=av1-sequence vps=-1 sps=-1 pps=-1 update=0 crc=2645da53
+seq codec=av1 width=1920 height=1080 display=[0,0,1920,1080] chroma=2 bitDepth=8 profile=0 minDecodeSurfaces=9 maxDpbSlots=9 flags=progressive result=17
+pic index=0 target=P0 output=-
+  picture flags=progressive|ref width=1920 height=1080
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=2645da53 pps=- inline=0
+  info bytes=876 crc=869ee500
+  av1 frame_type=0 order_hint=0 refresh=0xff primary_ref=7 order_hints=[0,0,0,0,0,0,0,0] flags=error_resilient tiles=1 tile_offsets=[23] tile_sizes=[1589]
+  setup frame_type=0 order_hint=0 sign_bias=0x0 saved=[0,0,0,0,0,0,0,0] flags=cdf extent=1920x1080
+  names refs=[-,-,-,-,-,-,-]
+  bits size=1612 firstSlice=0 slices=1 crc=341b9f11
+  result status=0 inSlot=1 released=[]
+disp pic=P0 ts=0
+eos pictures=1 displayed=1

@@ -272,7 +272,7 @@ class VulkanVideoEncodeTestFramework(VulkanVideoTestFrameworkBase):
                 f"not checked: {LAYER_NAME} is not installed")
             return
         report = check_layer_log(layer_log, manifest, config.codec.value,
-                                 self._layer_allowlist())
+                                 self._layer_allowlist(), self.current_driver)
         result.meta["validation_layer"] = report.to_dict()
         result.meta["validation_layer_summary"] = report.summary()
         if result.status == VideoTestStatus.SUCCESS and not report.passed:
@@ -496,7 +496,7 @@ class VulkanVideoEncodeTestFramework(VulkanVideoTestFrameworkBase):
             config.width, config.height, config.extra_args)
         fmt.y4m = config.source_format == "y4m"
         report = check_quality(output_file, config.full_yuv_path, fmt,
-                               config.quality_check)
+                               config.quality_check.for_driver(self.current_driver))
         result.meta["quality"] = report.to_dict()
         result.meta["quality_summary"] = report.summary()
         if not report.passed:

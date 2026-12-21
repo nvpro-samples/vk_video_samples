@@ -25,7 +25,7 @@
 #include "VkCodecUtils/VulkanDeviceContext.h"
 #include "VkCodecUtils/VulkanVideoProcessor.h"
 #include "VkCodecUtils/VulkanDecoderFrameProcessor.h"
-#include "VkShell/Shell.h"
+#include "VkPresent/GlfwPresenter.h"
 #include "VkCodecUtils/VkVideoFrameOutput.h"
 #include "VkVSCommon.h"
 #include "Logger.h"
@@ -70,11 +70,30 @@ int main(int argc, const char **argv)
                 ((videoStreamDemuxer != nullptr) ? videoStreamDemuxer->GetVideoCodec() : VK_VIDEO_CODEC_OPERATION_NONE_KHR);
 
     VulkanDeviceContext vkDevCtxt;
+#if defined(__linux__)
+    if (decoderConfig.decodeSurfaces == 3) {
+        // Imported surfaces: dma-bufs with a DRM format modifier.
+        static const char* const dmaBufDeviceExtensions[] = {VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
+                                                             VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME, nullptr};
+        vkDevCtxt.AddReqDeviceExtensions(dmaBufDeviceExtensions);
+    }
+#endif
+    if (!decoderConfig.noPresent) {
+        // The surface extensions of the window system the presenter opens its window on.
+        std::vector<const char*> windowExtensions;
+        if (GlfwPresenter::GetRequiredInstanceExtensions(windowExtensions) != VK_SUCCESS) {
+            LOG_ERROR("Cannot present: no window system. Use --noPresent to decode without one.\n");
+            return EXIT_FAILURE;
+        }
+        for (const char* extension : windowExtensions) {
+            vkDevCtxt.AddReqInstanceExtension(extension);
+        }
+    }
     result = vkDevCtxt.InitVulkanDecoderDevice(decoderConfig.appName.c_str(),
                                                VK_NULL_HANDLE,
                                                videoCodecOperation,
                                                !decoderConfig.noPresent,
-                                               decoderConfig.directMode,
+                                               false,  // no direct-to-display
                                                decoderConfig.validate,
                                                decoderConfig.validateVerbose,
                                                decoderConfig.verbose,
@@ -101,18 +120,22 @@ int main(int argc, const char **argv)
     }
 
     VkQueueFlags requestVideoComputeQueueMask = 0;
-    if (decoderConfig.enablePostProcessFilter != -1) {
+    if ((decoderConfig.enablePostProcessFilter != -1) || decoderConfig.surfaceAccessReader) {
         requestVideoComputeQueueMask = VK_QUEUE_COMPUTE_BIT;
     }
+    // Writing the pictures to a file needs them linear. Where the decode family has no transfer the
+    // compute filter writes them (VkVideoDecoderChooseLinearOutputPath): the compute family is looked
+    // up for an output file, and its queue created when the decode family turns out to lack transfer.
+    const bool linearOutputToFile = !decoderConfig.outputFileName.empty();
+    const VkQueueFlags findComputeQueueMask = requestVideoComputeQueueMask | (linearOutputToFile ? VK_QUEUE_COMPUTE_BIT : 0);
 
     if (decoderConfig.noPresent == false) {
 
         VkSharedBaseObj<Shell> displayShell;
         const Shell::Configuration configuration(decoderConfig.appName.c_str(),
-                                                 decoderConfig.backBufferCount,
-                                                 decoderConfig.directMode);
+                                                 decoderConfig.backBufferCount);
 
-        result = Shell::Create(&vkDevCtxt, configuration, displayShell);
+        result = GlfwPresenter::Create(&vkDevCtxt, configuration, displayShell);
         if (result != VK_SUCCESS) {
             LOG_ERROR("Can't allocate display shell! Out of memory!");
             return EXIT_FAILURE;
@@ -120,7 +143,7 @@ int main(int argc, const char **argv)
 
         result = vkDevCtxt.InitPhysicalDevice(decoderConfig.deviceId, decoderConfig.deviceUUID,
                                               (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_TRANSFER_BIT |
-                                              requestVideoComputeQueueMask |
+                                              findComputeQueueMask |
                                               requestVideoDecodeQueueMask),
                                               displayShell.get(),
                                               requestVideoDecodeQueueMask,
@@ -135,7 +158,7 @@ int main(int argc, const char **argv)
             LOG_ERROR("Can't initialize the Vulkan physical device! %d\n", result);
             return EXIT_FAILURE;
         }
-        assert(displayShell->PhysDeviceCanPresent(vkDevCtxt.getPhysicalDevice(),
+        assert(displayShell->CanPresent(vkDevCtxt.getPhysicalDevice(),
                                                   vkDevCtxt.GetPresentQueueFamilyIdx()));
 
         vkDevCtxt.CreateVulkanDevice(numDecodeQueues,           // numDecodeQueues
@@ -144,7 +167,9 @@ int main(int argc, const char **argv)
                                      false,                     // createTransferQueue
                                      true,                      // createGraphicsQueue
                                      true,                      // createDisplayQueue
-                                     requestVideoComputeQueueMask != 0  // createComputeQueue
+                                     (requestVideoComputeQueueMask != 0) ||  // createComputeQueue
+                                         (linearOutputToFile &&
+                                          ((vkDevCtxt.GetVideoDecodeQueueFlag() & VK_QUEUE_TRANSFER_BIT) == 0))
                                      );
 
         VkSharedBaseObj<VulkanVideoProcessor> vulkanVideoProcessor;
@@ -191,7 +216,7 @@ int main(int argc, const char **argv)
         result = vkDevCtxt.InitPhysicalDevice(decoderConfig.deviceId, decoderConfig.deviceUUID,
                                               (VK_QUEUE_TRANSFER_BIT        |
                                                requestVideoDecodeQueueMask  |
-                                               requestVideoComputeQueueMask),
+                                               findComputeQueueMask),
                                               nullptr,
                                               requestVideoDecodeQueueMask);
         if (result != VK_SUCCESS) {
@@ -213,7 +238,9 @@ int main(int argc, const char **argv)
                                               ((vkDevCtxt.GetVideoDecodeQueueFlag() & VK_QUEUE_TRANSFER_BIT) == 0), //  createTransferQueue
                                               false, // createGraphicsQueue
                                               false, // createDisplayQueue
-                                              requestVideoComputeQueueMask != 0   // createComputeQueue
+                                              (requestVideoComputeQueueMask != 0) ||  // createComputeQueue
+                                                  (linearOutputToFile &&
+                                                   ((vkDevCtxt.GetVideoDecodeQueueFlag() & VK_QUEUE_TRANSFER_BIT) == 0))
                                               );
         if (result != VK_SUCCESS) {
             if (IsVideoUnsupportedResult(result)) {

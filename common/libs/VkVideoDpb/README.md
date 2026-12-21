@@ -210,8 +210,8 @@ So slot 16 exists only when 16 references are kept. No context uses more than
 
 | Codec | Requirement |
 |---|---|
-| H.264 | The larger of a P picture's (list 0's default count) and a B picture's (one list 0 entry, and one list 1 entry, or list 1's default count when list 0's default count is one), each at most the references |
-| H.265 | The larger of a P picture's (list 0's default count, at most 8) and a B picture's ([§10.2](#102-picture)), at most the references |
+| H.264 | The larger of a P picture's (list 0's default count) and a B picture's (one list 0 entry, and one list 1 entry, or list 1's default count when list 0's default count is one), each at most the references. A GOP without B pictures ([§7.2](#72-per-sequence-vvsdpbgopinfo)) takes the P picture's alone |
+| H.265 | The larger of a P picture's (list 0's default count, at most 8) and a B picture's ([§10.2](#102-picture)), at most the references. A GOP without B pictures ([§7.2](#72-per-sequence-vvsdpbgopinfo)) takes the P picture's alone |
 | AV1 | 7, or the bound's `maxActiveReferencePictures` when lower: the planner takes no more than the session allows |
 
 `VvsDpbSequenceRequirements` for a few sequences, as the library reports them:
@@ -345,7 +345,11 @@ reference or temporal-layer patterns**: a GOP whose structure is not `UNSPECIFIE
 reference pattern, a temporal-layer pattern or more than one temporal layer is refused with
 `VK_ERROR_FEATURE_NOT_PRESENT`. Without patterns:
 
-- H.264 and H.265 read the client's `is_reference`, and the GOP information changes nothing.
+- H.264 and H.265 read the client's `is_reference` for the pictures. From a GOP whose structure is not
+  `UNSPECIFIED` they read `consecutiveBipredictiveFrameCount`: 0 says the stream has no B pictures,
+  and the sequence's `maxActiveReferencePictures` is then a P picture's alone, so a session whose
+  device allows one active reference takes a list 1 default count of one. Without GOP information
+  the requirement allows for B pictures.
 - AV1 reads `consecutiveBipredictiveFrameCount` from a GOP whose structure is not `UNSPECIFIED`: it
   says whether the stream has B pictures, which decides the names a P picture is coded for
   ([§11.2](#112-names-buffers-and-refresh)). Without GOP information the planner allows for B pictures.

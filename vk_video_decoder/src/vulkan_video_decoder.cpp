@@ -138,7 +138,7 @@ public:
     VkResult Initialize(VkInstance vkInstance, VkPhysicalDevice vkPhysicalDevice, VkDevice vkDevice,
                         VkSharedBaseObj<VideoStreamDemuxer>& videoStreamDemuxer,
                         VkSharedBaseObj<VkVideoFrameOutput>& frameToFile,
-                        const VkWsiDisplay* pWsiDisplay,
+                        const PresentSupport* pPresentSupport,
                         int argc, const char** argv);
 
     virtual ~VulkanVideoDecoderImpl() { }
@@ -167,7 +167,7 @@ VkResult VulkanVideoDecoderImpl::Initialize(VkInstance vkInstance,
                                             VkDevice vkDevice,
                                             VkSharedBaseObj<VideoStreamDemuxer>& videoStreamDemuxer,
                                             VkSharedBaseObj<VkVideoFrameOutput>& frameToFile,
-                                            const VkWsiDisplay* pWsiDisplay,
+                                            const PresentSupport* pPresentSupport,
                                             int argc, const char** argv)
 {
     bool configResult = m_decoderConfig.ParseArgs(argc, argv);
@@ -195,7 +195,7 @@ VkResult VulkanVideoDecoderImpl::Initialize(VkInstance vkInstance,
                                                        vkInstance,
                                                        videoCodecOperation,
                                                        !m_decoderConfig.noPresent,
-                                                       m_decoderConfig.directMode,
+                                                       false,  // no direct-to-display
                                                        m_decoderConfig.validate,
                                                        m_decoderConfig.validateVerbose,
                                                        m_decoderConfig.verbose,
@@ -221,8 +221,13 @@ VkResult VulkanVideoDecoderImpl::Initialize(VkInstance vkInstance,
         if (m_decoderConfig.enablePostProcessFilter != -1) {
             requestVideoComputeQueueMask = VK_QUEUE_COMPUTE_BIT;
         }
+        // Writing the pictures to a file needs them linear. Where the decode family has no transfer the
+        // compute filter writes them (VkVideoDecoderChooseLinearOutputPath): the compute family is looked
+        // up for an output file, and its queue created when the decode family turns out to lack transfer.
+        const bool linearOutputToFile = (frameToFile != nullptr);
+        const VkQueueFlags findComputeQueueMask = requestVideoComputeQueueMask | (linearOutputToFile ? VK_QUEUE_COMPUTE_BIT : 0);
 
-        const bool supportsShellPresent = ((m_decoderConfig.noPresent == false) && (pWsiDisplay != nullptr));
+        const bool supportsShellPresent = ((m_decoderConfig.noPresent == false) && (pPresentSupport != nullptr));
         const bool createGraphicsQueue = supportsShellPresent ? true  : false;
         const bool createDisplayQueue  = supportsShellPresent ? true  : false;
 
@@ -234,9 +239,9 @@ VkResult VulkanVideoDecoderImpl::Initialize(VkInstance vkInstance,
         result = m_pVkDevCtxt->InitPhysicalDevice(m_decoderConfig.deviceId, m_decoderConfig.deviceUUID,
                                                 ( VK_QUEUE_TRANSFER_BIT |
                                                   requestGraphicsQueueMask |
-                                                  requestVideoComputeQueueMask |
+                                                  findComputeQueueMask |
                                                   requestVideoDecodeQueueMask),
-                                                pWsiDisplay,
+                                                pPresentSupport,
                                                 requestVideoDecodeQueueMask,
                                                 videoCodecOperation,
                                                   0,
@@ -258,7 +263,9 @@ VkResult VulkanVideoDecoderImpl::Initialize(VkInstance vkInstance,
                                        ((m_pVkDevCtxt->GetVideoDecodeQueueFlag() & VK_QUEUE_TRANSFER_BIT) == 0), //  createTransferQueue
                                        createGraphicsQueue,
                                        createDisplayQueue,
-                                       (requestVideoComputeQueueMask != 0),  // createComputeQueue
+                                       (requestVideoComputeQueueMask != 0) ||  // createComputeQueue
+                                           (linearOutputToFile &&
+                                            ((m_pVkDevCtxt->GetVideoDecodeQueueFlag() & VK_QUEUE_TRANSFER_BIT) == 0)),
                                        vkDevice
                                        );
 
@@ -292,7 +299,7 @@ VkResult CreateVulkanVideoDecoder(VulkanDeviceContext* pVkDevCtxt,
                                   VkInstance vkInstance, VkPhysicalDevice vkPhysicalDevice, VkDevice vkDevice,
                                   VkSharedBaseObj<VideoStreamDemuxer>& videoStreamDemuxer,
                                   VkSharedBaseObj<VkVideoFrameOutput>& frameToFile,
-                                  const VkWsiDisplay* pWsiDisplay,
+                                  const PresentSupport* pPresentSupport,
                                   int argc, const char** argv,
                                   VkSharedBaseObj<VulkanVideoDecoder>& vulkanVideoDecoder)
 {
@@ -320,7 +327,7 @@ VkResult CreateVulkanVideoDecoder(VulkanDeviceContext* pVkDevCtxt,
     }
 
     VkResult result = vulkanVideoDecoderObj->Initialize(vkInstance, vkPhysicalDevice, vkDevice,
-                                                        videoStreamDemuxer, frameToFile, pWsiDisplay,
+                                                        videoStreamDemuxer, frameToFile, pPresentSupport,
                                                         argc, argv);
     if (result != VK_SUCCESS) {
         vulkanVideoDecoderObj = nullptr;

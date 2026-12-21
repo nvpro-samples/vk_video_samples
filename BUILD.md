@@ -107,10 +107,20 @@ This repository has been tested on recent Ubuntu LTS versions. Minimum requireme
 
 Required packages:
 ```bash
-sudo apt-get install git cmake build-essential libx11-xcb-dev libxkbcommon-dev \
-    libmirclient-dev libwayland-dev libxrandr-dev libavcodec-dev \
-    libavformat-dev libavutil-dev ninja-build
+sudo apt-get install git cmake build-essential ninja-build libx11-dev libx11-xcb-dev \
+    libxkbcommon-dev libwayland-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+    libavcodec-dev libavformat-dev libavutil-dev
 ```
+
+The X11 and Wayland packages are for the GLFW window of the demos (docs/window-presentation).
+
+### Applications that link the decoder
+
+`CreateVulkanVideoDecoder` (`vk_video_decoder/include/vulkan_video_decoder.h`) takes its
+presentation argument as `const PresentSupport*`. A headless caller passes `nullptr`. The
+argument types are part of the function’s C++ symbol in `libvkvideo-decoder.so.1`. An
+application built against headers with another signature does not find that symbol when it
+starts, whatever it passes. Build the application against the headers of the library it loads.
 
 ### Linux Build Steps
 

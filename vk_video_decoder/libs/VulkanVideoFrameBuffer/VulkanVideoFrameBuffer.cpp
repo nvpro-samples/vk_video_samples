@@ -131,12 +131,16 @@ public:
         m_imageViewState[imageTypeIdx].recreateImage = true;
     }
 
+    // An image marked for recreation, for a larger size or another format, is recreated when the
+    // picture is next written. Until then a reader, a reference of a later picture, gets the image the
+    // picture was decoded into (keepImageToRecreate).
     bool GetImageSetNewLayout(uint8_t imageTypeIdx, VkImageLayout newImageLayout,
                               VkVideoPictureResourceInfoKHR* pPictureResource,
-                              VulkanVideoFrameBuffer::PictureResourceInfo* pPictureResourceInfo) {
+                              VulkanVideoFrameBuffer::PictureResourceInfo* pPictureResourceInfo,
+                              bool keepImageToRecreate = false) {
 
 
-        if (m_imageViewState[imageTypeIdx].recreateImage || !ImageExist(imageTypeIdx)) {
+        if (!ImageExist(imageTypeIdx) || (m_imageViewState[imageTypeIdx].recreateImage && !keepImageToRecreate)) {
             return false;
         }
 
@@ -244,11 +248,13 @@ public:
         return m_numImages;
     }
 
+    // reference: the picture is read as a reference, and keeps the image it was decoded into.
     VkResult GetImageSetNewLayout(const VulkanDeviceContext* vkDevCtx,
                                   uint32_t imageIndex, uint8_t imageTypeIdx,
                                   VkImageLayout newImageLayout,
                                   VkVideoPictureResourceInfoKHR* pPictureResource = nullptr,
-                                  VulkanVideoFrameBuffer::PictureResourceInfo* pPictureResourceInfo = nullptr) {
+                                  VulkanVideoFrameBuffer::PictureResourceInfo* pPictureResourceInfo = nullptr,
+                                  bool reference = false) {
 
         VkResult result = VK_SUCCESS;
         if (pPictureResource) {
@@ -265,7 +271,8 @@ public:
         bool validImage = m_perFrameDecodeResources[imageIndex].GetImageSetNewLayout(imageTypeIdx,
                                                                                      newImageLayout,
                                                                                      pPictureResource,
-                                                                                     pPictureResourceInfo);
+                                                                                     pPictureResourceInfo,
+                                                                                     reference);
 
         if (!validImage) {
             result = m_perFrameDecodeResources[imageIndex].CreateImage(
@@ -307,6 +314,8 @@ private:
     uint32_t                               m_maxNumImageTypeIdx;
     std::vector<NvPerFrameDecodeResources> m_perFrameDecodeResources;
     std::array<VulkanVideoFrameBuffer::ImageSpec, DecodeFrameBufferIf::MAX_PER_FRAME_IMAGE_TYPES>    m_imageSpecs;
+    // The queue families of each concurrent image type, which its createInfo points to.
+    std::array<std::vector<uint32_t>, DecodeFrameBufferIf::MAX_PER_FRAME_IMAGE_TYPES>               m_concurrentFamilies;
 };
 
 class VkVideoFrameBuffer : public VulkanVideoFrameBuffer {
@@ -772,7 +781,8 @@ public:
                                      referenceSlotIndexes[resId], imageTypeIdx,
                                      newImageLayerLayout,
                                      &pPictureResources[resId],
-                                     &pPictureResourcesInfo[resId]);
+                                     &pPictureResourcesInfo[resId],
+                                     true);
 
                 assert(result == VK_SUCCESS);
                 if (result != VK_SUCCESS) {
@@ -1184,8 +1194,19 @@ int32_t NvPerFrameDecodeImageSet::init(const VulkanDeviceContext* vkDevCtx,
         }
         m_imageSpecs[imageTypeIdx].createInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         m_imageSpecs[imageTypeIdx].createInfo.pNext = m_videoProfile.GetProfileListInfo();
-        m_imageSpecs[imageTypeIdx].createInfo.queueFamilyIndexCount = 1;
-        m_imageSpecs[imageTypeIdx].createInfo.pQueueFamilyIndices = &m_queueFamilyIndex;
+        // An image type the caller made concurrent keeps its families; any other is exclusive to the
+        // decode family.
+        const VkImageCreateInfo& requestedInfo = imageSpecs[imageTypeIdx].createInfo;
+        if ((requestedInfo.sharingMode == VK_SHARING_MODE_CONCURRENT) && (requestedInfo.queueFamilyIndexCount > 1) &&
+            (requestedInfo.pQueueFamilyIndices != nullptr)) {
+            m_concurrentFamilies[imageTypeIdx].assign(requestedInfo.pQueueFamilyIndices,
+                                                      requestedInfo.pQueueFamilyIndices + requestedInfo.queueFamilyIndexCount);
+            m_imageSpecs[imageTypeIdx].createInfo.pQueueFamilyIndices = m_concurrentFamilies[imageTypeIdx].data();
+        } else {
+            m_imageSpecs[imageTypeIdx].createInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            m_imageSpecs[imageTypeIdx].createInfo.queueFamilyIndexCount = 1;
+            m_imageSpecs[imageTypeIdx].createInfo.pQueueFamilyIndices = &m_queueFamilyIndex;
+        }
         m_imageSpecs[imageTypeIdx].usesImageViewArray = usesImageViewArray;
         m_imageSpecs[imageTypeIdx].usesImageArray = usesImageArray;
 

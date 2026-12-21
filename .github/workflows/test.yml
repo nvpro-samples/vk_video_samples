@@ -136,6 +136,10 @@ jobs:
             libwayland-dev \
             libavformat-dev \
             libxrandr-dev \
+            libxinerama-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxkbcommon-dev \
             libvulkan-dev
 
       - name: Build release
@@ -214,6 +218,10 @@ jobs:
             libwayland-dev \
             libavformat-dev \
             libxrandr-dev \
+            libxinerama-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxkbcommon-dev \
             libvulkan-dev
 
       # Every sanitizer report is fatal, so a test passes only when AddressSanitizer

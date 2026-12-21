@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="600" viewBox="0 0 960 600" font-family="DejaVu Sans, Verdana, Arial, sans-serif" role="img" aria-label="The applications that present link vkvideo-present. Its GlfwPresenter uses GLFW 3.4, which opens the window on Win32, X11 or Wayland and creates the Vulkan surface. The libraries see only PresentSupport.">
+  <title>The applications that present link vkvideo-present. Its GlfwPresenter uses GLFW 3.4, which opens the window on Win32, X11 or Wayland and creates the Vulkan surface. The libraries see only PresentSupport.</title>
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f2937"/></marker>
+    <marker id="ahacc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker>
+  </defs>
+  <rect width="960" height="600" fill="#ffffff"/>
+  <rect x="20" y="14" width="920" height="116" rx="10" fill="#eef2ff" stroke="none"/>
+  <text x="34" y="36" font-size="13.5" font-weight="700" fill="#1d4ed8" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="start">Applications that present</text>
+  <rect x="40" y="46" width="280" height="70" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="180.0" y="76.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">vk-video-dec-test</text>
+  <text x="180.0" y="94.5" font-size="12.5" fill="#4b5563" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">decoder demo</text>
+  <rect x="340" y="46" width="280" height="70" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="480.0" y="76.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">vulkan-video-dec-test</text>
+  <text x="480.0" y="94.5" font-size="12.5" fill="#4b5563" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">decoder library test</text>
+  <rect x="640" y="46" width="280" height="70" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="780.0" y="76.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">vk-video-enc-test</text>
+  <text x="780.0" y="94.5" font-size="12.5" fill="#4b5563" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">encoder demo, input window</text>
+  <polyline points="180,116 180,158" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <polyline points="480,116 480,158" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <polyline points="780,116 780,137 560,137 560,158" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="40" y="160" width="580" height="92" rx="6" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
+  <text x="330.0" y="192.5" font-size="13" font-weight="700" fill="#1d4ed8" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">vkvideo-present (static library)</text>
+  <text x="330.0" y="210.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans Mono, Consolas, monospace" text-anchor="middle">GlfwPresenter  -&gt;  Shell  -&gt;  PresentSupport</text>
+  <text x="330.0" y="228.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">window, events, surface, swapchain, present loop</text>
+  <rect x="660" y="160" width="260" height="92" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="790.0" y="183.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">Libraries</text>
+  <text x="790.0" y="201.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">VkCodecUtils, VkVideoDecoder,</text>
+  <text x="790.0" y="219.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">VkVideoEncoder: PresentSupport</text>
+  <text x="790.0" y="237.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">only, no window system</text>
+  <polyline points="620,206 658,206" fill="none" stroke="#1f2937" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#ah)"/>
+  <polyline points="330,252 330,288" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="40" y="290" width="580" height="66" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="330.0" y="318.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">GLFW 3.4</text>
+  <text x="330.0" y="336.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">chooses the window system at run time; VVS_PRESENT_PLATFORM asks for one</text>
+  <polyline points="133,356 133,388" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <polyline points="330,356 330,388" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <polyline points="527,356 527,388" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="40" y="390" width="186" height="90" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="133.0" y="421.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">Win32</text>
+  <text x="133.0" y="439.5" font-size="12.5" fill="#4b5563" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">Windows</text>
+  <text x="133.0" y="457.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans Mono, Consolas, monospace" text-anchor="middle">VK_KHR_win32_surface</text>
+  <rect x="237" y="390" width="186" height="90" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="330.0" y="412.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">X11</text>
+  <text x="330.0" y="430.5" font-size="12.5" fill="#4b5563" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">Linux</text>
+  <text x="330.0" y="448.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans Mono, Consolas, monospace" text-anchor="middle">VK_KHR_xcb_surface</text>
+  <text x="330.0" y="466.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans Mono, Consolas, monospace" text-anchor="middle">or VK_KHR_xlib_surface</text>
+  <rect x="434" y="390" width="186" height="90" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="527.0" y="421.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">Wayland</text>
+  <text x="527.0" y="439.5" font-size="12.5" fill="#4b5563" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">Linux</text>
+  <text x="527.0" y="457.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans Mono, Consolas, monospace" text-anchor="middle">VK_KHR_wayland_surface</text>
+  <polyline points="133,480 133,512" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <polyline points="330,480 330,512" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <polyline points="527,480 527,512" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="40" y="514" width="580" height="66" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="330.0" y="542.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">Vulkan loader and driver</text>
+  <text x="330.0" y="560.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">VK_KHR_surface, VK_KHR_swapchain, a queue family that can present</text>
+  <rect x="660" y="290" width="260" height="110" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2" stroke-dasharray="5 4"/>
+  <text x="790.0" y="322.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">Headless runs</text>
+  <text x="790.0" y="340.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">--noPresent, or the encoder</text>
+  <text x="790.0" y="358.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">without its input window:</text>
+  <text x="790.0" y="376.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">no GLFW, no window, no surface</text>
+  <rect x="660" y="420" width="260" height="92" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2" stroke-dasharray="5 4"/>
+  <text x="790.0" y="443.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">Not supported</text>
+  <text x="790.0" y="461.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">direct-to-display</text>
+  <text x="790.0" y="479.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">(InitVulkanDecoderDevice</text>
+  <text x="790.0" y="497.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">returns FEATURE_NOT_PRESENT)</text>
+</svg>
