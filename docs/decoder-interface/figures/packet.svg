@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="560" viewBox="0 0 1000 560" font-family="Inter, 'Noto Sans', system-ui, sans-serif" role="img" aria-label="The decode packet. Seven sections: picture, parameter sets, codec picture information, setup, reference state, names, bitstream. The decode context writes the slots into its own copy of the codec picture information. Slots, picture resources, views and barriers are not in the packet.">
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0b0d12"/></marker>
+<marker id="ahacc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1240e0"/></marker>
+</defs>
+<rect width="1000" height="560" fill="#ffffff"/>
+<rect x="10" y="10" width="600" height="540" rx="10" fill="#eef2ff" stroke="#0b0d12" stroke-width="1" stroke-dasharray="4 4" stroke-opacity="0.6"/>
+<text x="24" y="30" font-size="13" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">DecodePacket (VkVideoDecodePacket.h)</text>
+<rect x="30" y="44" width="560" height="62" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="44" y="68" font-size="13" fill="#0b0d12" font-family="'JetBrains Mono', 'DejaVu Sans Mono', monospace" font-weight="700">1  picture</text>
+<text x="44" y="89" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">target, output (SurfaceId); flags; display size; order; timestamp</text>
+<rect x="30" y="114" width="560" height="62" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="44" y="138" font-size="13" fill="#0b0d12" font-family="'JetBrains Mono', 'DejaVu Sans Mono', monospace" font-weight="700">2  parameterSets</text>
+<text x="44" y="159" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">pVps, pSps, pPps; inlineParameterSets</text>
+<rect x="30" y="184" width="560" height="62" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="44" y="208" font-size="13" fill="#0b0d12" font-family="'JetBrains Mono', 'DejaVu Sans Mono', monospace" font-weight="700">3  pCodecPictureInfo</text>
+<text x="44" y="229" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">VkVideoDecode*PictureInfoKHR + Std picture info, slice offsets</text>
+<rect x="30" y="254" width="560" height="62" rx="6" fill="#ffffff" stroke="#1240e0" stroke-width="2"/>
+<text x="44" y="278" font-size="13" fill="#0b0d12" font-family="'JetBrains Mono', 'DejaVu Sans Mono', monospace" font-weight="700">4  setup</text>
+<text x="44" y="299" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">Std reference info of the setup slot; AV1/VP9 coded extent</text>
+<rect x="30" y="324" width="560" height="62" rx="6" fill="#ffffff" stroke="#1240e0" stroke-width="2"/>
+<text x="44" y="348" font-size="13" fill="#0b0d12" font-family="'JetBrains Mono', 'DejaVu Sans Mono', monospace" font-weight="700">5  references[16]</text>
+<text x="44" y="369" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">surface, flags, frameIdx, picOrderCnt, AV1 info, coded extent</text>
+<rect x="30" y="394" width="560" height="62" rx="6" fill="#ffffff" stroke="#1240e0" stroke-width="2"/>
+<text x="44" y="418" font-size="13" fill="#0b0d12" font-family="'JetBrains Mono', 'DejaVu Sans Mono', monospace" font-weight="700">6  names</text>
+<text x="44" y="439" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">H.265 StCurrBefore/After, LtCurr; AV1/VP9 names: entry indices</text>
+<rect x="30" y="464" width="560" height="62" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="44" y="488" font-size="13" fill="#0b0d12" font-family="'JetBrains Mono', 'DejaVu Sans Mono', monospace" font-weight="700">7  bitstream</text>
+<text x="44" y="509" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">VulkanBitstreamBuffer, offset, size, firstSliceIndex, sliceCount</text>
+<rect x="640" y="44" width="340" height="116.5" rx="6" fill="#ffffff" stroke="#1240e0" stroke-width="2"/>
+<text x="650" y="65" font-size="12.5" fill="#1240e0" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">The context writes into its copy</text>
+<text x="650" y="82.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">H.264 complementary_field_pair</text>
+<text x="650" y="99.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">H.265 RefPicSetStCurrBefore/After, LtCurr</text>
+<text x="650" y="115.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">AV1, VP9 referenceNameSlotIndices</text>
+<text x="650" y="132.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">setup slot and reference slots</text>
+<text x="650" y="148.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">DPB slot info with Std reference info</text>
+<rect x="640" y="222" width="340" height="100.0" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="650" y="243" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">Not in the packet</text>
+<text x="650" y="260.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">DPB slot indices</text>
+<text x="650" y="277.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">VkVideoPictureResourceInfoKHR</text>
+<text x="650" y="293.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">image views, layouts, barriers</text>
+<text x="650" y="310.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">the begin-coding list</text>
+<rect x="640" y="380" width="340" height="100.0" rx="6" fill="#ffffff" stroke="#0b0d12" stroke-width="1.1"/>
+<text x="650" y="401" font-size="12.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" font-weight="700">SubmitResult</text>
+<text x="650" y="418.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">target, output (device ids)</text>
+<text x="650" y="435.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">completeTimelineValue</text>
+<text x="650" y="451.5" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">slotsMapped, targetInSlot</text>
+<text x="650" y="468.0" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif">releasedSurfaces[]</text>
+<polyline points="592,210 638,120" fill="none" stroke="#1240e0" stroke-width="1.3" marker-end="url(#ahacc)"/>
+<polyline points="592,400 638,140" fill="none" stroke="#1240e0" stroke-width="1.3" marker-end="url(#ahacc)"/>
+</svg>

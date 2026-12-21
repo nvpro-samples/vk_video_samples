@@ -14,12 +14,20 @@
 # limitations under the License.
 """Runs the parser trace suite or the adapter slot trace suite.
 
-Usage: parser_trace_suite.py [--mode parser|adapter] --tool T --suite S [--out DIR] [--mint] [--ffmpeg F] [-v]
+Usage: parser_trace_suite.py [--mode parser|adapter|packet] --tool T [--dump D] --suite S [--out DIR] [--mint]
+                             [--ffmpeg F] [-v]
 
 --mode parser (the default) runs vk-video-parser-trace and checks its traces against the header
 models; --mode adapter runs vk-video-adapter-trace and checks its traces with slot_oracle.py, which
 needs no ffmpeg. Both read the same suite files: adapter mode uses an entry's adapter_golden,
 adapter_md5 and adapter_known in place of golden, md5 and known.
+
+--mode packet runs vk-video-adapter-trace with --packet-trace and --packet-record, so the trace is
+the packet trace, what the adapter hands the decode context, held to the entry's packet_golden or
+packet_md5. It also runs --dump (vk-video-packet-dump) over the record: the trace rebuilt from the
+record must equal the trace written while recording, which proves the record holds every structure
+a replay needs. Packet mode runs the entries adapter mode runs, with their adapter_args, and has no
+oracle categories.
 
 The suite file (suites/<codec>.json) names its "codec" and lists streams. An entry has:
   name            a label
@@ -90,13 +98,19 @@ KEYS = {
     "parser": {"golden": "golden", "md5": "md5", "known": "known", "defects": "defects"},
     "adapter": {"golden": "adapter_golden", "md5": "adapter_md5", "known": "adapter_known",
                 "defects": "adapter_defects"},
+    "packet": {"golden": "packet_golden", "md5": "packet_md5", "known": "packet_known", "defects": "packet_defects"},
 }
+
+# The packet dump tool of --mode packet.
+DUMP_TOOL = None
 
 FORMAT_BY_EXTENSION = {".h264": "bytestream", ".264": "bytestream", ".h265": "bytestream", ".265": "bytestream",
                        ".ivf": "ivf", ".obu": "annexb"}
 
 
 def run_tool(tool, codec, fmt, stream, trace, ivf=None, extra=()):
+    if DUMP_TOOL:
+        return run_packet_tool(tool, codec, fmt, stream, trace, extra)
     cmd = [tool, "--codec", codec, "--format", fmt, "-i", stream, "-o", trace] + list(extra)
     if ivf:
         cmd += ["--write-ivf", ivf]
@@ -106,6 +120,33 @@ def run_tool(tool, codec, fmt, stream, trace, ivf=None, extra=()):
     except subprocess.TimeoutExpired:
         return "timeout"
     return None if result.returncode == 0 else f"exit status {result.returncode}"
+
+
+def run_packet_tool(tool, codec, fmt, stream, trace, extra):
+    """Writes the packet trace and the record, and checks the record's trace against it."""
+    record = trace + ".record"
+    dumped = trace + ".dumped"
+    cmd = [tool, "--codec", codec, "--format", fmt, "-i", stream, "-o", os.devnull, "--packet-trace", trace,
+           "--packet-record", record] + list(extra)
+    try:
+        result = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace",
+                                timeout=300)
+        if result.returncode != 0:
+            return f"exit status {result.returncode}"
+        result = subprocess.run([DUMP_TOOL, record, "-o", dumped], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                text=True, errors="replace", timeout=300)
+    except subprocess.TimeoutExpired:
+        return "timeout"
+    if result.returncode != 0:
+        return f"packet dump exit status {result.returncode}: {result.stderr.strip()}"
+    with open(trace) as t, open(dumped) as d:
+        live, rebuilt = t.read().splitlines(), d.read().splitlines()
+    os.remove(record)
+    os.remove(dumped)
+    if live != rebuilt:
+        diff = list(difflib.unified_diff(live, rebuilt, "trace", "record", n=0, lineterm=""))
+        return "the record's trace differs from the trace:\n      " + "\n      ".join(diff[:24])
+    return None
 
 
 def file_md5(path):
@@ -177,7 +218,7 @@ def check_stream(entry, suite, suite_dir, stream, args, work):
     name = entry["name"]
     codec = suite["codec"]
     trace = os.path.join(work, name + ".trace")
-    extra = entry.get("adapter_args" if args.mode == "adapter" else "parser_args", [])
+    extra = entry.get("parser_args" if args.mode == "parser" else "adapter_args", [])
     failure = run_tool(args.tool, codec, entry["format"], stream, trace, extra=extra)
     if failure:
         return [f"tool {failure}"]
@@ -194,6 +235,8 @@ def check_stream(entry, suite, suite_dir, stream, args, work):
             if expected != actual:
                 diff = list(difflib.unified_diff(expected, actual, "golden", "trace", n=0, lineterm=""))
                 failures.append("trace differs from the golden:\n      " + "\n      ".join(diff[:24]))
+    if args.mode == "packet":
+        return failures
     if args.mode == "adapter":
         found, note = slot_oracle.categories(trace)
     else:
@@ -317,12 +360,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--mode", choices=sorted(KEYS), default="parser")
     parser.add_argument("--tool", required=True)
+    parser.add_argument("--dump", help="vk-video-packet-dump, for --mode packet")
     parser.add_argument("--suite", required=True)
     parser.add_argument("--out", help="keep the traces here")
     parser.add_argument("--mint", action="store_true")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
+    if args.mode == "packet":
+        if not args.dump:
+            parser.error("--mode packet needs --dump")
+        global DUMP_TOOL
+        DUMP_TOOL = args.dump
 
     suite_dir = os.path.dirname(os.path.abspath(args.suite))
     with open(args.suite) as f:
@@ -334,7 +383,9 @@ def main():
     failed = 0
     for entry in suite["streams"]:
         only = "adapter" if "adapter_args" in entry else "parser" if "parser_args" in entry else args.mode
-        if entry.get("mode", only) != args.mode:
+        # Packet mode runs the adapter tool: it takes the entries adapter mode takes.
+        accepted = ("adapter", "packet") if args.mode == "packet" else (args.mode,)
+        if entry.get("mode", only) not in accepted:
             continue
         base = suite_dir
         if entry.get("root"):
@@ -357,6 +408,9 @@ def main():
                 print(f"PASS {entry['name']}")
             continue
         if "decode_samples" in entry:
+            print(f"SKIP {entry['name']}: no {KEYS[args.mode]['md5']} list")
+            continue
+        if "glob" in entry and args.mode == "packet":
             print(f"SKIP {entry['name']}: no {KEYS[args.mode]['md5']} list")
             continue
         if "glob" in entry:

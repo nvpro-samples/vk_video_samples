@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="420" viewBox="0 0 1000 420" font-family="DejaVu Sans, Verdana, Arial, sans-serif" role="img" aria-label="Start-up order with a window: surface extensions from GLFW, WSI extensions, instance, presenter, device selection with a present queue family, device, video objects, then the loop that opens the window and creates the surface and swapchain. Accent steps run only with a window.">
+  <title>Start-up order with a window: surface extensions from GLFW, WSI extensions, instance, presenter, device selection with a present queue family, device, video objects, then the loop that opens the window and creates the surface and swapchain. Accent steps run only with a window.</title>
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f2937"/></marker>
+    <marker id="ahacc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker>
+  </defs>
+  <rect width="1000" height="420" fill="#ffffff"/>
+  <rect x="30" y="40" width="210" height="110" rx="6" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
+  <text x="135.0" y="72.5" font-size="13" font-weight="700" fill="#1d4ed8" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">1. Surface extensions</text>
+  <text x="135.0" y="90.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">GetRequiredInstance-</text>
+  <text x="135.0" y="108.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">Extensions(): glfwInit,</text>
+  <text x="135.0" y="126.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">returns the names</text>
+  <polyline points="240,95 273,95" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="275" y="40" width="210" height="110" rx="6" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
+  <text x="380.0" y="72.5" font-size="13" font-weight="700" fill="#1d4ed8" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">2. WSI extensions</text>
+  <text x="380.0" y="90.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">AddReqInstanceExtension()</text>
+  <text x="380.0" y="108.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">+ VK_KHR_surface</text>
+  <text x="380.0" y="126.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">+ VK_KHR_swapchain</text>
+  <polyline points="485,95 518,95" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="520" y="40" width="210" height="110" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="625.0" y="81.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">3. Instance</text>
+  <text x="625.0" y="99.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">InitVulkanDecoderDevice()</text>
+  <text x="625.0" y="117.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">or InitVulkanDevice()</text>
+  <polyline points="730,95 763,95" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="765" y="40" width="210" height="110" rx="6" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
+  <text x="870.0" y="81.5" font-size="13" font-weight="700" fill="#1d4ed8" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">4. Presenter</text>
+  <text x="870.0" y="99.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">GlfwPresenter::Create()</text>
+  <text x="870.0" y="117.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">no window yet</text>
+  <rect x="30" y="230" width="210" height="110" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="135.0" y="262.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">5. Device selection</text>
+  <text x="135.0" y="280.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">InitPhysicalDevice(...,</text>
+  <text x="135.0" y="298.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">presenter): needs a family</text>
+  <text x="135.0" y="316.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">where CanPresent() is true</text>
+  <polyline points="240,285 273,285" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="275" y="230" width="210" height="110" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="380.0" y="262.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">6. Device</text>
+  <text x="380.0" y="280.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">CreateVulkanDevice(...)</text>
+  <text x="380.0" y="298.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">graphics and present</text>
+  <text x="380.0" y="316.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">queues created</text>
+  <polyline points="485,285 518,285" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="520" y="230" width="210" height="110" rx="6" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
+  <text x="625.0" y="271.5" font-size="13" font-weight="700" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">7. Video objects</text>
+  <text x="625.0" y="289.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">decoder or encoder</text>
+  <text x="625.0" y="307.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">on this device</text>
+  <polyline points="730,285 763,285" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="765" y="230" width="210" height="110" rx="6" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
+  <text x="870.0" y="262.5" font-size="13" font-weight="700" fill="#1d4ed8" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">8. RunLoop()</text>
+  <text x="870.0" y="280.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">open window, then</text>
+  <text x="870.0" y="298.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">glfwCreateWindowSurface,</text>
+  <text x="870.0" y="316.5" font-size="12.5" fill="#1f2937" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="middle">then the swapchain</text>
+  <polyline points="870,150 870,190 135,190 135,228" fill="none" stroke="#1f2937" stroke-width="1.4" marker-end="url(#ah)"/>
+  <rect x="30" y="361" width="22" height="16" rx="3" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
+  <text x="62" y="374" font-size="12.5" fill="#4b5563" font-family="DejaVu Sans, Verdana, Arial, sans-serif" text-anchor="start">only with a window; with --noPresent (decoder) or without --enableDebugEncoderInputDisplay (encoder) these steps are skipped</text>
+</svg>

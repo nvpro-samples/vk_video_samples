@@ -1,0 +1,49 @@
+Source: vulkan-va-driver
+Section: libs
+Priority: optional
+Maintainer: NVPRO Samples Maintainers <maintainer@example.invalid>
+Build-Depends: debhelper-compat (= 13),
+               cmake (>= 3.20),
+               glslang-dev,
+# glslang-dev's CMake package names /usr/bin/glslang, which glslang-tools ships.
+               glslang-tools,
+               libva-dev (>= 2.17),
+               libvulkan-dev,
+               pkgconf,
+               python3,
+               spirv-tools
+Standards-Version: 4.6.2
+Homepage: https://github.com/nvpro-samples/vk_video_samples
+Rules-Requires-Root: no
+
+Package: va-driver-vulkan
+Architecture: linux-any
+Multi-Arch: same
+Depends: libvulkan1, ${misc:Depends}, ${shlibs:Depends}
+Suggests: mesa-vulkan-drivers | vulkan-icd
+Enhances: libva2
+Provides: va-driver
+Description: VA-API driver on Vulkan Video
+ vulkan_drv_video.so is a VA-API driver that decodes, encodes and converts
+ video through the Khronos Vulkan Video extensions of the GPU's Vulkan
+ driver. VA clients such as FFmpeg, GStreamer, Chromium and vainfo use it
+ with LIBVA_DRIVER_NAME=vulkan.
+ .
+ Decode: H.264, H.265 (8, 10 and 12 bit), VP9 and AV1. Encode: H.264,
+ H.265 (8 and 10 bit) and AV1. Video processing: crop, scale and format
+ conversion. Each where the Vulkan driver supports it.
+
+Package: va-driver-vulkan-tools
+Architecture: linux-any
+Depends: ${misc:Depends}, ${shlibs:Depends}
+Recommends: va-driver-vulkan
+Description: VA-API driver on Vulkan Video - capture driver and tools
+ Debugging aids for the VA-API driver on Vulkan Video:
+ .
+  * vulkan_capture_drv_video.so, a VA driver that records what a VA client
+    sends (LIBVA_DRIVER_NAME=vulkan_capture) and needs no GPU;
+  * vkva-trace-dump, vkva-references-replay, vkva-packet-trace,
+    vkva-encode-replay and vkva-decode-lists, which read and replay such
+    captures with no GPU;
+  * vkva-device-probe, which prints the VA capabilities of a GPU, and
+    vkva-encode-device, which encodes a capture on a GPU.

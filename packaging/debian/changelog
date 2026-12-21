@@ -1,0 +1,5 @@
+vulkan-va-driver (0.1.0-1) UNRELEASED; urgency=medium
+
+  * Initial packaging of the VA-API driver on Vulkan Video.
+
+ -- NVPRO Samples Maintainers <maintainer@example.invalid>  Sun, 20 Dec 2026 12:00:00 +0000

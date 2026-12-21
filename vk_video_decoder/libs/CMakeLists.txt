@@ -52,7 +52,11 @@ set(LIBVKVIDEODECODER_SRC
     ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkCodecUtils/VulkanCommandBufferPool.h
     ${VK_VIDEO_DECODER_LIBS_SOURCE_ROOT}/VkDecoderUtils/VideoStreamDemuxer.h
     ${VK_VIDEO_DECODER_LIBS_SOURCE_ROOT}/VkVideoDecoder/VkVideoDecoder.cpp
-    ${VK_VIDEO_DECODER_LIBS_SOURCE_ROOT}/VkVideoParser/VulkanVideoParser.cpp
+    ${VK_VIDEO_DECODER_LIBS_SOURCE_ROOT}/VkVideoDecoder/VkVideoDecodeDevice.cpp
+    ${VK_VIDEO_DECODER_LIBS_SOURCE_ROOT}/VkVideoDecoder/VkVideoDecodeDevice.h
+    ${VK_VIDEO_DECODER_LIBS_SOURCE_ROOT}/VkVideoDecoder/VkVideoDecodeJobPool.cpp
+    ${VK_VIDEO_DECODER_LIBS_SOURCE_ROOT}/VkVideoDecoder/VkVideoDecodeJobPool.h
+    ${VK_VIDEO_DECODER_LIBS_SOURCE_ROOT}/VkVideoDecoder/VkVideoDecodeStatus.h
     ${VK_VIDEO_DECODER_LIBS_SOURCE_ROOT}/VkVideoDecoder/VkVideoDecoder.h
     ${VK_VIDEO_DECODER_LIBS_SOURCE_ROOT}/VkVideoDecoder/VkParserVideoPictureParameters.h
     ${VK_VIDEO_DECODER_LIBS_SOURCE_ROOT}/VkVideoDecoder/VkParserVideoPictureParameters.cpp
@@ -112,6 +116,9 @@ list(APPEND includes PRIVATE ${VULKAN_VIDEO_APIS_INCLUDE}/nvidia_utils/vulkan)
 add_library(${VULKAN_VIDEO_DECODER_LIB} SHARED ${LIBVKVIDEODECODER_SRC})
 # Link the libraries
 target_link_libraries(${VULKAN_VIDEO_DECODER_LIB} PUBLIC ${libraries})
+# The DPB slot mapper, linked in with hidden symbols; the decode packet's header includes its header.
+target_link_libraries(${VULKAN_VIDEO_DECODER_LIB} PRIVATE vkvideo-dpb vkvideo-packet)
+target_include_directories(${VULKAN_VIDEO_DECODER_LIB} PUBLIC $<TARGET_PROPERTY:vkvideo-dpb,INTERFACE_INCLUDE_DIRECTORIES>)
 # Ensure the library depends on the generation of these files
 add_dependencies(${VULKAN_VIDEO_DECODER_LIB} GenerateDispatchTables ${VULKAN_VIDEO_PARSER_LIB})
 target_compile_definitions(${VULKAN_VIDEO_DECODER_LIB} ${definitions})
@@ -137,7 +144,7 @@ endif()
 
 add_library(${VULKAN_VIDEO_DECODER_STATIC_LIB} STATIC ${LIBVKVIDEODECODER_SRC})
 # Link the libraries
-target_link_libraries(${VULKAN_VIDEO_DECODER_STATIC_LIB} PUBLIC ${libraries})
+target_link_libraries(${VULKAN_VIDEO_DECODER_STATIC_LIB} PUBLIC ${libraries} vkvideo-dpb vkvideo-packet)
 # Ensure the library depends on the generation of these files
 add_dependencies(${VULKAN_VIDEO_DECODER_STATIC_LIB} GenerateDispatchTables ${VULKAN_VIDEO_PARSER_LIB})
 target_include_directories(${VULKAN_VIDEO_DECODER_STATIC_LIB} PUBLIC ${includes} ${VULKAN_VIDEO_DECODER_INCLUDE} ${VULKAN_VIDEO_DECODER_INCLUDE}/../NvVideoParser PRIVATE include)

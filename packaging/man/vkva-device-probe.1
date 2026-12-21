@@ -1,0 +1,21 @@
+.\" Copyright 2026 NVIDIA Corporation.
+.\" SPDX-License-Identifier: Apache-2.0
+.TH VKVA\-DEVICE\-PROBE 1 "December 2026" "vulkan-va-driver 0.1.0" "User Commands"
+.SH NAME
+vkva\-device\-probe \- print the Vulkan probe and VA capabilities of a GPU
+.SH SYNOPSIS
+.B vkva\-device\-probe
+.I drm-node
+.RI [ "probe-file capabilities-file" ]
+.SH DESCRIPTION
+.B vkva\-device\-probe
+opens the Vulkan device that drives a DRM node, such as
+.IR /dev/dri/renderD128 ,
+and prints its probe and the VA configurations the VA-API driver on Vulkan Video makes of it.
+Given two files, it writes the probe to the first and the capabilities to the second.
+It opens the GPU.
+.SH EXIT STATUS
+0 on success; 1 when the node cannot be opened or no Vulkan device the driver takes drives it;
+2 for a usage error.
+.SH SEE ALSO
+.BR vainfo (1)

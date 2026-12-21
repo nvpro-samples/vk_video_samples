@@ -1,8 +1,5 @@
 set(sources
     Main.cpp
-    ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkShell/Shell.cpp
-    ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkShell/ShellDirect.cpp
-    ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkShell/Shell.h
     ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkCodecUtils/Helpers.h
     ${VK_DISPATCH_TABLE_SOURCE}
     ${VK_DISPATCH_TABLE_HEADER}
@@ -61,8 +58,9 @@ set(sources
     ${VK_VIDEO_DECODER_LIBS_SOURCE_ROOT}/VkDecoderUtils/VideoStreamDemuxer.h
     ${VK_VIDEO_DECODER_LIBS_SOURCE_ROOT}/VkDecoderUtils/ElementaryStream.cpp
     ${VK_VIDEO_DECODER_LIBS_SOURCE_ROOT}/VkVideoDecoder/VkVideoDecoder.cpp
+    ${VK_VIDEO_DECODER_LIBS_SOURCE_ROOT}/VkVideoDecoder/VkVideoDecodeDevice.cpp
+    ${VK_VIDEO_DECODER_LIBS_SOURCE_ROOT}/VkVideoDecoder/VkVideoDecodeJobPool.cpp
     ${VK_VIDEO_DECODER_LIBS_SOURCE_ROOT}/VkVideoDecoder/VkVideoDecoder.h
-    ${VK_VIDEO_DECODER_LIBS_SOURCE_ROOT}/VkVideoParser/VulkanVideoParser.cpp
     ${VK_VIDEO_DECODER_LIBS_SOURCE_ROOT}/VkVideoDecoder/VkParserVideoPictureParameters.h
     ${VK_VIDEO_DECODER_LIBS_SOURCE_ROOT}/VkVideoDecoder/VkParserVideoPictureParameters.cpp
     ${VK_VIDEO_DECODER_LIBS_SOURCE_ROOT}/VulkanVideoFrameBuffer/VulkanVideoFrameBuffer.h
@@ -90,6 +88,7 @@ set(includes
     PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 
 set(libraries PRIVATE ${CMAKE_THREAD_LIBS_INIT})
+list(APPEND libraries PRIVATE vkvideo-present)
 
 # Extract the directory part of the Vulkan library path
 get_filename_component(VULKAN_LIB_DIR "${Vulkan_LIBRARIES}" DIRECTORY)
@@ -117,7 +116,6 @@ if(WIN32)
     endif()
     list(APPEND libraries PUBLIC ${VULKAN_VIDEO_PARSER_LIB} ${VK_SHADER_COMPILER_LIBS})
 else()
-    list(APPEND libraries PRIVATE -lX11)
     if(FFMPEG_AVAILABLE)
         list(APPEND libraries PRIVATE -lavcodec -lavutil -lavformat)
     endif()
@@ -133,26 +131,8 @@ endif()
 if(WIN32)
     list(APPEND definitions PRIVATE -DVK_USE_PLATFORM_WIN32_KHR)
     list(APPEND definitions PRIVATE -DWIN32_LEAN_AND_MEAN)
-
-    list(APPEND sources ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkShell/ShellWin32.cpp ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkShell/ShellWin32.h)
 elseif(${CMAKE_SYSTEM_NAME} STREQUAL "Linux")
     list(APPEND libraries PRIVATE -ldl -lrt -lpthread)
-
-    if(BUILD_WSI_XCB_SUPPORT AND DEMOS_WSI_SELECTION STREQUAL "XCB")
-        find_package(XCB REQUIRED)
-
-        list(APPEND sources ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkShell/ShellXcb.cpp ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkShell/ShellXcb.h)
-        list(APPEND definitions PRIVATE -DVK_USE_PLATFORM_XCB_KHR)
-        list(APPEND includes PRIVATE ${XCB_INCLUDES})
-        list(APPEND libraries PRIVATE ${XCB_LIBRARIES})
-    elseif(BUILD_WSI_WAYLAND_SUPPORT AND DEMOS_WSI_SELECTION STREQUAL "WAYLAND")
-        find_package(Wayland REQUIRED)
-
-        list(APPEND sources ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkShell/ShellWayland.cpp ${VK_VIDEO_COMMON_LIBS_SOURCE_ROOT}/VkShell/ShellWayland.h)
-        list(APPEND definitions PRIVATE -DVK_USE_PLATFORM_WAYLAND_KHR)
-        list(APPEND includes PRIVATE ${WAYLAND_CLIENT_INCLUDE_DIR})
-        list(APPEND libraries PRIVATE ${WAYLAND_CLIENT_LIBRARIES})
-    endif()
 endif()
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/..)
@@ -168,6 +148,8 @@ add_executable(vk-video-dec-test ${sources})
 target_compile_definitions(vk-video-dec-test ${definitions})
 target_include_directories(vk-video-dec-test ${includes})
 target_link_libraries(vk-video-dec-test PUBLIC ${libraries})
+# The decoder's DPB slot mapper: the demo compiles the decoder's sources.
+target_link_libraries(vk-video-dec-test PRIVATE vkvideo-dpb vkvideo-packet)
 add_dependencies(vk-video-dec-test GenerateDispatchTables ${VULKAN_VIDEO_PARSER_LIB} ${VULKAN_VIDEO_DECODER_LIB})
 
 install(TARGETS vk-video-dec-test RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

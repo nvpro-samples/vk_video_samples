@@ -133,6 +133,16 @@ if(VK_VIDEO_SAMPLES_SHADER_BACKEND STREQUAL "glslang")
         # entirely when the from-source build was asked for, so that the option
         # still reaches the fetch on a machine that has glslang installed.
         if(NOT VK_VIDEO_SAMPLES_BUILD_GLSLANG)
+            # A static glslang package lists SPIRV-Tools-opt, SPIRV-Tools and SPIRV-Tools-link
+            # by target name without finding them (Debian and Ubuntu's glslang-dev), and glslang
+            # 12's package names Threads::Threads the same way: with these packages loaded first
+            # the names are targets that carry their archives, not bare -l flags the link cannot
+            # complete or a target CMake does not know.
+            find_package(Threads QUIET)
+            foreach(_vvs_spirv_package SPIRV-Tools SPIRV-Tools-opt SPIRV-Tools-link)
+                find_package(${_vvs_spirv_package} CONFIG QUIET
+                             PATHS "${GLSLANG_VULKAN_SDK}/Lib/cmake" "${GLSLANG_VULKAN_SDK}/lib/cmake")
+            endforeach()
             find_package(glslang CONFIG QUIET
                          PATHS "${GLSLANG_VULKAN_SDK}/Lib/cmake/glslang/glslang"
                                "${GLSLANG_VULKAN_SDK}/lib/cmake/glslang/glslang"
@@ -141,8 +151,16 @@ if(VK_VIDEO_SAMPLES_SHADER_BACKEND STREQUAL "glslang")
         endif()
         if(TARGET glslang::glslang AND TARGET glslang::glslang-default-resource-limits)
             set(VK_SHADER_COMPILER_LIBS glslang::glslang glslang::glslang-default-resource-limits)
+            # Before glslang 14, GlslangToSpv is in the package's SPIRV library (Debian 12's glslang
+            # 12); from 14 on that library is an empty stub, and linking it changes nothing.
+            if(TARGET glslang::SPIRV)
+                list(PREPEND VK_SHADER_COMPILER_LIBS glslang::SPIRV)
+            endif()
+            # The package's own include directory first: the sources also need its glslang/
+            # subdirectory for <SPIRV/...>, which the package's targets do not add.
+            get_target_property(GLSLANG_PACKAGE_INCLUDE_DIRS glslang::glslang INTERFACE_INCLUDE_DIRECTORIES)
             find_path(GLSLANG_INCLUDE_DIR NAMES glslang/Public/ShaderLang.h
-                      HINTS ${GLSLANG_SDK_INCLUDE_HINTS})
+                      HINTS ${GLSLANG_PACKAGE_INCLUDE_DIRS} ${GLSLANG_SDK_INCLUDE_HINTS})
             if(GLSLANG_INCLUDE_DIR)
                 include_directories(${GLSLANG_INCLUDE_DIR} ${GLSLANG_INCLUDE_DIR}/glslang)
             endif()
@@ -157,6 +175,8 @@ if(VK_VIDEO_SAMPLES_SHADER_BACKEND STREQUAL "glslang")
             # ENABLE_OPT=OFF therefore drops SPIRV-Headers and SPIRV-Tools
             # entirely.
             message(STATUS "glslang not found - building it from source")
+            vvs_require_fetch_source(glslang
+                "install the glslang development package (Debian/Ubuntu: glslang-dev; Fedora: glslang-devel)")
 
             include(FetchContent)
             set(ENABLE_OPT              OFF CACHE BOOL "No SPIRV-Tools optimiser: we disable it at runtime" FORCE)
@@ -224,6 +244,9 @@ elseif(VK_VIDEO_SAMPLES_SHADER_BACKEND STREQUAL "shaderc")
         # on top - which is why the default glslang backend is the cheaper one
         # to bootstrap.
         message(STATUS "shaderc not found - building it and its dependencies from source")
+        foreach(_vvs_dep spirv-headers spirv-tools glslang shaderc)
+            vvs_require_fetch_source(${_vvs_dep} "install the shaderc development package")
+        endforeach()
 
         include(FetchContent)
 

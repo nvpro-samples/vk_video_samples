@@ -1,0 +1,137 @@
+packet-trace version=1 codec=h264
+params kind=h264-sps vps=0 sps=0 pps=-1 update=0 crc=3d33a705
+params kind=h264-pps vps=0 sps=0 pps=0 update=0 crc=abee1964
+seq codec=h264 width=352 height=288 display=[0,0,352,288] chroma=2 bitDepth=8 profile=66 minDecodeSurfaces=2 maxDpbSlots=2 flags=progressive result=10
+pic index=0 target=P0 output=-
+  picture flags=progressive|ref width=352 height=288
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=3d33a705 pps=abee1964 inline=0
+  info bytes=64 crc=ea6a977a
+  h264 sps=0 pps=0 frame_num=0 idr_pic_id=0 poc=[0,0] flags=ref|intra slices=[0]
+  setup frame_num=0 poc=[0,0] flags=-
+  bits size=313 firstSlice=0 slices=1 crc=26111aac
+  result status=0 inSlot=1 released=[]
+disp pic=P0 ts=0
+pic index=1 target=P1 output=-
+  picture flags=progressive|ref width=352 height=288
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=3d33a705 pps=abee1964 inline=0
+  info bytes=64 crc=33275306
+  h264 sps=0 pps=0 frame_num=1 idr_pic_id=0 poc=[2,2] flags=ref slices=[0]
+  setup frame_num=1 poc=[2,2] flags=-
+  ref pic=P0 flags=- frameIdx=0 poc=[0,0]
+  bits size=11 firstSlice=0 slices=1 crc=220b375a
+  result status=0 inSlot=1 released=[]
+disp pic=P1 ts=666666
+pic index=2 target=P2 output=-
+  picture flags=progressive|ref width=352 height=288
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=3d33a705 pps=abee1964 inline=0
+  info bytes=64 crc=33bd4b93
+  h264 sps=0 pps=0 frame_num=2 idr_pic_id=0 poc=[4,4] flags=ref slices=[0]
+  setup frame_num=2 poc=[4,4] flags=-
+  ref pic=P1 flags=- frameIdx=1 poc=[2,2]
+  bits size=11 firstSlice=0 slices=1 crc=2aff3800
+  result status=0 inSlot=1 released=[P0]
+disp pic=P2 ts=1333332
+pic index=3 target=P3 output=-
+  picture flags=progressive|ref width=352 height=288
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=3d33a705 pps=abee1964 inline=0
+  info bytes=64 crc=33cb43e0
+  h264 sps=0 pps=0 frame_num=3 idr_pic_id=0 poc=[6,6] flags=ref slices=[0]
+  setup frame_num=3 poc=[6,6] flags=-
+  ref pic=P2 flags=- frameIdx=2 poc=[4,4]
+  bits size=11 firstSlice=0 slices=1 crc=d8d39bf6
+  result status=0 inSlot=1 released=[P1]
+disp pic=P3 ts=1999998
+pic index=4 target=P4 output=-
+  picture flags=progressive|ref width=352 height=288
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=3d33a705 pps=abee1964 inline=0
+  info bytes=64 crc=32897ab9
+  h264 sps=0 pps=0 frame_num=4 idr_pic_id=0 poc=[8,8] flags=ref slices=[0]
+  setup frame_num=4 poc=[8,8] flags=-
+  ref pic=P3 flags=- frameIdx=3 poc=[6,6]
+  bits size=11 firstSlice=0 slices=1 crc=ce978074
+  result status=0 inSlot=1 released=[P2]
+disp pic=P4 ts=2666664
+params kind=h264-sps vps=0 sps=0 pps=-1 update=1 crc=0be82525
+params kind=h264-pps vps=0 sps=0 pps=0 update=1 crc=abee1964
+pic index=5 target=P5 output=-
+  picture flags=progressive|ref width=352 height=288
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=3d33a705 pps=abee1964 inline=0
+  info bytes=64 crc=32ff72ca
+  h264 sps=0 pps=0 frame_num=5 idr_pic_id=0 poc=[10,10] flags=ref slices=[0]
+  setup frame_num=5 poc=[10,10] flags=-
+  ref pic=P4 flags=- frameIdx=4 poc=[8,8]
+  bits size=11 firstSlice=0 slices=1 crc=c93b8542
+  result status=0 inSlot=1 released=[P3]
+disp pic=P5 ts=3333330
+pic index=6 target=P6 output=-
+  picture flags=progressive|ref width=352 height=288
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=0be82525 pps=abee1964 inline=0
+  info bytes=64 crc=ea6a977a
+  h264 sps=0 pps=0 frame_num=0 idr_pic_id=0 poc=[0,0] flags=ref|intra slices=[0]
+  setup frame_num=0 poc=[0,0] flags=-
+  bits size=313 firstSlice=0 slices=1 crc=26111aac
+  result status=0 inSlot=1 released=[P4,P5]
+disp pic=P6 ts=3999996
+pic index=7 target=P7 output=-
+  picture flags=progressive|ref width=352 height=288
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=0be82525 pps=abee1964 inline=0
+  info bytes=64 crc=33275306
+  h264 sps=0 pps=0 frame_num=1 idr_pic_id=0 poc=[2,2] flags=ref slices=[0]
+  setup frame_num=1 poc=[2,2] flags=-
+  ref pic=P6 flags=- frameIdx=0 poc=[0,0]
+  bits size=11 firstSlice=0 slices=1 crc=220b375a
+  result status=0 inSlot=1 released=[]
+disp pic=P7 ts=4666662
+pic index=8 target=P8 output=-
+  picture flags=progressive|ref width=352 height=288
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=0be82525 pps=abee1964 inline=0
+  info bytes=64 crc=33bd4b93
+  h264 sps=0 pps=0 frame_num=2 idr_pic_id=0 poc=[4,4] flags=ref slices=[0]
+  setup frame_num=2 poc=[4,4] flags=-
+  ref pic=P7 flags=- frameIdx=1 poc=[2,2]
+  bits size=11 firstSlice=0 slices=1 crc=2aff3800
+  result status=0 inSlot=1 released=[P6]
+disp pic=P8 ts=5333328
+pic index=9 target=P9 output=-
+  picture flags=progressive|ref width=352 height=288
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=0be82525 pps=abee1964 inline=0
+  info bytes=64 crc=33cb43e0
+  h264 sps=0 pps=0 frame_num=3 idr_pic_id=0 poc=[6,6] flags=ref slices=[0]
+  setup frame_num=3 poc=[6,6] flags=-
+  ref pic=P8 flags=- frameIdx=2 poc=[4,4]
+  bits size=11 firstSlice=0 slices=1 crc=d8d39bf6
+  result status=0 inSlot=1 released=[P7]
+disp pic=P9 ts=5999994
+pic index=10 target=P10 output=-
+  picture flags=progressive|ref width=352 height=288
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=0be82525 pps=abee1964 inline=0
+  info bytes=64 crc=32897ab9
+  h264 sps=0 pps=0 frame_num=4 idr_pic_id=0 poc=[8,8] flags=ref slices=[0]
+  setup frame_num=4 poc=[8,8] flags=-
+  ref pic=P9 flags=- frameIdx=3 poc=[6,6]
+  bits size=11 firstSlice=0 slices=1 crc=ce978074
+  result status=0 inSlot=1 released=[P8]
+disp pic=P10 ts=6666660
+pic index=11 target=P11 output=-
+  picture flags=progressive|ref width=352 height=288
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=- sps=0be82525 pps=abee1964 inline=0
+  info bytes=64 crc=32ff72ca
+  h264 sps=0 pps=0 frame_num=5 idr_pic_id=0 poc=[10,10] flags=ref slices=[0]
+  setup frame_num=5 poc=[10,10] flags=-
+  ref pic=P10 flags=- frameIdx=4 poc=[8,8]
+  bits size=10 firstSlice=0 slices=1 crc=38cfb455
+  result status=0 inSlot=1 released=[P9]
+disp pic=P11 ts=7333326
+eos pictures=12 displayed=12

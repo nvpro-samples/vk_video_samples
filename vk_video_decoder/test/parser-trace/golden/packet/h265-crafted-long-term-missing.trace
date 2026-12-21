@@ -1,0 +1,42 @@
+packet-trace version=1 codec=h265
+params kind=h265-vps vps=0 sps=-1 pps=-1 update=0 crc=575caa9d
+params kind=h265-sps vps=0 sps=0 pps=-1 update=0 crc=22d44dbb
+params kind=h265-pps vps=0 sps=0 pps=0 update=0 crc=54732a43
+seq codec=h265 width=64 height=64 display=[0,0,64,64] chroma=2 bitDepth=8 profile=1 minDecodeSurfaces=5 maxDpbSlots=16 flags=progressive result=13
+pic index=0 target=P0 output=-
+  picture flags=progressive|ref width=64 height=64
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=575caa9d sps=22d44dbb pps=54732a43 inline=0
+  info bytes=84 crc=636cb300
+  h265 vps=0 sps=0 pps=0 poc=0 st_rps_bits=0 delta_pocs=0 flags=irap|idr|isref segments=[0]
+  setup poc=0 flags=-
+  names before=[] after=[] lt=[]
+  bits size=11 firstSlice=0 slices=1 crc=e1626713
+  result status=0 inSlot=1 released=[]
+disp pic=P0 ts=0
+pic index=1 target=P1 output=-
+  picture flags=progressive|ref width=64 height=64
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=575caa9d sps=22d44dbb pps=54732a43 inline=0
+  info bytes=84 crc=0254ea62
+  h265 vps=0 sps=0 pps=0 poc=1 st_rps_bits=0 delta_pocs=0 flags=isref|sps_rps segments=[0]
+  setup poc=1 flags=-
+  ref pic=P0 flags=- poc=0
+  names before=[P0] after=[] lt=[]
+  bits size=13 firstSlice=0 slices=1 crc=71a84a1d
+  result status=0 inSlot=1 released=[]
+disp pic=P1 ts=333333
+pic index=2 target=P2 output=-
+  picture flags=progressive|ref width=64 height=64
+  book decodePicCount=0 ts=0 view=0 sync=-
+  params vps=575caa9d sps=22d44dbb pps=54732a43 inline=0
+  info bytes=84 crc=66b4919c
+  h265 vps=0 sps=0 pps=0 poc=2 st_rps_bits=0 delta_pocs=0 flags=isref|sps_rps segments=[0]
+  setup poc=2 flags=-
+  ref pic=P0 flags=lt poc=0
+  ref pic=P1 flags=- poc=1
+  names before=[P1] after=[] lt=[]
+  bits size=15 firstSlice=0 slices=1 crc=0725cd8f
+  result status=0 inSlot=1 released=[]
+disp pic=P2 ts=666666
+eos pictures=3 displayed=3

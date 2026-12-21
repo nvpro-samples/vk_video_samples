@@ -20,6 +20,14 @@
       "vuid": "VUID-*-pNext-pNext",
       "message": "unknown VkStructureType (1000717",
       "reason": "VK_NV_video_encode_rate_limited_quantization_map (extension 718) is not published, so no layer knows its structure types (1000717nnn). The encoder chains them to the device's features and the video capabilities wherever the device reports the extension."
+    },
+    {
+      "vuid": "VUID-VkImageCreateInfo-pNext-06811",
+      "drivers": [
+        "radv",
+        "anv"
+      ],
+      "reason": "False report for an image whose full usage the driver lists: the spec's list for an image (VkImageCreateInfo supportedVideoFormat) is the video format query made with the image's full usage, and RADV and ANV return in imageUsageFlags the usage they are asked about, transfers and sampled included. The layer queries with the video usage bits only (CoreChecks::GetVideoFormatProperties masks the rest) and then requires the full usage in that answer. To be reported to Vulkan-ValidationLayers (draft written, not yet filed)."
     }
   ]
 }

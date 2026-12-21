@@ -4,10 +4,13 @@ if(POLICY CMP0148)
 endif()
 project(vulkan_video_codec LANGUAGES CXX C)
 
-# Set installation paths explicitly
-set(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT TRUE)
-if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
-    set(CMAKE_INSTALL_PREFIX "${CMAKE_BINARY_DIR}/install/${CMAKE_BUILD_TYPE}" CACHE PATH "Installation prefix" FORCE)
+# Set installation paths explicitly. A VA-API driver-only build (VKVA_DRIVER_ONLY, below) is what
+# distribution packages configure, and installs into the prefix it is given.
+if(NOT (BUILD_VAAPI_DRIVER AND VKVA_DRIVER_ONLY))
+    set(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT TRUE)
+    if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+        set(CMAKE_INSTALL_PREFIX "${CMAKE_BINARY_DIR}/install/${CMAKE_BUILD_TYPE}" CACHE PATH "Installation prefix" FORCE)
+    endif()
 endif()
 
 # Common includes and options
@@ -61,6 +64,34 @@ option(USE_CCACHE "Use ccache" OFF)
 option(BUILD_LOADER "Build loader" ON)
 option(BUILD_TESTS "Build tests" ON)
 option(BUILD_DEMOS "Build demos" ON)
+# vulkan_drv_video.so, the VA-API driver on Vulkan Video (Linux). Off by default while it grows.
+option(BUILD_VAAPI_DRIVER "Build the VA-API driver vulkan_drv_video" OFF)
+# VA-API code builds only with BUILD_VAAPI_DRIVER on Linux: vk_video_vaapi/, and any VA-API code in
+# the shared libraries, which sits under #if VA_API_SUPPORT. The definition is global and comes
+# before every target, so the shared libraries see it too; without the option nothing defines it.
+if(BUILD_VAAPI_DRIVER AND UNIX AND NOT APPLE AND NOT DEFINED DEQP_TARGET)
+    set(VAAPI_DRIVER_ENABLED ON)
+    add_compile_definitions(VA_API_SUPPORT=1)
+else()
+    set(VAAPI_DRIVER_ENABLED OFF)
+endif()
+if(VAAPI_DRIVER_ENABLED)
+    # A driver-only build, for distribution packages: vulkan_drv_video.so with the libraries it links,
+    # and the capture driver, tools and tests of vk_video_vaapi/. No demos, no sample tests, no encoder
+    # library (simdjson), no FFmpeg and no GLFW. With FETCHCONTENT_FULLY_DISCONNECTED it downloads
+    # nothing: the Vulkan headers come from FETCHCONTENT_SOURCE_DIR_VULKAN-HEADERS and glslang from the
+    # system. It installs into CMAKE_INSTALL_PREFIX, and fails at configure when the driver cannot build.
+    option(VKVA_DRIVER_ONLY "Build only the VA-API driver, its tools and its tests (for packaging)" OFF)
+    if(VKVA_DRIVER_ONLY)
+        # The libva headers first: too old or missing, the configure stops before any other check.
+        include(${CMAKE_CURRENT_SOURCE_DIR}/vk_video_vaapi/cmake/VkVaLibva.cmake)
+        set(BUILD_DEMOS OFF)
+        set(BUILD_TESTS OFF)
+        set(BUILD_ENCODER OFF)
+        set(BUILD_DECODER ON)
+        set(BUILD_VIDEO_PARSER ON)
+    endif()
+endif()
 # The encoder gpu tests skip (exit 77) only when a device probe that asks the
 # Vulkan loader, not the library, finds no device that encodes their codec
 # (vk_video_encoder/test/common/encode_device_probe.h). On a host that has the
@@ -97,6 +128,9 @@ set(VVS_FFMPEG AUTO CACHE STRING "Link FFmpeg for demuxing: AUTO, ON or OFF")
 set_property(CACHE VVS_FFMPEG PROPERTY STRINGS AUTO ON OFF)
 if(NOT VVS_FFMPEG MATCHES "^(AUTO|ON|OFF)$")
     message(FATAL_ERROR "VVS_FFMPEG is ${VVS_FFMPEG}; it takes AUTO, ON or OFF")
+endif()
+if(VAAPI_DRIVER_ENABLED AND VKVA_DRIVER_ONLY)
+    set(VVS_FFMPEG OFF)
 endif()
 
 ############ VULKAN_FFMPEG_LIB_PATH ######################################
@@ -322,7 +356,17 @@ target_include_directories(
     ${VULKAN_VIDEO_APIS_INCLUDE}
     )
 
+# The presenter of the demos and test applications that open a window (GLFW).
+if((BUILD_DEMOS OR BUILD_TESTS) AND NOT DEFINED DEQP_TARGET)
+    add_subdirectory(common/libs/VkPresent)
+endif()
+
 # Build components based on options
+
+# vkvideo-dpb, the DPB library: the encoder's planners and the decoder's slot mapper.
+add_subdirectory(common/libs/VkVideoDpb)
+# vkvideo-packet: the decode packet's trace, record and replay.
+add_subdirectory(vk_video_decoder/libs/VkVideoPacket)
 
 ############ VULKAN_VIDEO_PARSER_LIB ######################################
 if(BUILD_VIDEO_PARSER)
@@ -432,6 +476,11 @@ endif()
     if(BUILD_TESTS AND NOT DEFINED DEQP_TARGET)
         add_subdirectory(vk_video_decoder/test/vulkan-video-simple-dec)
         add_subdirectory(vk_video_decoder/test/vulkan-video-dec)
+        add_subdirectory(vk_video_decoder/test/session-memory)
+        add_subdirectory(vk_video_decoder/test/decoder-interface)
+        # How the decoder produces its linear output, device-free: the filter where the decode
+        # family has no transfer, the copy where it has.
+        add_subdirectory(vk_video_decoder/test/linear-output-path)
         # The video session parameters objects a decode keeps alive, counted by
         # a test layer over streams that send their parameter sets again with
         # every key frame.
@@ -594,8 +643,6 @@ if(BUILD_ENCODER)
             message(STATUS "Vulkan Video Encoder Lib: ${VULKAN_VIDEO_ENCODER_LIB_WITH_PATH}" )
         endif()
     endif()
-    # vkvideo-dpb, the encoder's DPB library.
-    add_subdirectory(common/libs/VkVideoDpb)
     if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/vk_video_encoder/libs")
         add_subdirectory(vk_video_encoder/libs)
     else()
@@ -820,3 +867,8 @@ if(BUILD_TESTS AND NOT DEFINED DEQP_TARGET)
     endif()
 endif()
 ############ VK_FILTER_TEST ######################################
+
+############ VULKAN_DRV_VIDEO - the VA-API driver ######################################
+if(VAAPI_DRIVER_ENABLED)
+    add_subdirectory(vk_video_vaapi)
+endif()

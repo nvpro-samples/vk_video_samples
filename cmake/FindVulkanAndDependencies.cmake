@@ -2,6 +2,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/VvsFetchReport.cmake)
 
 # The Vulkan headers, at a release: a fetch of a branch would build two checkouts of one commit of
 # this tree against different headers.
+vvs_require_fetch_source(vulkan-headers "configure with network access")
 FetchContent_Declare(
     vulkan-headers
     GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git

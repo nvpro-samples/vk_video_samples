@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" width="960" height="420" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1f2328" role="img" aria-label="Two decode contexts A and B on a device with two decode queues. With balancing off both use queue 0 and queue 1 is idle. With balancing on each context alternates between the queues, each picture waiting for the previous picture of its context.">
+  <defs>
+    <marker id="lb-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1a56c4"/>
+    </marker>
+    <marker id="lb-axis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect width="960" height="420" fill="#ffffff"/>
+
+  <!-- left panel: off -->
+  <rect x="20" y="16" width="450" height="236" rx="8" fill="#f6f8fa" stroke="#8c959f"/>
+  <text x="34" y="38" font-weight="700" font-size="12.5">Balancing off   (VULKAN_VA_HW_LOAD_BALANCING=0)</text>
+  <text x="34" y="98" font-weight="700">queue 0</text>
+  <text x="34" y="168" font-weight="700">queue 1</text>
+  <line x1="100" y1="110" x2="450" y2="110" stroke="#d0d7de"/>
+  <line x1="100" y1="180" x2="450" y2="180" stroke="#d0d7de"/>
+  <g font-size="11" text-anchor="middle">
+    <rect x="100" y="80" width="36" height="28" rx="3" fill="#ddeafe" stroke="#1a56c4"/><text x="118" y="98">A1</text>
+    <rect x="140" y="80" width="36" height="28" rx="3" fill="#dcf3e3" stroke="#2b7a3d"/><text x="158" y="98">B1</text>
+    <rect x="180" y="80" width="36" height="28" rx="3" fill="#ddeafe" stroke="#1a56c4"/><text x="198" y="98">A2</text>
+    <rect x="220" y="80" width="36" height="28" rx="3" fill="#dcf3e3" stroke="#2b7a3d"/><text x="238" y="98">B2</text>
+    <rect x="260" y="80" width="36" height="28" rx="3" fill="#ddeafe" stroke="#1a56c4"/><text x="278" y="98">A3</text>
+    <rect x="300" y="80" width="36" height="28" rx="3" fill="#dcf3e3" stroke="#2b7a3d"/><text x="318" y="98">B3</text>
+    <rect x="340" y="80" width="36" height="28" rx="3" fill="#ddeafe" stroke="#1a56c4"/><text x="358" y="98">A4</text>
+    <rect x="380" y="80" width="36" height="28" rx="3" fill="#dcf3e3" stroke="#2b7a3d"/><text x="398" y="98">B4</text>
+  </g>
+  <text x="110" y="168" fill="#57606a">idle</text>
+  <line x1="100" y1="214" x2="440" y2="214" stroke="#57606a" marker-end="url(#lb-axis)"/>
+  <text x="100" y="236" fill="#57606a">time: 8 pictures one after another on one engine</text>
+
+  <!-- right panel: on -->
+  <rect x="490" y="16" width="450" height="236" rx="8" fill="#f6f8fa" stroke="#8c959f"/>
+  <text x="504" y="38" font-weight="700" font-size="12.5">Balancing on   (the default)</text>
+  <text x="504" y="98" font-weight="700">queue 0</text>
+  <text x="504" y="168" font-weight="700">queue 1</text>
+  <line x1="570" y1="110" x2="920" y2="110" stroke="#d0d7de"/>
+  <line x1="570" y1="180" x2="920" y2="180" stroke="#d0d7de"/>
+  <g font-size="11" text-anchor="middle">
+    <rect x="570" y="80" width="36" height="28" rx="3" fill="#ddeafe" stroke="#1a56c4"/><text x="588" y="98">A1</text>
+    <rect x="610" y="80" width="36" height="28" rx="3" fill="#dcf3e3" stroke="#2b7a3d"/><text x="628" y="98">B1</text>
+    <rect x="650" y="80" width="36" height="28" rx="3" fill="#ddeafe" stroke="#1a56c4"/><text x="668" y="98">A3</text>
+    <rect x="690" y="80" width="36" height="28" rx="3" fill="#dcf3e3" stroke="#2b7a3d"/><text x="708" y="98">B3</text>
+    <rect x="610" y="150" width="36" height="28" rx="3" fill="#ddeafe" stroke="#1a56c4"/><text x="628" y="168">A2</text>
+    <rect x="650" y="150" width="36" height="28" rx="3" fill="#dcf3e3" stroke="#2b7a3d"/><text x="668" y="168">B2</text>
+    <rect x="690" y="150" width="36" height="28" rx="3" fill="#ddeafe" stroke="#1a56c4"/><text x="708" y="168">A4</text>
+    <rect x="730" y="150" width="36" height="28" rx="3" fill="#dcf3e3" stroke="#2b7a3d"/><text x="748" y="168">B4</text>
+  </g>
+  <!-- context A's chain: A1 -> A2 -> A3 -> A4 -->
+  <line x1="606" y1="108" x2="612" y2="148" stroke="#1a56c4" stroke-width="1.2" stroke-dasharray="3 2" marker-end="url(#lb-arrow)"/>
+  <line x1="646" y1="150" x2="652" y2="110" stroke="#1a56c4" stroke-width="1.2" stroke-dasharray="3 2" marker-end="url(#lb-arrow)"/>
+  <line x1="686" y1="108" x2="692" y2="148" stroke="#1a56c4" stroke-width="1.2" stroke-dasharray="3 2" marker-end="url(#lb-arrow)"/>
+  <text x="780" y="66" fill="#1a56c4" font-size="11">dashed: A waits for</text>
+  <text x="780" y="82" fill="#1a56c4" font-size="11">its previous picture</text>
+  <text x="780" y="98" fill="#1a56c4" font-size="11">(timeline semaphore)</text>
+  <line x1="570" y1="214" x2="910" y2="214" stroke="#57606a" marker-end="url(#lb-axis)"/>
+  <text x="570" y="236" fill="#57606a">time: both engines busy; each context in order</text>
+
+  <!-- legend and notes -->
+  <rect x="20" y="268" width="14" height="14" rx="2" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="40" y="280">A: decode context of process 1</text>
+  <rect x="260" y="268" width="14" height="14" rx="2" fill="#dcf3e3" stroke="#2b7a3d"/>
+  <text x="280" y="280">B: decode context of process 2</text>
+  <text x="20" y="310">Each decode context sends its pictures round robin over every queue of the decode family, starting at queue 0.</text>
+  <text x="20" y="328">Each picture waits on the GPU for the previous picture of its context, so a context's pictures complete in submission order.</text>
+  <text x="20" y="346">On NVIDIA GPUs each decode queue is one decode engine, and a queue index names the same engine in every process.</text>
+  <text x="20" y="364">One stream gains nothing: its pictures still run one after another. Concurrent streams share every engine.</text>
+  <text x="20" y="382">A device with one decode queue uses it either way.</text>
+</svg>

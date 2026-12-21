@@ -12,17 +12,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# vkvideo-dpb, the encoder's DPB library: C99, no Vulkan calls, no Vulkan objects. It is linked
-# statically into the encoder library with hidden symbols, so the installed library set and the
-# exported symbols do not change.
+# vkvideo-dpb, the DPB library: the encoder's planners and the slot mapper. C99, no Vulkan
+# calls, no Vulkan objects. It is linked statically into the encoder and decoder libraries with hidden
+# symbols, so the installed library set and the exported symbols do not change.
 add_library(vkvideo-dpb STATIC
     src/vvs_dpb.c
     src/vvs_dpb_h264.c
     src/vvs_dpb_h265.c
     src/vvs_dpb_av1.c
+    src/vvs_dpb_map.c
     src/vvs_dpb_internal.h
     include/vkvideo_dpb/vvs_dpb.h
     include/vkvideo_dpb/vvs_dpb.hpp
+    include/vkvideo_dpb/vvs_dpb_map.h
 )
 target_include_directories(vkvideo-dpb PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include ${VULKAN_HEADERS_INCLUDE_DIR})
 set_target_properties(vkvideo-dpb PROPERTIES
@@ -49,4 +51,19 @@ if(BUILD_TESTS)
     add_test(NAME VkVideoDpbLibrary COMMAND vkvideo-dpb-test)
     # LABELS: this is the CI gating set. See the top-level CMakeLists.txt note.
     set_tests_properties(VkVideoDpbLibrary PROPERTIES LABELS "device-free")
+
+    # Device-free: the slot mapper's invariants, decode and encode, and its cases.
+    add_executable(vkvideo-dpb-map-test tests/vvs_dpb_map_test.c)
+    target_link_libraries(vkvideo-dpb-map-test PRIVATE vkvideo-dpb)
+    set_target_properties(vkvideo-dpb-map-test PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    install(TARGETS vkvideo-dpb-map-test RUNTIME DESTINATION bin)
+    add_test(NAME VkVideoDpbMap COMMAND vkvideo-dpb-map-test)
+    set_tests_properties(VkVideoDpbMap PROPERTIES LABELS "device-free")
+
+    # The slot mapper over a recorded H.264 or H.265 reference state; tests/vvs_dpb_map_compare.py
+    # compares its slots with the slot trace of the parser's path for the same stream.
+    add_executable(vkvideo-dpb-map-replay tests/vvs_dpb_map_replay.c)
+    target_link_libraries(vkvideo-dpb-map-replay PRIVATE vkvideo-dpb)
+    set_target_properties(vkvideo-dpb-map-replay PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    install(TARGETS vkvideo-dpb-map-replay RUNTIME DESTINATION bin)
 endif()
