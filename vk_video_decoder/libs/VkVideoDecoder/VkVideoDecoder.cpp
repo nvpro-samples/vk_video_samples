@@ -188,6 +188,17 @@ int32_t VkVideoDecoder::StartVideoSequence(VkParserDetectedVideoFormat* pVideoFo
         LOG_S_INFO << "\tcodec " << VkVideoCoreProfile::CodecToName(videoCodec) << std::endl;
     }
 
+    // H.265 Annex A.3.6 defines High Throughput as profile ID 5,
+    // and Annex A.3.8 defines High Throughput SCC as profile ID 11.
+    // But neither has a Vulkan StdVideo profile.
+    if (videoCodec == VK_VIDEO_CODEC_OPERATION_DECODE_H265_BIT_KHR &&
+        (pVideoFormat->codecProfile == 5 || pVideoFormat->codecProfile == 11)) {
+        LOG_S_INFO << "HEVC profile ID " << pVideoFormat->codecProfile
+                   << " has no Vulkan StdVideo profile." << std::endl;
+        m_videoSequenceResult = VK_ERROR_VIDEO_PROFILE_CODEC_NOT_SUPPORTED_KHR;
+        return -1;
+    }
+
     // A bit depth Vulkan Video has no flag for (a 9-bit chroma plane) has no profile to ask about.
     if ((pVideoFormat->lumaBitDepth == VK_VIDEO_COMPONENT_BIT_DEPTH_INVALID_KHR) ||
         (pVideoFormat->chromaBitDepth == VK_VIDEO_COMPONENT_BIT_DEPTH_INVALID_KHR)) {
@@ -279,7 +290,9 @@ int32_t VkVideoDecoder::StartVideoSequence(VkParserDetectedVideoFormat* pVideoFo
             }
         }
     }
-    if (result != VK_SUCCESS && videoCodec == VK_VIDEO_CODEC_OPERATION_DECODE_H265_BIT_KHR) {
+    // Keep an SCC profile rejection so the decoder can report it as unsupported.
+    if (result != VK_SUCCESS && videoCodec == VK_VIDEO_CODEC_OPERATION_DECODE_H265_BIT_KHR &&
+        pVideoFormat->codecProfile != STD_VIDEO_H265_PROFILE_IDC_SCC_EXTENSIONS) {
         // The reported H.265 profile may be invalid (e.g., FFmpeg reports profile=0
         // for some streams, which maps to an invalid StdVideoH265ProfileIdc).
         // Try Main and Main10 which cover the vast majority of H.265 content.
