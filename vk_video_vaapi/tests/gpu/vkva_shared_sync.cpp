@@ -16,11 +16,11 @@
 
 /*
  * vkva-shared-sync <render node | auto>: the shared-surface sync attribute (va_vulkan.h) through libva, as a
- * client sees it. Every decode profile the driver offers must report END_PICTURE and CLIENT, may report
+ * client sees it. Each shared decode profile must report END_PICTURE and CLIENT, may report
  * DMABUF_FENCE, must take each reported mode in vaCreateConfig and name it in vaQueryConfigAttributes, must
  * not report the attribute for a configuration made without it, and must refuse two modes at once. Prints each profile's modes.
- * Exit 0 passes, 1 fails, 77 skips (no node where the driver initializes). Run with LIBVA_DRIVER_NAME=vulkan and LIBVA_DRIVERS_PATH
- * set.
+ * Private profiles must reject explicit modes. Exit 0 passes, 1 fails, 77 skips (no driver or no shared
+ * decode profiles). Run with LIBVA_DRIVER_NAME=vulkan and LIBVA_DRIVERS_PATH set.
  */
 
 #if VA_API_SUPPORT
@@ -98,11 +98,12 @@ int main(int argc, char** argv) {
     int profileCount = 0;
     Check(vaQueryConfigProfiles(display, profiles.data(), &profileCount) == VA_STATUS_SUCCESS, "vaQueryConfigProfiles");
     profiles.resize(static_cast<size_t>(profileCount));
-    int decodeProfiles = 0;
+    int decodeProfiles = 0, sharedProfiles = 0;
     for (VAProfile profile : profiles) {
         std::vector<VAEntrypoint> entrypoints(static_cast<size_t>(vaMaxNumEntrypoints(display)));
         int entrypointCount = 0;
         if (vaQueryConfigEntrypoints(display, profile, entrypoints.data(), &entrypointCount) != VA_STATUS_SUCCESS) {
+            Check(false, std::string(vaProfileStr(profile)) + ": vaQueryConfigEntrypoints");
             continue;
         }
         entrypoints.resize(static_cast<size_t>(entrypointCount));
@@ -118,19 +119,31 @@ int main(int argc, char** argv) {
         VAConfigAttrib query = SyncAttribute(0);
         Check(vaGetConfigAttributes(display, profile, VAEntrypointVLD, &query, 1) == VA_STATUS_SUCCESS,
               name + ": vaGetConfigAttributes");
-        const uint32_t modes = query.value;
-        printf("%-28s modes 0x%x%s%s%s\n", name.c_str(), modes,
-               (modes & VKVA_SHARED_SURFACE_SYNC_END_PICTURE) ? " end-picture" : "",
-               (modes & VKVA_SHARED_SURFACE_SYNC_CLIENT) ? " client" : "",
-               (modes & VKVA_SHARED_SURFACE_SYNC_DMABUF_FENCE) ? " dmabuf-fence" : "");
-        Check((modes != VA_ATTRIB_NOT_SUPPORTED) && (modes & VKVA_SHARED_SURFACE_SYNC_END_PICTURE) &&
-                  (modes & VKVA_SHARED_SURFACE_SYNC_CLIENT),
-              name + ": END_PICTURE and CLIENT are reported");
-        if (modes == VA_ATTRIB_NOT_SUPPORTED) {
-            continue;
+        const uint32_t modes = (query.value == VA_ATTRIB_NOT_SUPPORTED) ? 0 : query.value;
+        if (query.value == VA_ATTRIB_NOT_SUPPORTED) {
+            printf("%-28s no shared decode completion\n", name.c_str());
+        } else {
+            sharedProfiles++;
+            printf("%-28s modes 0x%x%s%s%s\n", name.c_str(), modes,
+                   (modes & VKVA_SHARED_SURFACE_SYNC_END_PICTURE) ? " end-picture" : "",
+                   (modes & VKVA_SHARED_SURFACE_SYNC_CLIENT) ? " client" : "",
+                   (modes & VKVA_SHARED_SURFACE_SYNC_DMABUF_FENCE) ? " dmabuf-fence" : "");
+            Check((modes & VKVA_SHARED_SURFACE_SYNC_END_PICTURE) && (modes & VKVA_SHARED_SURFACE_SYNC_CLIENT),
+                  name + ": END_PICTURE and CLIENT are reported");
         }
+        const auto reject = [&](uint32_t mode) {
+            VAConfigAttrib attribute = SyncAttribute(mode);
+            VAConfigID refused = VA_INVALID_ID;
+            Check(vaCreateConfig(display, profile, VAEntrypointVLD, &attribute, 1, &refused) == VA_STATUS_ERROR_INVALID_VALUE,
+                  name + ": vaCreateConfig refuses mode " + std::to_string(mode));
+            if (refused != VA_INVALID_ID) {
+                vaDestroyConfig(display, refused);
+            }
+        };
+        reject(VKVA_SHARED_SURFACE_SYNC_END_PICTURE | VKVA_SHARED_SURFACE_SYNC_CLIENT);
         for (uint32_t mode = 1; mode <= VKVA_SHARED_SURFACE_SYNC_DMABUF_FENCE; mode <<= 1) {
             if (!(modes & mode)) {
+                reject(mode);
                 continue;
             }
             VAConfigAttrib chosen = SyncAttribute(mode);
@@ -177,13 +190,6 @@ int main(int argc, char** argv) {
             }
             vaDestroyConfig(display, plain);
         }
-        VAConfigAttrib two = SyncAttribute(VKVA_SHARED_SURFACE_SYNC_END_PICTURE | VKVA_SHARED_SURFACE_SYNC_CLIENT);
-        VAConfigID refused = VA_INVALID_ID;
-        Check(vaCreateConfig(display, profile, VAEntrypointVLD, &two, 1, &refused) == VA_STATUS_ERROR_INVALID_VALUE,
-              name + ": two modes at once are refused");
-        if (refused != VA_INVALID_ID) {
-            vaDestroyConfig(display, refused);
-        }
     }
     Check(decodeProfiles > 0, "the driver offers decode profiles");
     vaTerminate(display);
@@ -192,7 +198,11 @@ int main(int argc, char** argv) {
         fprintf(stderr, "vkva-shared-sync: %d failures\n", g_failures);
         return 1;
     }
-    printf("vkva-shared-sync: passed, %d decode profiles\n", decodeProfiles);
+    if (sharedProfiles == 0) {
+        printf("SKIP: %d private decode profiles, all rejected explicit sync modes\n", decodeProfiles);
+        return 77;
+    }
+    printf("vkva-shared-sync: passed, %d decode profiles (%d shared)\n", decodeProfiles, sharedProfiles);
     return 0;
 }
 

@@ -73,7 +73,8 @@ struct VkVaSurfaceImageKey {
     uint32_t format = 0;  // VkFormat
     uint32_t extentWidth = 0;
     uint32_t extentHeight = 0;
-    uint32_t usage = 0;  // VkImageUsageFlags
+    uint32_t usage = 0;              // VkImageUsageFlags
+    uint32_t exportHandleTypes = 0;  // private and DRM_FORMAT_MOD_LINEAR both have modifier zero
     uint64_t drmFormatModifier = 0;
     uint32_t familyCount = 0;
     uint32_t families[2] = {};  // the queue families the image is shared by

@@ -185,15 +185,14 @@ VAStatus VkVaDevice::Init(dev_t node, std::string* error) {
         // Profile-independent surfaces, and the parameter sets of each picture inline.
         VK_KHR_VIDEO_MAINTENANCE_1_EXTENSION_NAME,
         VK_KHR_VIDEO_MAINTENANCE_2_EXTENSION_NAME,
-        // Surfaces exported and imported as dma-bufs with a DRM format modifier. Without the first
-        // two the validation layer gives such an image no format features.
-        VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME,
-        VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
-        VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
-        VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
         nullptr,
     };
     static const char* const optionalDeviceExtensions[] = {
+        // Private VA images do not use external memory or sync files.
+        VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
+        VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
+        VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME,
+        VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
         VK_KHR_VIDEO_DECODE_H264_EXTENSION_NAME,
         VK_KHR_VIDEO_DECODE_H265_EXTENSION_NAME,
         VK_KHR_VIDEO_DECODE_AV1_EXTENSION_NAME,
@@ -321,23 +320,30 @@ VAStatus VkVaDevice::Init(dev_t node, std::string* error) {
         return VA_STATUS_ERROR_UNKNOWN;
     }
 
-    ChooseSurfaceModifiers();
+    ProbeSurfaces();
     Probe();
     caps = VkVaTranslateCapabilities(probe, HasTranslator);
 #if VKVA_SHARED_SURFACE_SYNC
-    // How a decode into a shared surface completes (va_vulkan.h): every decode entry has the two modes the
-    // driver keeps itself, and the dma-buf fence where the device exports sync files from binary
-    // semaphores and the kernel adds them to dma-bufs.
-    VkPhysicalDeviceExternalSemaphoreInfo semaphoreInfo = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO, nullptr,
-                                                           VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
-    VkExternalSemaphoreProperties semaphoreProperties = {VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES};
-    vkDevCtx.GetPhysicalDeviceExternalSemaphoreProperties(physicalDevice, &semaphoreInfo, &semaphoreProperties);
-    dmabufFence = ((semaphoreProperties.externalSemaphoreFeatures & VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT) != 0) &&
-                  KernelImportsSyncFiles();
+    // Only shareable decode configurations need a completion contract. A sync-file
+    // fence additionally needs a semaphore FD and kernel support on the receiving end.
+    const bool sharedImages =
+        std::any_of(m_surfaces.begin(), m_surfaces.end(), [](const auto& pair) { return pair.second.Shared(); });
+    if (sharedImages && vkDevCtx.FindRequiredDeviceExtension(VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME)) {
+        VkPhysicalDeviceExternalSemaphoreInfo info = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO, nullptr,
+                                                      VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
+        VkExternalSemaphoreProperties properties = {VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES};
+        vkDevCtx.GetPhysicalDeviceExternalSemaphoreProperties(physicalDevice, &info, &properties);
+        dmabufFence = ((properties.externalSemaphoreFeatures & VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT) != 0) &&
+                      KernelImportsSyncFiles();
+    }
     const uint32_t sharedSurfaceSync = VKVA_SHARED_SURFACE_SYNC_END_PICTURE | VKVA_SHARED_SURFACE_SYNC_CLIENT |
                                        (dmabufFence ? VKVA_SHARED_SURFACE_SYNC_DMABUF_FENCE : 0);
     for (VkVaProfileCaps& entry : caps.configs) {
-        if (entry.entrypoint == VAEntrypointVLD) {
+        const bool shared = std::any_of(probe.decode.begin(), probe.decode.end(), [&](const VkVaDecodeProbe& decode) {
+            return (decode.candidate.profile == entry.profile) && (decode.candidate.rtFormat & entry.rtFormats) &&
+                   Surfaces(decode.candidate.format).Shared();
+        });
+        if (shared && (entry.entrypoint == VAEntrypointVLD)) {
             entry.attributes.emplace_back(static_cast<VAConfigAttribType>(VKVA_CONFIG_ATTRIB_SHARED_SURFACE_SYNC),
                                           sharedSurfaceSync);
         }
@@ -346,8 +352,16 @@ VAStatus VkVaDevice::Init(dev_t node, std::string* error) {
     // The encode configurations: those whose Vulkan profiles the device encodes, when its surfaces can
     // be encode inputs.
     if (probe.surfacesEncodeInput) {
-        encodeProbes = VkVaProbeEncode(vkDevCtx, m_codecOperations & VulkanDeviceContext::VIDEO_CODEC_OPERATIONS_ENCODE);
+        encodeProbes = VkVaProbeEncode(vkDevCtx, m_codecOperations & VulkanDeviceContext::VIDEO_CODEC_OPERATIONS_ENCODE,
+                                       [this](const VkVideoFormatPropertiesKHR& input) {
+                                           const auto surface = Surfaces(input.format);
+                                           return surface.encodeInput && surface.AcceptsTiling(input.imageTiling);
+                                       });
         for (const auto& [profile, entrypoint] : VkVaEncodeConfigurations()) {
+            if (!Surfaces(VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16).modifier &&
+                !VkVaSupportsPrivateEncode(probe, profile)) {
+                continue;
+            }
             VkVaProfileCaps encode;
             if (VkVaEncodeProfileCaps(profile, entrypoint, encodeProbes, &encode)) {
                 caps.configs.push_back(encode);
@@ -509,53 +523,81 @@ VkImageUsageFlags VkVaDevice::SurfaceUsage(VkFormat format) const {
     return decodeDevice->GetSurfaceUsage(format, nullptr) | kConsumerUsage;
 }
 
-void VkVaDevice::ChooseSurfaceModifiers() {
+void VkVaDevice::ProbeSurfaces() {
     const VkPhysicalDevice physicalDevice = vkDevCtx.getPhysicalDevice();
+    const bool dmaBuf = vkDevCtx.FindRequiredDeviceExtension(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) &&
+                        vkDevCtx.FindRequiredDeviceExtension(VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME);
+    const bool modifiers = dmaBuf && vkDevCtx.FindRequiredDeviceExtension(VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME);
+    if (dmaBuf) {
+        // The legacy PRIME path reads a buffer and copies into a VA-owned image. It
+        // can work even when no video image supports an external modifier.
+        VkPhysicalDeviceExternalBufferInfo info = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO};
+        info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        info.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+        VkExternalBufferProperties properties = {VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES};
+        vkDevCtx.GetPhysicalDeviceExternalBufferProperties(physicalDevice, &info, &properties);
+        const auto features = properties.externalMemoryProperties.externalMemoryFeatures;
+        // ImportLinearSource binds a regular, non-dedicated transfer buffer.
+        m_linearImport = (features & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT) != 0 &&
+                         (features & VK_EXTERNAL_MEMORY_FEATURE_DEDICATED_ONLY_BIT) == 0;
+    }
+
     VkPhysicalDeviceProperties properties = {};
     vkDevCtx.GetPhysicalDeviceProperties(physicalDevice, &properties);
-    const VkFormat formats[] = {VK_FORMAT_G8_B8R8_2PLANE_420_UNORM, VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16,
-                                VK_FORMAT_G12X4_B12X4R12X4_2PLANE_420_UNORM_3PACK16};
-    bool encodeInput = (vkDevCtx.GetVideoEncodeQueueFamilyIdx() >= 0);
-    for (VkFormat format : formats) {
-        // The modifier's tiling takes decode output, and DPB use when the surfaces have DPB usage.
+    for (VkFormat format : {VK_FORMAT_G8_B8R8_2PLANE_420_UNORM, VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16,
+                            VK_FORMAT_G12X4_B12X4R12X4_2PLANE_420_UNORM_3PACK16}) {
+        VkVaSurfaceCaps& surface = m_surfaces[format];
         const VkImageUsageFlags usage = SurfaceUsage(format);
-        const VkFormatFeatureFlags2 decodeFeatures =
-            VK_FORMAT_FEATURE_2_VIDEO_DECODE_OUTPUT_BIT_KHR |
-            (((usage & VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR) != 0) ? VK_FORMAT_FEATURE_2_VIDEO_DECODE_DPB_BIT_KHR : 0);
-        VkDrmFormatModifierPropertiesList2EXT list = {VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_2_EXT};
-        VkFormatProperties2 formatProperties = {VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, &list};
-        vkDevCtx.GetPhysicalDeviceFormatProperties2(physicalDevice, format, &formatProperties);
-        std::vector<VkDrmFormatModifierProperties2EXT> modifiers(list.drmFormatModifierCount);
-        list.pDrmFormatModifierProperties = modifiers.data();
-        vkDevCtx.GetPhysicalDeviceFormatProperties2(physicalDevice, format, &formatProperties);
-        modifiers.resize(list.drmFormatModifierCount);
-
-        // A modifier a decode can write, and keep as a reference where the surfaces are DPB slots, in a
-        // profile-independent image that exports as a dma-buf; the NVIDIA two-GOB layout first on NVIDIA.
-        uint64_t chosen = 0;
-        for (int pass = 0; (pass < 2) && (chosen == 0); pass++) {
-            for (const VkDrmFormatModifierProperties2EXT& modifier : modifiers) {
-                const bool preferred =
-                    (properties.vendorID == kNvidiaVendorId) && (modifier.drmFormatModifier == kNvidiaTwoGobModifier);
-                if (((pass == 0) && !preferred) ||
-                    ((modifier.drmFormatModifierTilingFeatures & decodeFeatures) != decodeFeatures) ||
-                    !ModifierSupports(format, modifier.drmFormatModifier, usage, false, false)) {
+        if (modifiers) {
+            const VkFormatFeatureFlags2 required =
+                VK_FORMAT_FEATURE_2_VIDEO_DECODE_OUTPUT_BIT_KHR |
+                ((usage & VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR) ? VK_FORMAT_FEATURE_2_VIDEO_DECODE_DPB_BIT_KHR : 0);
+            VkDrmFormatModifierPropertiesList2EXT list = {VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_2_EXT};
+            VkFormatProperties2 formatProperties = {VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, &list};
+            vkDevCtx.GetPhysicalDeviceFormatProperties2(physicalDevice, format, &formatProperties);
+            std::vector<VkDrmFormatModifierProperties2EXT> rows(list.drmFormatModifierCount);
+            if (!rows.empty()) {
+                list.pDrmFormatModifierProperties = rows.data();
+                vkDevCtx.GetPhysicalDeviceFormatProperties2(physicalDevice, format, &formatProperties);
+                rows.resize(list.drmFormatModifierCount);
+            }
+            for (const auto& row : rows) {
+                if ((row.drmFormatModifierTilingFeatures & required) != required) {
                     continue;
                 }
-                chosen = modifier.drmFormatModifier;
-                break;
+                const uint64_t mod = row.drmFormatModifier;
+                const bool preferred = properties.vendorID == kNvidiaVendorId && mod == kNvidiaTwoGobModifier;
+                // ExportSurface describes exactly two memory planes to libva.
+                if (row.drmFormatModifierPlaneCount == 2 && (!surface.modifier || preferred) &&
+                    ModifierSupports(format, mod, usage, false, false)) {
+                    surface.modifier = mod;
+                }
+                surface.importable = surface.importable || ModifierSupports(format, mod, usage, false, true);
             }
         }
-        // The surfaces are encode inputs when the chosen modifier also takes encode usage, with the
-        // image concurrent over the decode and encode families as the surfaces are made then.
-        if (chosen != 0) {
-            m_surfaceModifiers[format] = chosen;
-            encodeInput =
-                encodeInput && ModifierSupports(format, chosen, usage | VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR, true, false);
+
+        // Match the profile-independent allocation in VkVideoDecodeDevice, including
+        // the combined usage of the formats that an encode can read.
+        const auto optimal = [&](VkImageUsageFlags flags) {
+            VkPhysicalDeviceImageFormatInfo2 info = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2};
+            info.format = format;
+            info.type = VK_IMAGE_TYPE_2D;
+            info.tiling = VK_IMAGE_TILING_OPTIMAL;
+            info.flags = VK_IMAGE_CREATE_VIDEO_PROFILE_INDEPENDENT_BIT_KHR;
+            info.usage = flags;
+            VkImageFormatProperties2 result = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2};
+            return vkDevCtx.GetPhysicalDeviceImageFormatProperties2(physicalDevice, &info, &result) == VK_SUCCESS;
+        };
+        surface.usable = surface.modifier || optimal(usage);
+        if (surface.usable && m_encodeQueue && format != VK_FORMAT_G12X4_B12X4R12X4_2PLANE_420_UNORM_3PACK16) {
+            const VkImageUsageFlags encodeUsage = usage | VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR;
+            surface.encodeInput =
+                surface.modifier ? ModifierSupports(format, *surface.modifier, encodeUsage, true, false) : optimal(encodeUsage);
+            probe.surfacesEncodeInput |= surface.encodeInput;
         }
     }
-    probe.surfaceModifier = SurfaceModifier(VK_FORMAT_G8_B8R8_2PLANE_420_UNORM);
-    probe.surfacesEncodeInput = encodeInput && (probe.surfaceModifier != 0);
+    // The legacy probe file records one example modifier and whether any input supports encode.
+    probe.surfaceModifier = Surfaces(VK_FORMAT_G8_B8R8_2PLANE_420_UNORM).modifier.value_or(0);
 }
 
 void VkVaDevice::Probe() {
@@ -569,22 +611,11 @@ void VkVaDevice::Probe() {
     probe.vendorId = properties.properties.vendorID;
     probe.deviceId = properties.properties.deviceID;
 
-    auto extensionOf = [](VkVideoCodecOperationFlagBitsKHR codec) -> const char* {
-        switch (codec) {
-            case VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR:
-                return VK_KHR_VIDEO_DECODE_H264_EXTENSION_NAME;
-            case VK_VIDEO_CODEC_OPERATION_DECODE_H265_BIT_KHR:
-                return VK_KHR_VIDEO_DECODE_H265_EXTENSION_NAME;
-            case VK_VIDEO_CODEC_OPERATION_DECODE_AV1_BIT_KHR:
-                return VK_KHR_VIDEO_DECODE_AV1_EXTENSION_NAME;
-            default:
-                return VK_KHR_VIDEO_DECODE_VP9_EXTENSION_NAME;
-        }
-    };
     for (const VkVaDecodeCandidate& candidate : VkVaDecodeCandidates()) {
         VkVaDecodeProbe decode;
         decode.candidate = candidate;
-        if (vkDevCtx.FindRequiredDeviceExtension(extensionOf(candidate.codec)) == nullptr) {
+        const auto surface = Surfaces(candidate.format);
+        if (!surface.usable || !(m_codecOperations & candidate.codec)) {
             decode.result = VK_ERROR_VIDEO_PROFILE_CODEC_NOT_SUPPORTED_KHR;
             probe.decode.push_back(decode);
             continue;
@@ -644,9 +675,12 @@ void VkVaDevice::Probe() {
                     return false;
                 }
                 std::vector<VkVideoFormatPropertiesKHR> formats(count, {VK_STRUCTURE_TYPE_VIDEO_FORMAT_PROPERTIES_KHR});
-                vkDevCtx.GetPhysicalDeviceVideoFormatPropertiesKHR(physicalDevice, &formatInfo, &count, formats.data());
+                if (vkDevCtx.GetPhysicalDeviceVideoFormatPropertiesKHR(physicalDevice, &formatInfo, &count, formats.data()) !=
+                    VK_SUCCESS) {
+                    return false;
+                }
                 for (uint32_t i = 0; i < count; i++) {
-                    if (formats[i].format == candidate.format) {
+                    if ((formats[i].format == candidate.format) && surface.AcceptsTiling(formats[i].imageTiling)) {
                         return true;
                     }
                 }

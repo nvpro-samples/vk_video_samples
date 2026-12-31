@@ -71,11 +71,11 @@ class VkVaDevice {
     // give the first call's status and *error. Every surface and context needs it first.
     VAStatus CreateDevice(std::string* error);
 
-    // The DRM format modifier surfaces of a format are exported with; 0 for none.
-    uint64_t SurfaceModifier(VkFormat format) const {
-        const auto found = m_surfaceModifiers.find(format);
-        return (found != m_surfaceModifiers.end()) ? found->second : 0;
+    VkVaSurfaceCaps Surfaces(VkFormat format) const {
+        const auto it = m_surfaces.find(format);
+        return it == m_surfaces.end() ? VkVaSurfaceCaps{} : it->second;
     }
+    bool LinearImport() const { return m_linearImport; }
 
     // The usage the backend gives every surface beyond the decode device's: sampling by the application's
     // consumers. An encode input adds VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR.
@@ -158,9 +158,10 @@ class VkVaDevice {
     VAStatus Init(dev_t node, std::string* error);
     VkPhysicalDevice SelectPhysicalDevice(dev_t node, std::string* error);
     void Probe();
-    void ChooseSurfaceModifiers();
+    void ProbeSurfaces();
 
-    std::unordered_map<VkFormat, uint64_t> m_surfaceModifiers;
+    std::unordered_map<VkFormat, VkVaSurfaceCaps> m_surfaces;
+    bool m_linearImport = false;
     VAStatus CreateDeviceOnce(std::string* error);
 
     // The codec operations the device is created with, and whether it gets an encode queue.

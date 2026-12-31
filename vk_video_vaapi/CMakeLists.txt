@@ -319,6 +319,17 @@ if(TARGET ${VULKAN_VIDEO_DECODER_STATIC_LIB})
                                  ENVIRONMENT "LIBVA_DRIVER_NAME=vulkan;LIBVA_DRIVERS_PATH=${CMAKE_BINARY_DIR}/vk_video_vaapi/drivers")
         endif()
 
+        # VA-owned surfaces on a device without dma-buf sharing. No GBM or display server is needed.
+        if(VKVA_VA_LIBRARY AND VKVA_VA_DRM_LIBRARY)
+            add_executable(vkva-private-surfaces tests/gpu/vkva_private_surfaces.cpp)
+            target_include_directories(vkva-private-surfaces PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${VKVA_VA_INCLUDE_DIR})
+            target_link_libraries(vkva-private-surfaces PRIVATE ${VKVA_VA_DRM_LIBRARY} ${VKVA_VA_LIBRARY})
+            target_compile_options(vkva-private-surfaces PRIVATE ${VKVA_WARNINGS})
+            add_test(NAME VaapiPrivateSurfaces COMMAND vkva-private-surfaces auto)
+            set_tests_properties(VaapiPrivateSurfaces PROPERTIES LABELS "gpu" SKIP_RETURN_CODE 77
+                                 ENVIRONMENT "LIBVA_DRIVER_NAME=vulkan;LIBVA_DRIVERS_PATH=${CMAKE_BINARY_DIR}/vk_video_vaapi/drivers")
+        endif()
+
         # The shared-surface sync attribute (include/va_vulkan.h) through libva on the GPU: every decode profile
         # reports END_PICTURE and CLIENT, takes each reported mode, and refuses two (tests/gpu/vkva_shared_sync.cpp).
         if(VKVA_SHARED_SURFACE_SYNC AND VKVA_VA_LIBRARY AND VKVA_VA_DRM_LIBRARY)

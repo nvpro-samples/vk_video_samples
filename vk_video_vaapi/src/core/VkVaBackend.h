@@ -28,6 +28,7 @@
 #if VA_API_SUPPORT
 
 #include <va/va.h>
+#include <va/va_drmcommon.h>
 
 #include <cstdint>
 #include <string>
@@ -102,7 +103,8 @@ struct VkVaSurfaceRequest {
     uint32_t height = 0;
     uint32_t memoryType = VA_SURFACE_ATTRIB_MEM_TYPE_VA;
     uint32_t usageHint = 0;
-    const void* externalDescriptor = nullptr;  // the import descriptor for memoryType, when given
+    const VADRMFormatModifierList* modifiers = nullptr;  // one list per requested surface
+    const void* externalDescriptor = nullptr;            // the import descriptor for memoryType, when given
     // The surface's index in its vaCreateSurfaces call. DRM_PRIME indexes the buffers in one
     // VASurfaceAttribExternalBuffers, DRM_PRIME_2 the array of VADRMPRIMESurfaceDescriptor.
     uint32_t externalIndex = 0;
@@ -135,7 +137,7 @@ class VkVaBackend {
     virtual VAStatus QuerySurfaceError(VASurfaceID, VkVaSurface&, VAStatus, void**) { return VA_STATUS_ERROR_UNIMPLEMENTED; }
 
     // The VA_SURFACE_ATTRIB_MEM_TYPE_* bits vaCreateSurfaces2 takes: VA, and the import types.
-    virtual uint32_t SurfaceMemoryTypes() const { return VA_SURFACE_ATTRIB_MEM_TYPE_VA; }
+    virtual uint32_t SurfaceMemoryTypes(const VkVaProfileCaps&, uint32_t) const { return VA_SURFACE_ATTRIB_MEM_TYPE_VA; }
 
     // vaExportSurfaceHandle: fills descriptor, a VADRMPRIMESurfaceDescriptor for
     // VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2. flags are the VA_EXPORT_SURFACE_* bits.

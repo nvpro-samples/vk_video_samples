@@ -173,6 +173,54 @@ const VkVaDecodeProbe* VkVaFindProbe(const VkVaDeviceProbe& probe, VAProfile pro
     return nullptr;
 }
 
+uint32_t VkVaSurfaceCaps::MemoryTypes(VAEntrypoint entrypoint, bool linearImport) const {
+    uint32_t types = VA_SURFACE_ATTRIB_MEM_TYPE_VA;
+    // Legacy PRIME is a read-only linear source. A decoder must write its target.
+    if (linearImport && entrypoint != VAEntrypointVLD) {
+        types |= VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME;
+    }
+    if (importable) {
+        types |= VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2;
+    }
+    return types;
+}
+
+VAStatus VkVaSurfaceCaps::CheckRequest(const VkVaSurfaceRequest& request, bool linearImport) const {
+    if (request.memoryType != VA_SURFACE_ATTRIB_MEM_TYPE_VA) {
+        if (request.modifiers) {
+            return VA_STATUS_ERROR_INVALID_PARAMETER;
+        }
+        if ((request.memoryType == VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME && linearImport) ||
+            (request.memoryType == VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2 && importable)) {
+            return VA_STATUS_SUCCESS;
+        }
+        return VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE;
+    }
+    if (request.externalDescriptor ||
+        (!modifier && (request.modifiers || (request.usageHint & VA_SURFACE_ATTRIB_USAGE_HINT_EXPORT)))) {
+        return VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE;
+    }
+    // The driver's chosen export layout must belong to this surface's list.
+    if (request.modifiers) {
+        const auto& list = request.modifiers[request.externalIndex];
+        if (!list.num_modifiers || !list.modifiers) {
+            return VA_STATUS_ERROR_INVALID_PARAMETER;
+        }
+        const auto end = list.modifiers + list.num_modifiers;
+        if (std::find(list.modifiers, end, *modifier) == end) {
+            return VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE;
+        }
+    }
+    return VA_STATUS_SUCCESS;
+}
+
+bool VkVaSupportsPrivateEncode(const VkVaDeviceProbe& probe, VAProfile profile) {
+    // GB10 on these two driver builds encodes corrupt HEVC Main 10 pictures from P010.
+    // Keep Main 10 decode and the independently verified AV1 P010 encoder available.
+    return !(profile == VAProfileHEVCMain10 && probe.vendorId == 0x10de && probe.deviceId == 0x2e12 &&
+             (probe.driverInfo == "580.196.07" || probe.driverInfo == "580.196.11"));
+}
+
 VkVaCapabilities VkVaTranslateCapabilities(const VkVaDeviceProbe& probe, bool (*hasTranslator)(VAProfile)) {
     VkVaCapabilities caps;
     caps.vendor = "Vulkan Video VA-API driver " VKVA_VERSION_STRING " for " + probe.deviceName + " (" + probe.driverName +

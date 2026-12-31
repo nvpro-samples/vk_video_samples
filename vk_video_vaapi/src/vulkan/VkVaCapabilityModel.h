@@ -35,6 +35,7 @@
 #include <va/va.h>
 #include <vulkan/vulkan.h>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -91,6 +92,23 @@ struct VkVaDeviceProbe {
     bool surfacesEncodeInput = false;
     std::vector<VkVaDecodeProbe> decode;
 };
+
+// One VA-owned allocation choice per Vulkan format. An absent modifier denotes a
+// private, optimally tiled image. DRM_FORMAT_MOD_LINEAR is a real modifier with value zero.
+struct VkVaSurfaceCaps {
+    std::optional<uint64_t> modifier;
+    bool usable = false;
+    bool encodeInput = false;
+    bool importable = false;  // at least one supported PRIME_2 layout
+
+    bool Shared() const { return modifier.has_value() || importable; }
+    bool AcceptsTiling(VkImageTiling tiling) const { return usable && (modifier || tiling == VK_IMAGE_TILING_OPTIMAL); }
+    uint32_t MemoryTypes(VAEntrypoint entrypoint, bool linearImport) const;
+    VAStatus CheckRequest(const VkVaSurfaceRequest& request, bool linearImport) const;
+};
+
+// Some older implementations accept a profile but read the input at the wrong depth.
+bool VkVaSupportsPrivateEncode(const VkVaDeviceProbe& probe, VAProfile profile);
 
 // The VA capabilities of a probe. hasTranslator says which VA profiles the driver can translate.
 VkVaCapabilities VkVaTranslateCapabilities(const VkVaDeviceProbe& probe, bool (*hasTranslator)(VAProfile));

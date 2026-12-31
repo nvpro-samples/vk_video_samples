@@ -138,8 +138,8 @@ def link(match):
             target = "#glossary"
         elif target.endswith(("/decoder-interface.md", "/window-presentation.md")):
             target = target[:-3] + ".html"
-        elif target == "../BUILD.md":
-            target = "../../BUILD.md"
+        elif target in ("../BUILD.md", "../packaging/README.md"):
+            target = "../" + target
         return '<a href="%s">%s</a>' % (html.escape(target), html.escape(label))
     key = slugify(reference or label)
     if key not in TERMS or TERMS[key][0].lower() != (reference or label).lower():

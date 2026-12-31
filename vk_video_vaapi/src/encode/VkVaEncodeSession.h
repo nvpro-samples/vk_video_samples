@@ -36,6 +36,7 @@
 #include <va/va.h>
 
 #include <memory>
+#include <functional>
 #include <mutex>
 #include <vector>
 
@@ -54,8 +55,10 @@ class VkVaDriver;
 
 // The encode probes of a device: each Vulkan encode profile of this driver's configurations
 // (VkVaEncodeProfileOf) whose codec is among codecs, with the device's capabilities and input
-// formats. A profile the device does not encode is left out.
-std::vector<VkVaEncodeProbe> VkVaProbeEncode(const VulkanDeviceContext& dev, VkVideoCodecOperationFlagsKHR codecs);
+// formats. The VA device filters the inputs by the layout and usages of its own surfaces.
+// A session that queries just the hardware leaves the filter empty.
+std::vector<VkVaEncodeProbe> VkVaProbeEncode(const VulkanDeviceContext& dev, VkVideoCodecOperationFlagsKHR codecs,
+                                             const std::function<bool(const VkVideoFormatPropertiesKHR&)>& accepts = {});
 
 class VkVaEncodeSession {
    public:

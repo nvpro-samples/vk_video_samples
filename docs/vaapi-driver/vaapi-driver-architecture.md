@@ -88,8 +88,8 @@ accept NV12 and the driver can allocate a [surface] with both decode output and 
 4. The client maps the [coded buffer] to read the HEVC bytes. Waiting on the input surface alone
    does not collect those bytes. Unmap the coded buffer after consuming the segment.
 
-This path depends on both endpoints accepting the same image. Insert a processing operation
-when the encoder needs a different size or supported pixel format. A linear [dma-buf] import
+This path also works with a [private surface] when both endpoints accept the same image.
+Insert a processing operation when the encoder needs a different size or supported pixel format. A linear [dma-buf] import
 requires a copy before each GPU read, even on a cache hit. An external reader of an exported
 surface also needs a completion rule of its own (section 8).
 
@@ -110,18 +110,19 @@ in the process cache. For a new node, the driver takes the following steps.
    GPU, the driver can warn through libva’s info callback. Buffers allocated on the node may
    then fail to import.
 3. Requires `VK_KHR_synchronization2`, `VK_KHR_timeline_semaphore`, `VK_KHR_video_queue`,
-   `VK_KHR_video_decode_queue`, `VK_KHR_video_maintenance1`, `VK_KHR_video_maintenance2`,
-   `VK_EXT_image_drm_format_modifier`, `VK_EXT_external_memory_dma_buf`, `VK_KHR_external_memory_fd`
-   and `VK_KHR_external_semaphore_fd`. It enables the codec extensions, the encode extensions
+   `VK_KHR_video_decode_queue`, `VK_KHR_video_maintenance1` and `VK_KHR_video_maintenance2`.
+   It checks for `VK_KHR_external_memory_fd`, `VK_EXT_external_memory_dma_buf` and
+   `VK_EXT_image_drm_format_modifier` for sharing, and `VK_KHR_external_semaphore_fd` for
+   sync files. These four extensions are optional. It enables the codec extensions, the encode extensions
    (queue, H.264, H.265, AV1, quantization map, intra refresh), `VK_EXT_queue_family_foreign`,
    `VK_EXT_physical_device_drm`, `VK_KHR_external_fence_fd`, `VK_KHR_push_descriptor` and
    `VK_KHR_unified_image_layouts` where the device has them.
 4. Chooses queue families: a decode family, an encode family where the GPU has one, and a compute
    family. A GPU whose video families have no transfer capability copies on the family
    `VulkanDeviceContext::GetVideoDecodeCopyQueueFamilyIdx()` chooses.
-5. Chooses the DRM format modifier of each surface format and probes every decode candidate, every
-   encode profile and the processing formats. The result is the capability table that
-   `vaQueryConfigProfiles` and the other queries report.
+5. Checks each surface format for export, private allocation and import (section 10).
+   It probes the decode, encode and processing configurations against the available layouts.
+   The results populate the capability table that `vaQueryConfigProfiles` and the other queries report.
 
 `VkVaDevice::Init` fails, and so does `vaInitialize`, when no Vulkan device drives the node, the
 device lacks a required extension or queue, or the probe produces no usable configurations.
@@ -205,16 +206,17 @@ The driver combines the supported bit depths of a profile and reports the size r
 those depths. `VAProfileHEVCMain10` includes YUV420 only if the 8-bit probe succeeds. An 8-bit
 picture in such a stream needs NV12, even when the profile also allows P010.
 A decode configuration reports `VAConfigAttribRTFormat`,
-`VAConfigAttribDecSliceMode`, `VAConfigAttribDecProcessing`, the maximum picture size, and the private
-attribute of section 8.3.
+`VAConfigAttribDecSliceMode`, `VAConfigAttribDecProcessing` and the maximum picture size.
+Section 8.3 describes the optional completion attribute for shared targets.
 
 ### 5.2 Encode
 
 The driver checks `VAEntrypointEncSlice` (high quality) and `VAEntrypointEncSliceLP` (low
-latency) separately. They can expose different quality levels. The backend needs an encode
-queue, a selected NV12 [DRM format modifier] and encode source support for the selected surface
-modifiers when shared with the encode family. A device with an encode extension alone can
-therefore report no VA encode configurations.
+latency) separately. They can expose different quality levels. For each input format, the
+backend checks for an encode queue and tests the chosen image with encode source usage
+in addition to its decode and transfer uses. A [private surface] can qualify. Query each
+encode profile and entry point even if decode supports the same format. For example, a
+device that decodes P010 may offer only NV12 for encoding.
 
 | Encode profile | Input surface |
 |---|---|
@@ -228,6 +230,11 @@ rate control, [packed headers], prediction directions, reference and slice limit
 and codec tools. For H.264 and H.265 it advertises per-layer rate control when both the codec and
 rate controller support at least two layers, capped at four. AV1 uses one temporal layer.
 
+There is one exception for private P010 images. On NVIDIA device `10de:2e12` with driver
+`580.196.07` or `580.196.11`, HEVC Main 10 encodes from these images produced incorrect
+pixels. `VkVaSupportsPrivateEncode` suppresses that encode configuration on those builds.
+Main 10 decode, AV1 encode and exportable P010 surfaces keep their usual capability checks.
+
 Quantization delta maps allow [ROI] or per-block [QP] control. [Rolling intra refresh] lets a
 decoder recover over multiple pictures. Each option depends on the corresponding capability
 across the probes for that configuration. Query the attributes before choosing a mode.
@@ -239,10 +246,12 @@ image support for the R8, RG8, R16, RG16 and RGBA8 formats. BGRA and BGRX need s
 B8G8R8A8 and reads and writes without a format. `vaQueryImageFormats` lists NV12, [I420], YV12, P010 and
 P012 where a decode profile uses them, and the RGB formats where processing is offered.
 
-`vaQuerySurfaceAttributes` reports the pixel formats of the configuration, its size limits, the memory
-types `VA`, `DRM_PRIME` and `DRM_PRIME_2`, and the external buffer descriptor.
-These memory types describe the backend as a whole. RGB surfaces accept only driver allocation.
-Section 10 lists the restrictions for each path.
+`vaQuerySurfaceAttributes` lists the profile’s pixel formats and size limits. Its memory
+types depend on the render target format selected by `vaCreateConfig`. Query each format
+separately. `VA` means the driver can allocate the surface. `DRM_PRIME` allows a linear
+input to processing or encode. `DRM_PRIME_2` allows image import with a supported layout.
+The driver lists the external buffer descriptor only when an import is possible. RGB
+surfaces use driver allocation. Test export separately as described in section 10.
 
 The vendor string includes the module version, device name and Vulkan driver properties.
 Clients that switch behaviour on known vendor strings
@@ -467,7 +476,10 @@ shared surface completes. `vaGetConfigAttributes` reports the supported modes as
 | `CLIENT` | Returns after the submit. | Wait with `vaSyncSurface` before reading. A worker can do this. |
 | `DMABUF_FENCE` | Returns after the submit, having added the decode's completion to the dma-buf as its write fence. | Waits for the dma-buf's fences, implicitly or by exporting them (`DMA_BUF_IOCTL_EXPORT_SYNC_FILE`) and waiting on the GPU. |
 
-With `VKVA_SHARED_SURFACE_SYNC=ON`, the driver offers `END_PICTURE` and `CLIENT`. It adds
+With `VKVA_SHARED_SURFACE_SYNC=ON`, a decode profile offers `END_PICTURE` and `CLIENT`
+if it can write an imported or exported image. A linear input buffer cannot serve as
+a decode target. A profile with only private targets returns `VA_ATTRIB_NOT_SUPPORTED`
+and rejects explicit mode requests. The driver adds
 `DMABUF_FENCE` if the device can export a binary semaphore as a sync file and the kernel is
 Linux 6.0 or newer. For such a decode the backend submits a wait on the decode timeline that
 signals a binary semaphore. It exports that signal as a sync file and attaches it as a write
@@ -497,14 +509,15 @@ configuration creation.
 
 ### 8.5 Chromium and these attributes
 
-Chromium exports a decode [surface] once as a [dma-buf] and reuses it for many pictures. It reads
-the dma-buf after `vaEndPicture` with no further synchronization. The default mode,
-`END_PICTURE`, makes `vaEndPicture` wait for the decode, so an unmodified Chromium reads finished
-pictures. It needs neither attribute.
+Chromium’s zero-copy presentation path requires an exportable decode [surface] and a
+compositor that can import its [dma-buf]. A private image cannot supply this handle.
+Chromium can reuse the exported image for many pictures. The default `END_PICTURE`
+mode waits in `vaEndPicture` so the browser can read each finished picture without
+another wait. This behavior requires neither attribute.
 
-Two optional Chromium features use the attributes. An upstream Chromium build does not have
-them, and the driver’s defaults serve it. A feature asks for a mode, and the browser checks the
-bits the driver reports for the profile and entry point before it uses one.
+The two optional Chromium features below require a browser build that includes them.
+The browser checks the bits the driver reports for the profile and entry point before
+it selects a mode.
 
 | Chromium feature | What it asks of the driver |
 |---|---|
@@ -571,18 +584,24 @@ references and encode source usage for compatible configurations.
 - The image is exclusive to the decode family, or concurrent over the decode family, the encode family
   (for encode inputs) and the copy family when that is a separate family. No queue family ownership
   transfer is needed.
-- The driver requests dma-buf export when it finds a usable nonzero DRM format modifier. `VkVaDevice::ChooseSurfaceModifiers`
-  picks, per format, a modifier whose tiling features include decode output (and DPB where needed) and
-  that exports as a dma-buf. On NVIDIA it prefers the block-linear modifier with a block height of two
-  [GOBs][GOB] (`0x0300000000606011`): the NVIDIA driver gives video images without a modifier this layout, and
-  a decode needs its references in the layout of its target.
+- `VkVaDevice::ProbeSurfaces` checks NV12, P010 and P012 separately. It prefers a
+  [DRM format modifier] that supports the image’s usage, including decode output and
+  DPB where needed, and allows [dma-buf] export. On NVIDIA it prefers a block height of
+  two [GOBs][GOB] (`0x0300000000606011`) to match the reference pictures.
+- If no exportable layout qualifies, the driver checks optimal tiling with the same
+  usage and no external memory handle. A successful check allows a [private surface].
+  Modifier zero means `DRM_FORMAT_MOD_LINEAR`, a real layout distinct from private storage.
+- An explicit `VA_SURFACE_ATTRIB_USAGE_HINT_EXPORT` requires an exportable image.
+  A `VASurfaceAttribDRMFormatModifiers` list must contain the selected modifier.
+  If either requirement cannot be met, `vaCreateSurfaces` refuses the request.
 - The backend allocates RGB surfaces (RGBA, RGBX, BGRA and BGRX) immediately in VA memory.
   They support processing and image copies only.
 
 ### 10.2 Export
 
-`vaExportSurfaceHandle` supports `VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2`. The descriptor
-contains one [dma-buf] object, its size and modifier. Choose exactly one of these flags.
+A [private surface] returns `VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE` on export.
+For exportable images, `vaExportSurfaceHandle` supports `VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2`.
+The descriptor contains one [dma-buf] object, its size and modifier. Choose exactly one of these flags.
 
 - `VA_EXPORT_SURFACE_COMPOSED_LAYERS` returns one layer with both planes (NV12, P010 or P012).
 - `VA_EXPORT_SURFACE_SEPARATE_LAYERS` returns a layer per plane (R8 and GR88, or R16 and GR1616).
@@ -595,6 +614,10 @@ exact [FourCC], modifier and usage at the consumer. A Vulkan format query alone 
 that another API imports the pair.
 
 ### 10.3 Import with a DRM format modifier
+
+Import and export have separate capability checks. Use `vaQuerySurfaceAttributes` with the
+desired configuration and [RT format] to check which memory types the driver accepts.
+An unsupported import fails before the driver takes a file descriptor.
 
 `vaCreateSurfaces` with `VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2` takes an array of
 `VADRMPRIMESurfaceDescriptor`, one for each surface of the call
@@ -629,6 +652,8 @@ FFmpeg’s DRM-to-VA mapping can take this path for an input with a known modifi
 
 ### 10.4 Linear import
 
+The linear import path needs a [dma-buf] that Vulkan can import as a transfer source
+buffer. It can feed encode or [VPP] even when the device cannot export a video image.
 `VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME` with `VASurfaceAttribExternalBuffers` describes a linear buffer
 with no modifier. Chromium sends this descriptor to a driver it does not know, for example for the
 input frames of its VA encoder. NVIDIA's linear images take no video usage, so the driver uses a separate image.
@@ -636,7 +661,7 @@ input frames of its VA encoder. NVIDIA's linear images take no video usage, so t
 - The buffer is imported as a Vulkan buffer. Both planes must lie inside it, in rows of whole texels,
   at offsets that are multiples of 4. A tiled descriptor is refused.
 - Before every GPU read (an encode, a processing input, `vaGetImage`), the buffer is copied into the
-  surface's own optimal image on the copy family. The rows and columns beyond the picture are filled
+  surface's own video image on the copy family. The rows and columns beyond the picture are filled
   from its last row and column, because an encoder reads whole blocks.
 - The producer writes the linear buffer and finishes before the driver reads it. The driver does
   not wait for the dma-buf’s implicit fences. The surface can feed an encode, processing or
@@ -652,8 +677,9 @@ cost down (`vk_video_vaapi/src/core/VkVaLruCache.h`).
   and the layout the client describes. The next import of the same buffer in the same layout takes
   them back with no memory import. An entry keeps its dma-buf alive.
 - **The image pool** (`VULKAN_VA_IMAGE_POOL`, 4 entries by default) keeps a destroyed import's own
-  optimal image, keyed by format, extent, usage, modifier and sharing. The next linear import of that
-  shape takes it, whichever buffer it imports. The decode device keeps the image's access state, so
+  video image, keyed by format, extent, usage, export handle types, modifier and sharing.
+  This separates a private image from an exportable image with a linear modifier. The next
+  linear import of that shape takes it, whichever buffer it imports. The decode device keeps the image's access state, so
   the next surface waits on the GPU for the work of the one before.
 
 Both caches evict the least recently used entries. Each holds up to 256 entries and accepts
@@ -894,6 +920,7 @@ for capture, replay and test commands.
 [Packet]: glossary.md#packet "The description of one picture for the codec library. It carries codec parameters, references and information about the bitstream."
 [POC]: glossary.md#poc "Picture order count. A value that determines display order, which can differ from decoding order."
 [PPS]: glossary.md#pps "Picture parameter set. H.264 and H.265 settings shared by the slices of a picture."
+[Private surface]: glossary.md#private-surface "A GPU image the driver allocates for VA operations without an external memory handle. VA clients can use it on the device or copy pixels to and from host memory. It cannot be exported as a dma-buf."
 [Profile]: glossary.md#profile "A named set of coding tools and limits within a codec, such as HEVC Main 10."
 [QP]: glossary.md#qp "Quantization parameter. Higher values generally reduce both the number of bits and the amount of detail retained."
 [Queue family]: glossary.md#queue-family "A group of Vulkan queues with the same capabilities, such as decoding video or copying images."

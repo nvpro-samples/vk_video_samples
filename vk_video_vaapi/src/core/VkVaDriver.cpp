@@ -552,6 +552,12 @@ VAStatus CreateSurfaces2(VADriverContextP ctx, unsigned int rtFormat, unsigned i
                 }
                 request.usageHint = static_cast<uint32_t>(attribute.value.value.i);
                 break;
+            case VASurfaceAttribDRMFormatModifiers:
+                if ((valueType != VAGenericValueTypePointer) || !attribute.value.value.p) {
+                    return VA_STATUS_ERROR_INVALID_PARAMETER;
+                }
+                request.modifiers = static_cast<const VADRMFormatModifierList*>(attribute.value.value.p);
+                break;
             case VASurfaceAttribExternalBufferDescriptor:
                 if (valueType != VAGenericValueTypePointer) {
                     return VA_STATUS_ERROR_INVALID_PARAMETER;
@@ -1161,7 +1167,7 @@ VAStatus QuerySurfaceAttributes(VADriverContextP ctx, VAConfigID configId, VASur
     add(VASurfaceAttribMinHeight, VA_SURFACE_ATTRIB_GETTABLE, static_cast<int32_t>(caps.minHeight));
     add(VASurfaceAttribMaxWidth, VA_SURFACE_ATTRIB_GETTABLE, static_cast<int32_t>(caps.maxWidth));
     add(VASurfaceAttribMaxHeight, VA_SURFACE_ATTRIB_GETTABLE, static_cast<int32_t>(caps.maxHeight));
-    const uint32_t memoryTypes = driver->backend->SurfaceMemoryTypes();
+    const uint32_t memoryTypes = driver->backend->SurfaceMemoryTypes(caps, config->rtFormat);
     add(VASurfaceAttribMemoryType, VA_SURFACE_ATTRIB_GETTABLE | VA_SURFACE_ATTRIB_SETTABLE, static_cast<int32_t>(memoryTypes));
     if (memoryTypes & ~static_cast<uint32_t>(VA_SURFACE_ATTRIB_MEM_TYPE_VA)) {
         VASurfaceAttrib descriptor = {};

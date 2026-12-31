@@ -131,6 +131,10 @@ Picture order count. A value that determines display order, which can differ fro
 
 Picture parameter set. H.264 and H.265 settings shared by the slices of a picture.
 
+### Private surface
+
+A GPU image the driver allocates for VA operations without an external memory handle. VA clients can use it on the device or copy pixels to and from host memory. It cannot be exported as a dma-buf.
+
 ### Profile
 
 A named set of coding tools and limits within a codec, such as HEVC Main 10.

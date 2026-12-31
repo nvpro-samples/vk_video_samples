@@ -107,6 +107,57 @@ VkVaDecodeProbe* FindMutable(VkVaDeviceProbe& probe, VAProfile profile, VkVideoC
     return nullptr;
 }
 
+void SurfaceStorage() {
+    VkVaSurfaceCaps native;
+    native.usable = true;
+    VkVaSurfaceRequest request;
+    Check(native.AcceptsTiling(VK_IMAGE_TILING_OPTIMAL) && !native.AcceptsTiling(VK_IMAGE_TILING_LINEAR),
+          "private images need optimal video tiling");
+    Check(!native.Shared() && native.CheckRequest(request, false) == VA_STATUS_SUCCESS, "VA-owned private image");
+    Check(native.MemoryTypes(VAEntrypointVLD, true) == VA_SURFACE_ATTRIB_MEM_TYPE_VA, "no linear decode target");
+    Check(native.MemoryTypes(VAEntrypointVideoProc, true) & VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME,
+          "linear input without any exportable image modifier");
+    request.memoryType = VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME;
+    Check(native.CheckRequest(request, false) == VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE, "no DMA-BUF extension");
+    Check(native.CheckRequest(request, true) == VA_STATUS_SUCCESS, "legacy buffer copy remains available");
+    request.memoryType = VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2;
+    Check(native.CheckRequest(request, true) == VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE, "no image import");
+    VkVaSurfaceCaps importOnly = native;
+    importOnly.importable = true;
+    Check(importOnly.Shared() && importOnly.CheckRequest(request, false) == VA_STATUS_SUCCESS, "import-only image");
+    request.memoryType = VA_SURFACE_ATTRIB_MEM_TYPE_VA;
+    request.usageHint = VA_SURFACE_ATTRIB_USAGE_HINT_EXPORT;
+    Check(importOnly.CheckRequest(request, true) == VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE, "no private export");
+    VkVaSurfaceCaps linear = native;
+    linear.modifier = 0;
+    Check(linear.Shared() && linear.CheckRequest(request, false) == VA_STATUS_SUCCESS, "zero is a valid modifier");
+    uint64_t modifiers[] = {1, 0};
+    VADRMFormatModifierList lists[] = {{2, modifiers}, {1, modifiers}};
+    request.modifiers = lists;
+    Check(linear.CheckRequest(request, true) == VA_STATUS_SUCCESS, "chosen modifier in the first list");
+    request.externalIndex = 1;
+    Check(linear.CheckRequest(request, true) == VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE, "chosen modifier absent in second list");
+    lists[1].modifiers = nullptr;
+    Check(linear.CheckRequest(request, true) == VA_STATUS_ERROR_INVALID_PARAMETER, "missing modifier array");
+    request.memoryType = VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME;
+    Check(linear.CheckRequest(request, true) == VA_STATUS_ERROR_INVALID_PARAMETER, "modifier list on import");
+
+    VkVaDeviceProbe probe;
+    probe.vendorId = 0x10de;
+    probe.deviceId = 0x2e12;
+    for (const char* version : {"580.196.07", "580.196.11"}) {
+        probe.driverInfo = version;
+        Check(!VkVaSupportsPrivateEncode(probe, VAProfileHEVCMain10) && VkVaSupportsPrivateEncode(probe, VAProfileHEVCMain) &&
+                  VkVaSupportsPrivateEncode(probe, VAProfileAV1Profile0),
+              "only affected HEVC Main 10 encoder withheld");
+    }
+    probe.deviceId = 0x1234;
+    Check(VkVaSupportsPrivateEncode(probe, VAProfileHEVCMain10), "other devices on the same driver keep P010");
+    probe.deviceId = 0x2e12;
+    probe.driverInfo = "test-version";
+    Check(VkVaSupportsPrivateEncode(probe, VAProfileHEVCMain10), "other driver versions keep P010");
+}
+
 void ConstructedProbes() {
     // Every candidate decodes: every profile with a translator is offered, with its RT formats.
     VkVaDeviceProbe full = FullProbe();
@@ -179,6 +230,7 @@ int main(int argc, char** argv) {
         fprintf(stderr, "usage: %s <devices directory>\n", argv[0]);
         return 2;
     }
+    SurfaceStorage();
     ConstructedProbes();
 
     // Each recorded device: its probe and golden capabilities.

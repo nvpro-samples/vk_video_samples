@@ -19,7 +19,14 @@ for the combinations available on your device.
 | Decode (`VAEntrypointVLD`) | H.264 Constrained Baseline, Main and High, [HEVC] Main, Main 10 and Main 12, VP9 profiles 0 and 2, and AV1 profile 0. Output is [4:2:0] in [NV12], [P010] or [P012]. |
 | Encode (`VAEntrypointEncSlice` or `VAEntrypointEncSliceLP`) | H.264 (Constrained Baseline, Main or High) and HEVC Main use NV12. HEVC Main 10 uses P010. AV1 profile 0 supports NV12 or P010 according to the device. |
 | Video processing ([VPP], `VAEntrypointVideoProc`) | Crop or scale NV12 and P010, or convert between [YUV] and [RGB] formats such as RGBA, RGBX, BGRA or BGRX. RGB-to-RGB conversion, rotation, blending and deinterlacing are unavailable. |
-| Sharing | Export a [surface] as a [dma-buf] with a [DRM format modifier]. Import one object with `DRM_PRIME_2` or a linear input with `DRM_PRIME`. |
+| Sharing, where supported | Export a [surface] as a [dma-buf] with a [DRM format modifier]. Import one object with `DRM_PRIME_2` or a linear input with `DRM_PRIME`. |
+
+**GPU video can work without buffer sharing.** For each YUV format, the driver prefers an
+exportable image. If no modifier supports export for that use, the driver automatically
+chooses a [private surface] when the GPU supports one. No environment variable is needed.
+Decode stays on the GPU. Upload, download, [VPP] and encode remain available for the
+formats and operations the driver reports. [Chromium’s zero-copy playback](#using-it-with-chromium)
+still needs sharing.
 
 Depending on the configuration, encode options include [CQP], [CBR] and [VBR] rate control,
 [packed headers], [ROI] and per-block [QP] maps, and [rolling intra refresh]. H.264 and H.265
@@ -29,16 +36,20 @@ can advertise per-layer rate control for two to four temporal layers. AV1 uses o
 
 - Linux with access to the [DRM] [render node] of the target GPU, usually `/dev/dri/renderD128`.
 - A Vulkan driver with `VK_KHR_video_queue`, `VK_KHR_video_decode_queue`, `VK_KHR_video_maintenance1`,
-  `VK_KHR_video_maintenance2`, `VK_KHR_synchronization2`, `VK_KHR_timeline_semaphore`,
-  `VK_EXT_image_drm_format_modifier`, `VK_EXT_external_memory_dma_buf`, `VK_KHR_external_memory_fd` and
-  `VK_KHR_external_semaphore_fd`, and the codec extensions of the profiles to offer.
-  The driver needs queues for decode, compute and copies.
-  Export and encode also depend on usable surface modifiers. `VK_EXT_physical_device_drm`
-  lets the driver find the GPU of the DRM node libva opens; without it, set `VULKAN_VA_DEVICE_UUID`.
-  Use `vulkaninfo` to inspect extensions and queue support on the selected GPU.
+  `VK_KHR_video_maintenance2`, `VK_KHR_synchronization2`, `VK_KHR_timeline_semaphore` and
+  the codec extensions for the requested profiles. The driver needs queues for decode, compute
+  and copies. Encode also needs an encode queue and a compatible input surface.
+  `VK_EXT_physical_device_drm` lets the driver match the GPU to the DRM node that libva opens.
+  Without it, set `VULKAN_VA_DEVICE_UUID`. Inspect the selected GPU with `vulkaninfo`.
 - libva 2.17 (VA-API 1.17) or newer, headers and runtime. Ubuntu 24.04 ships libva 2.20. With older
   headers (Ubuntu 22.04 has libva 2.14) the configure step prints a warning, skips the driver and builds
   the rest.
+
+Sharing has additional requirements. Importing a linear [dma-buf] needs
+`VK_KHR_external_memory_fd` and `VK_EXT_external_memory_dma_buf`. Importing or exporting
+an image with a modifier also needs `VK_EXT_image_drm_format_modifier` and a compatible
+layout. The [dma-buf fence mode](#choosing-a-mode-for-shared-decode-targets) uses
+`VK_KHR_external_semaphore_fd`.
 
 On Ubuntu, install these packages in addition to the dependencies in [BUILD.md](../BUILD.md).
 
@@ -123,9 +134,10 @@ as `tools`, under `CMAKE_INSTALL_PREFIX`: into libva's driver directory when it 
 as it does for `/usr`, otherwise into `<libdir>/dri`. This tree's default prefix is
 `build/install/<build type>`; a driver-only build (`VKVA_DRIVER_ONLY`) takes the prefix it is given.
 
-On Ubuntu the driver directory is `/usr/lib/x86_64-linux-gnu/dri`. `LIBVA_DRIVER_NAME=vulkan` is still
-needed. On a machine with several GPUs, the client chooses the render node. The driver uses the
-Vulkan device behind that node, or the one `VULKAN_VA_DEVICE_UUID` names.
+On Ubuntu the driver directory is typically `/usr/lib/x86_64-linux-gnu/dri` on x86-64 or
+`/usr/lib/aarch64-linux-gnu/dri` on Arm64. `LIBVA_DRIVER_NAME=vulkan` is still needed.
+On a machine with several GPUs, the client chooses the render node. The driver uses the Vulkan
+device behind that node, or the one `VULKAN_VA_DEVICE_UUID` names.
 
 ## Packages
 
@@ -149,7 +161,15 @@ vainfo --display drm --device "$node"
 Look for `Vulkan Video VA-API driver 0.1.0 for` followed by your GPU and Vulkan driver.
 For example, `VAProfileH264High` with `VAEntrypointVLD` means the driver can decode that
 profile. To encode it, look for `VAEntrypointEncSlice` or `VAEntrypointEncSliceLP` as well.
+Check each operation separately. For example, Main 10 decode does not guarantee Main 10
+encode. A profile in `vainfo` also does not establish that another application can import
+the picture. See [sharing and completion](#sharing-and-completion) for the checks.
 If the driver is absent, check the module and its dependencies in [troubleshooting](#troubleshooting).
+
+On NVIDIA device `10de:2e12` with driver `580.196.07` or `580.196.11`, the VA driver
+withholds HEVC Main 10 encode when it would use [private surfaces][Private surface].
+These versions can produce incorrect pictures on this path. HEVC Main 10 decode and
+AV1 encode remain available when the device supports them.
 
 ### Intel video queues on Mesa
 
@@ -170,7 +190,8 @@ driver accounts for.
 
 ## Using it with FFmpeg
 
-Decode on the GPU and download NV12 frames. For a 10-bit stream, use `format=p010le`.
+These examples work with [private surfaces][Private surface] when the requested operations
+are available. Decode on the GPU and download NV12 frames. For a 10-bit stream, use `format=p010le`.
 
 ```bash
 ffmpeg -hwaccel vaapi -hwaccel_device "$node" -hwaccel_output_format vaapi \
@@ -223,6 +244,11 @@ YUV-to-YUV processing preserves the color matrix and range.
 
 ## Using it with Chromium
 
+Chromium’s zero-copy playback path exports each decoded image as a [dma-buf] for the
+compositor. The browser must be able to import that image and wait for it to be ready.
+A [private surface] can pass the FFmpeg checks above and still be unavailable for this
+presentation path. Changing the completion mode cannot make a private image exportable.
+
 Set the same libva environment in the process that launches Chromium. Start a separate
 instance to avoid handing the request to an existing browser. Use the same render
 node that worked with `vainfo`. Feature names and codec support
@@ -270,9 +296,9 @@ Chromium probes VA before the GPU sandbox starts. The driver delays creating the
 device until the first surface or context because device creation can start new threads.
 `VaapiInitThreads` checks that initialization and capability queries start no threads.
 
-Depending on the Chromium release, its GPU sandbox policy may refuse calls the Vulkan driver
-makes. When decode fails only with the sandbox on, `--disable-gpu-sandbox` confirms the cause.
-Use it for diagnosis only.
+Keep the GPU sandbox enabled. Check the GPU process log for access errors when it opens
+the render node or initializes VA. If initialization succeeds, check surface export and
+compositor import separately.
 
 ## Using it with GStreamer
 
@@ -317,13 +343,39 @@ The [RT format] identifies the sampling and bit depth. The [FourCC] identifies t
 The [DRM format modifier] describes how that layout is stored in memory. Check all three when
 matching a producer to a consumer.
 
-On a private target, `vaEndPicture` normally returns after submitting the decode. A following VA
-operation can wait on the GPU. Before exporting an already submitted picture, call
-`vaSyncSurface` and check the return status. Export turns the target into a [shared surface] for later
-pictures. The client owns the exported descriptor and must close it.
+### Choosing a surface
+
+For work that stays in VA, let `vaCreateSurfaces` allocate the image. Use the default memory
+type or specify `VA_SURFACE_ATTRIB_MEM_TYPE_VA`. The driver chooses the layout for each format,
+so NV12 and P010 can have different sharing and encode capabilities.
+
+| What the client needs | What to request |
+|---|---|
+| GPU decode, processing or encode within VA | An ordinary VA surface. The decoder and encoder can use the same private image when it supports both operations. Use `vaPutImage` and `vaGetImage` for host transfers. |
+| A picture to share with another API | Set `VA_SURFACE_ATTRIB_USAGE_HINT_EXPORT` in `VASurfaceAttribUsageHint`. If you supply `VASurfaceAttribDRMFormatModifiers`, the list for each surface must include the driver’s chosen modifier. |
+| An existing image with a known layout | Request `DRM_PRIME_2` and supply a valid descriptor for each image. The client retains ownership of the file descriptors. |
+| A linear buffer as input to encode or [VPP] | Request `DRM_PRIME`. The driver copies the buffer into a video image before each GPU read. This import can work even when exporting a video image is unavailable. |
+
+Use `vaQuerySurfaceAttributes` on the selected configuration to check the memory types
+allowed for allocation and import. A linear input is read-only, so look for `DRM_PRIME`
+on the encode or processing configuration. Decode needs a writable target.
+
+Test export separately. The driver rejects unsupported imports, invalid descriptors,
+an export hint it cannot honor or a modifier list that excludes its chosen layout.
+It never substitutes a private allocation for an explicit sharing request.
+Calling `vaExportSurfaceHandle` on a [private surface] returns
+`VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE`.
+
+Before the first export, `vaEndPicture` normally returns after submitting the decode.
+A following VA operation can wait on the GPU. To export an already submitted picture,
+call `vaSyncSurface` and check the status before `vaExportSurfaceHandle`. A successful
+export turns the target into a [shared surface] for later pictures. Close the returned
+file descriptor after use.
 
 ### Choosing a mode for shared decode targets
 
+The driver offers these modes only for decode profiles that can write an imported or
+exported image. Support for linear input alone does not enable them.
 Clients can use `vk_video_vaapi/include/va_vulkan.h` to query
 `VKVA_CONFIG_ATTRIB_SHARED_SURFACE_SYNC` (0x76760001) with `vaGetConfigAttributes`. If the
 value is `VA_ATTRIB_NOT_SUPPORTED`, omit the attribute. Otherwise pass exactly one supported
@@ -413,11 +465,12 @@ and encode results in sections 9 and 10.4.
 | libva loads another driver | `LIBVA_DRIVER_NAME=vulkan` is not set, or `LIBVA_DRIVERS_PATH` does not hold `vulkan_drv_video.so`. libva prints the file it tries to open (`libva info: Trying to open ...`) unless `LIBVA_MESSAGING_LEVEL` is below 2. |
 | `vkCreateDevice failed` on the first surface | The driver creates the Vulkan device on demand and prints this message once on stderr. Run with `VULKAN_VA_VALIDATION=1`. |
 | Decode or encode errors | `VULKAN_VA_LOG=info` (or `debug`) logs each refused picture and why, and the encode translator's notes. `VULKAN_VA_VALIDATION=1` enables the Khronos validation layer. |
+| FFmpeg decodes but `vaExportSurfaceHandle` returns `VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE` | Check that the request uses `DRM_PRIME_2` and the device supports export for this format and usage. A private image can still be read through VA. |
 | Wrong or torn frames in a client that reads dma-bufs | Keep the default `END_PICTURE` completion, or try `VULKAN_VA_ASYNC=0`, which requests a host wait for every decode. |
 | `vaEndPicture` returns `VA_STATUS_ERROR_TIMEDOUT` | A decode into a shared surface did not complete within ten seconds. Check the GPU and run with `VULKAN_VA_LOG=info`. |
 | `vaCreateSurfaces` with `DRM_PRIME_2` returns `VA_STATUS_ERROR_INVALID_PARAMETER` | A descriptor of the call is not one the driver takes: one object, the surface’s FourCC, one layer with both planes or two layers of one plane each (section 10.3 of the architecture guide). |
 | GStreamer lists no `va` elements | Set `GST_VA_ALL_DRIVERS=1` and use a fresh `GST_REGISTRY`. |
-| Chromium does not use the driver | Check `chrome://gpu` and `chrome://media-internals`; the features above; `--render-node-override`; and whether the GPU process works with `--disable-gpu-sandbox`. |
+| Chromium does not use the driver | Check `chrome://gpu`, `chrome://media-internals` and the [GPU process log](#gpu-sandbox). Verify the render node, codec support and the compositor’s ability to import the exported layout. |
 | Reproducing a client's problem without it | Set `VULKAN_VA_CAPTURE_DIR` to record the client’s requests, then replay them with the tools below. libva's own `LIBVA_TRACE=<file>` traces the calls. |
 
 ## Capturing a VA client
@@ -550,13 +603,23 @@ Point `VVS_DECODE_SAMPLES_ROOT` at a sample directory containing `video/avc`, `v
 input or usable render node is missing. Check the skipped list before interpreting the result.
 Run with `VULKAN_VA_DERIVE=0` to exercise explicit image copies during the upload test.
 
+To check the private path without sample files, run the following test after selecting
+the driver. The test requires a device with private surfaces only and an NV12 or P010
+decode profile. It returns 77 if the device supports dma-buf import or export.
+
+```bash
+ctest --test-dir build -R '^VaapiPrivateSurfaces$' --no-tests=error --output-on-failure
+# To select a specific render node instead
+build/bin/vkva-private-surfaces "$node"
+```
+
 | CTest | Label | What it proves |
 |---|---|---|
 | `VaapiTraceFormat` | device-free | Every record kind survives a write and a read unchanged; a truncated file and a damaged record are errors, never data. |
 | `VaapiEncodeCaps` | device-free | The encode attributes from the recorded RTX 5080's probes (rate control, packed headers, references, slices, quality levels, HEVC features and block sizes, AV1 tools and tile limits), and the narrower entries of devices without AV1, B pictures, bidirectional compound prediction, a 10-bit input format or rate control. |
 | `VaapiReferences` | device-free | The builders on VA parameters the test writes: the H.264 gap forms, field pairs, MMCO5, long-term and single-field references, and LongTermFrameIdx from written slice headers (MMCO 6, MMCO 3 across a frame_num wrap and from a second field, an IDR's long-term flag, a header with list modification and weight tables, an unread marking); the H.265 lists and LtCurr from a slice header (MSB cycles, a slice-coded short-term set, an emulation prevention byte, an SPS candidate), from RefPicList0, and unknown; the AV1 entries, names, saved order hints and sign bias across an order hint wrap, intra frames and a bad index; the AV1 tile sizes of nonuniform layouts (the last tile takes the remaining superblocks, 64 columns or rows, a superres frame) and the refusal of a last tile with no superblock and of a superres denominator out of range; the VP9 entries and names. |
-| `VaapiCapabilities` | device-free | The VA configurations of each recorded GPU probe in `tests/caps/devices/` equal its golden capabilities, and the probe text reads back to itself; constructed probes: a device that decodes nothing offers nothing, an unlisted surface format is not offered, Main 10's 8-bit RT format needs 8-bit decode, a profile's size limits hold for every bit depth, a profile without a translator is not offered, damaged text is refused. |
-| `VaapiImportCache` | device-free | The import cache and the image pool of destroyed linear imports (`src/core/VkVaLruCache.h`): an equal key takes an entry back once; an import key that differs in any one field (the dma-buf's device or inode, its size, either plane's offset or pitch, the fourcc, the VA size) misses, and so does an image key that differs in any one field (format, extent, usage, modifier, sharing); the least recently parked entry goes first; Chromium's rotations of 5 and 60 buffers (60 buffers miss an import cache of 8 and hit the image pool); a closed cache keeps nothing; parks and takes from 8 threads free every entry once. |
+| `VaapiCapabilities` | device-free | Compares recorded GPU probes in `tests/caps/devices/` with expected VA capabilities. Checks profile, bit depth and size limits, malformed probe data, private and import-only images, linear inputs, explicit modifier lists and encode restrictions. |
+| `VaapiImportCache` | device-free | The import cache and the image pool of destroyed linear imports (`src/core/VkVaLruCache.h`): an equal key takes an entry back once; an import key that differs in any one field (the dma-buf's device or inode, its size, either plane's offset or pitch, the fourcc, the VA size) misses, and so does an image key that differs in any one field (format, extent, usage, export handle types, modifier, sharing); the least recently parked entry goes first; Chromium's rotations of 5 and 60 buffers (60 buffers miss an import cache of 8 and hit the image pool); a closed cache keeps nothing; parks and takes from 8 threads free every entry once. |
 | `VaapiCoreRoi` | device-free | The core's snapshot of a ROI misc parameter at `vaRenderPicture`, through the capture driver: the client's buffer unchanged, each picture's regions in its record, the refusals at render. |
 | `VaapiCoreAttributes` | device-free | The core's attribute lists with enum fields no enumerator names: unsupported, refused or ignored, and read as their 32 bits; the private attributes with their build options on and off. |
 | `VaapiVideoProcCore` | device-free | Video processing through the capture driver: the processing configuration, surfaces, queries and pipeline caps, the pipeline buffer snapshot, and the job or refusal of each kind of picture. |
@@ -565,8 +628,9 @@ Run with `VULKAN_VA_DERIVE=0` to exercise explicit image copies during the uploa
 | `VaapiFfmpegDecode` | gpu | FFmpeg's VA decode through `vulkan_drv_video.so` equals its software decode frame by frame on samples of the four codecs (`tests/gpu/vkva_ffmpeg_decode.sh`, the samples from `VVS_DECODE_SAMPLES_ROOT`). Every frame comes from the driver: the frames stay on the GPU until `hwdownload`. |
 | `VaapiGstDecode` | gpu | Compares GStreamer's VA decoders with FFmpeg's software decode frame by frame on the same samples (`tests/gpu/vkva_gst_decode.sh`). |
 | `VaapiFfmpegUpload` | gpu | FFmpeg’s `hwupload` and `hwdownload` of NV12 and P010 frames, at sizes with and without the rows the driver adds to a surface. |
-| `VaapiLinearImport` | gpu | A linear NV12 dma-buf from GBM imported with `DRM_PRIME`, read back after each write, and the import cache and image pool hits and misses; a derived image of a processing output against a readback; two `DRM_PRIME_2` descriptors imported in one call, each surface with its own picture, and a malformed second descriptor refused; the first read of a `DRM_PRIME_2` import, which shows the exporter’s picture (`tests/gpu/vkva_linear_import.cpp`). |
-| `VaapiSharedSurfaceSync` | gpu | Every decode profile reports `END_PICTURE` and `CLIENT`, takes each reported mode, and refuses two at once (`tests/gpu/vkva_shared_sync.cpp`). |
+| `VaapiPrivateSurfaces` | gpu | Checks VA-only memory and the absence of shared decode modes. Compares samples after upload, download and image derivation for each supported format (NV12 or P010). Checks refusal of exports, explicit sharing requests and imports without closing the caller’s file descriptors (`tests/gpu/vkva_private_surfaces.cpp`). |
+| `VaapiLinearImport` | gpu | Reads a linear NV12 input from GBM after each write, checks the caches and compares a derived processing output with a readback. Where NV12 export works, checks a `DRM_PRIME_2` batch, rejects a malformed descriptor and verifies the first read after import (`tests/gpu/vkva_linear_import.cpp`). |
+| `VaapiSharedSurfaceSync` | gpu | Shared decode profiles offer `END_PICTURE` and `CLIENT`. Each profile accepts its reported modes and rejects unsupported modes and pairs. If no profile supports sharing, the test checks rejection and returns 77 (`tests/gpu/vkva_shared_sync.cpp`). |
 | `VaapiRollingIntraRefresh` | gpu | Rolling intra refresh by rows, H.264 and H.265, checked by recovery: a decoder that joins without the IDR picture recovers once a cycle has refreshed every row, against a control without refresh. |
 | `VaapiInitThreads` | gpu | `vaInitialize` and the configuration queries start no thread; the first surface creates the `VkDevice`. |
 
@@ -607,6 +671,7 @@ Run with `VULKAN_VA_DERIVE=0` to exercise explicit image copies during the uploa
 [Packet]: ../docs/vaapi-driver/glossary.md#packet "The description of one picture for the codec library. It carries codec parameters, references and information about the bitstream."
 [POC]: ../docs/vaapi-driver/glossary.md#poc "Picture order count. A value that determines display order, which can differ from decoding order."
 [PPS]: ../docs/vaapi-driver/glossary.md#pps "Picture parameter set. H.264 and H.265 settings shared by the slices of a picture."
+[Private surface]: ../docs/vaapi-driver/glossary.md#private-surface "A GPU image the driver allocates for VA operations without an external memory handle. VA clients can use it on the device or copy pixels to and from host memory. It cannot be exported as a dma-buf."
 [Profile]: ../docs/vaapi-driver/glossary.md#profile "A named set of coding tools and limits within a codec, such as HEVC Main 10."
 [PSNR]: ../docs/vaapi-driver/glossary.md#psnr "Peak signal-to-noise ratio. A measure of pixel similarity in decibels. Higher values mean less squared error against the chosen reference."
 [QP]: ../docs/vaapi-driver/glossary.md#qp "Quantization parameter. Higher values generally reduce both the number of bits and the amount of detail retained."

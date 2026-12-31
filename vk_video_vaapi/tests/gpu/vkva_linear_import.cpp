@@ -42,7 +42,7 @@
  * Environment: LIBVA_DRIVER_NAME and LIBVA_DRIVERS_PATH name the driver, VULKAN_VA_DEVICE_UUID the GPU.
  * Exit status: 0 when every read equals the buffer and the caches count what they should, 1 when a read
  * differs, an import is refused or a count differs (a cache turned off with 0 counts nothing), 77
- * (skipped) when the node or GBM gives no linear NV12 buffer.
+ * (skipped) when the node or GBM gives no linear NV12 buffer or VA does not offer linear imports.
  */
 
 #if VA_API_SUPPORT
@@ -66,6 +66,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -374,8 +375,32 @@ bool Prime2FirstRead(VADisplay display) {
 
 void CollectInfo(void*, const char* message) { g_log += message; }
 
+// GBM may supply a dma-buf even when the VA device supports only its own images.
+// Query the configuration this test uses. Never skip a refusal of an advertised import.
+bool LinearImportUnavailable(VADisplay display) {
+    VAConfigAttrib format = {VAConfigAttribRTFormat, VA_RT_FORMAT_YUV420};
+    VAConfigID config = VA_INVALID_ID;
+    if (vaCreateConfig(display, VAProfileNone, VAEntrypointVideoProc, &format, 1, &config) != VA_STATUS_SUCCESS) {
+        return false;
+    }
+    unsigned int count = 0;
+    uint32_t memory = 0;
+    if (vaQuerySurfaceAttributes(display, config, nullptr, &count) == VA_STATUS_SUCCESS) {
+        std::vector<VASurfaceAttrib> attributes(count);
+        if (vaQuerySurfaceAttributes(display, config, attributes.data(), &count) == VA_STATUS_SUCCESS) {
+            for (const auto& attribute : attributes) {
+                if (attribute.type == VASurfaceAttribMemoryType && attribute.value.type == VAGenericValueTypeInteger) {
+                    memory |= static_cast<uint32_t>(attribute.value.value.i);
+                }
+            }
+        }
+    }
+    vaDestroyConfig(display, config);
+    return (memory & VA_SURFACE_ATTRIB_MEM_TYPE_VA) && !(memory & VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME);
+}
+
 // Imports the dma-buf as a VA surface of width x height; VA_INVALID_SURFACE when the driver refuses it.
-VASurfaceID Import(VADisplay display, gbm_bo* bo, int dmabuf, uint32_t width, uint32_t height) {
+VASurfaceID Import(VADisplay display, gbm_bo* bo, int dmabuf, uint32_t width, uint32_t height, VAStatus* status = nullptr) {
     uintptr_t buffers[1] = {static_cast<uintptr_t>(dmabuf)};
     VASurfaceAttribExternalBuffers external = {};
     external.pixel_format = VA_FOURCC_NV12;
@@ -404,6 +429,9 @@ VASurfaceID Import(VADisplay display, gbm_bo* bo, int dmabuf, uint32_t width, ui
     attributes[2].value.value.p = &external;
     VASurfaceID surface = VA_INVALID_SURFACE;
     const VAStatus created = vaCreateSurfaces(display, VA_RT_FORMAT_YUV420, width, height, &surface, 1, attributes, 3);
+    if (status) {
+        *status = created;
+    }
     return (created == VA_STATUS_SUCCESS) ? surface : VA_INVALID_SURFACE;
 }
 
@@ -529,7 +557,17 @@ int main(int argc, char** argv) {
         printf("FAIL: vaInitialize on %s\n", node.c_str());
         return 1;
     }
-    VASurfaceID surface = Import(display, bo, dmabuf, width, height);
+    VAStatus created = VA_STATUS_SUCCESS;
+    VASurfaceID surface = Import(display, bo, dmabuf, width, height, &created);
+    if ((created == VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE) && LinearImportUnavailable(display)) {
+        printf("SKIP: VA does not support DRM_PRIME import of linear NV12\n");
+        vaTerminate(display);
+        close(dmabuf);
+        gbm_bo_destroy(bo);
+        gbm_device_destroy(gbm);
+        close(fd);
+        return kSkip;
+    }
     printf("%s, %ux%u, pitches %u %u, offsets %u %u: vaCreateSurfaces %s\n", vaQueryVendorString(display), width, height,
            gbm_bo_get_stride_for_plane(bo, 0), gbm_bo_get_stride_for_plane(bo, 1), gbm_bo_get_offset(bo, 0),
            gbm_bo_get_offset(bo, 1), (surface != VA_INVALID_SURFACE) ? "success" : "refused");

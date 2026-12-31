@@ -18,8 +18,8 @@
  * VkVaVulkanBackend.cpp: vulkan_drv_video.so, the VA driver core over Vulkan Video.
  *
  * A VA surface is a surface of the device's decode device (VkVideoDecodeDevice): a
- * profile-independent image with decode output and DPB usage, exportable as a dma-buf with the
- * device's DRM format modifier. Its image is made at its first GPU use. A VA decode context is a
+ * profile-independent image with decode output and any required DPB usage. It is exportable
+ * with a DRM modifier where supported, otherwise private and optimally tiled. A VA decode context is a
  * decode context of the decode device (IDecodeContext, explicit surfaces) with a translator
  * (VkVaDecode.h): vaEndPicture translates the picture, configures the session when the sequence
  * changes, and submits the packet.
@@ -480,6 +480,7 @@ VkVaSurfaceImageKey ImageKeyOf(const vk::video::dec::SurfaceCreateInfo& info) {
     key.extentWidth = info.extent.width;
     key.extentHeight = info.extent.height;
     key.usage = static_cast<uint32_t>(info.consumerUsage);
+    key.exportHandleTypes = info.exportHandleTypes;
     key.drmFormatModifier = info.drmFormatModifier;
     key.familyCount = std::min<uint32_t>(info.queueFamilyIndexCount, 2);
     for (uint32_t i = 0; i < key.familyCount; i++) {
@@ -512,8 +513,12 @@ class VkVaVulkanBackend final : public VkVaBackend {
 
     const VkVaCapabilities& Capabilities() const override { return m_device->caps; }
 
-    uint32_t SurfaceMemoryTypes() const override {
-        return VA_SURFACE_ATTRIB_MEM_TYPE_VA | VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME | VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2;
+    uint32_t SurfaceMemoryTypes(const VkVaProfileCaps& caps, uint32_t rtFormat) const override {
+        const SurfaceFormat* format = FindSurfaceFormat(caps.FourccOf(rtFormat));
+        if (!format || format->rgb) {
+            return VA_SURFACE_ATTRIB_MEM_TYPE_VA;
+        }
+        return m_device->Surfaces(format->format).MemoryTypes(caps.entrypoint, m_device->LinearImport());
     }
 
     VAStatus CreateSurface(VkVaSurface& surface, const VkVaSurfaceRequest& request) override;
@@ -745,6 +750,13 @@ VAStatus VkVaVulkanBackend::CreateSurface(VkVaSurface& surface, const VkVaSurfac
     if (format == nullptr) {
         return VA_STATUS_ERROR_UNSUPPORTED_RT_FORMAT;
     }
+    // A private image can serve an ordinary VA allocation, never a request for
+    // external backing. Reject these before creating the logical device or taking an FD.
+    const auto storage = m_device->Surfaces(format->format);
+    const VAStatus supported = storage.CheckRequest(request, m_device->LinearImport() && !format->rgb);
+    if (supported != VA_STATUS_SUCCESS) {
+        return supported;
+    }
     const VAStatus created = CreateDevice();
     if (created != VA_STATUS_SUCCESS) {
         return created;
@@ -772,9 +784,8 @@ VAStatus VkVaVulkanBackend::CreateSurface(VkVaSurface& surface, const VkVaSurfac
     // ask for the visible size of a stream whose coded size is larger (1080 rows for 1088).
     state->extent = {AlignUp(AlignUp(request.width, 16), m_granularity.width),
                      AlignUp(AlignUp(request.height, 16), m_granularity.height)};
-    // The surfaces the backend makes are encode inputs whenever the device's surfaces can be
-    // (AcquireSurface); an imported dma-buf only when the device imports its modifier for encode.
-    state->encodeInput = m_device->probe.surfacesEncodeInput;
+    // Native and shared images can have different encode support at each bit depth.
+    state->encodeInput = storage.encodeInput;
     if (request.memoryType == VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2) {
         vk::video::dec::SurfaceImportInfo info;
         if (!Prime2ImportInfo(request, *format, info)) {
@@ -793,6 +804,9 @@ VAStatus VkVaVulkanBackend::CreateSurface(VkVaSurface& surface, const VkVaSurfac
                                        m_device->SurfaceUsage(info.format) | VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR, true, true);
         if (state->encodeInput) {
             info.consumerUsage |= VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR;
+        } else if (!m_device->ModifierSupports(info.format, info.drmFormatModifier, m_device->SurfaceUsage(info.format), false,
+                                               true)) {
+            return VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE;
         }
         uint32_t sharingFamilies[2];
         info.queueFamilyIndexCount = m_device->SurfaceSharingFamilies(state->encodeInput, sharingFamilies);
@@ -1117,8 +1131,7 @@ VAStatus VkVaVulkanBackend::AcquireImportedImage(SurfaceId id) {
     };
     // The image stays with the transfer until it completes.
     uint64_t value = 0;
-    result = m_device->SubmitCommands(
-        record, access, [image = m_device->decodeDevice->FindSurface(id)]() {}, &value);
+    result = m_device->SubmitCommands(record, access, [image = m_device->decodeDevice->FindSurface(id)]() {}, &value);
     if (result != VK_SUCCESS) {
         driver->Log(VkVaLogLevel::Error, "the imported surface could not be taken from its exporter (%d)\n", result);
         return Lost(result);
@@ -1161,13 +1174,15 @@ vk::video::dec::SurfaceCreateInfo VkVaVulkanBackend::OwnImageInfo(const VulkanSu
     // A surface an encode can read is shared with the encode queue family, and every surface with the
     // family of the copies when that is not the decode family: they use it with no queue family
     // ownership transfer.
-    if (m_device->probe.surfacesEncodeInput) {
+    if (state.encodeInput) {
         info.consumerUsage |= VK_IMAGE_USAGE_VIDEO_ENCODE_SRC_BIT_KHR;
     }
-    info.queueFamilyIndexCount = m_device->SurfaceSharingFamilies(m_device->probe.surfacesEncodeInput, families);
+    info.queueFamilyIndexCount = m_device->SurfaceSharingFamilies(state.encodeInput, families);
     info.pQueueFamilyIndices = (info.queueFamilyIndexCount > 0) ? families : nullptr;
-    info.drmFormatModifier = m_device->SurfaceModifier(info.format);
-    info.exportHandleTypes = (info.drmFormatModifier != 0) ? VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT : 0;
+    if (const auto modifier = m_device->Surfaces(info.format).modifier) {
+        info.drmFormatModifier = *modifier;
+        info.exportHandleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+    }
     return info;
 }
 
@@ -1626,8 +1641,8 @@ VAStatus VkVaVulkanBackend::ExportSurface(VASurfaceID, VkVaSurface& surface, uin
     if (StateOf(surface)->linear) {
         return VA_STATUS_ERROR_INVALID_SURFACE;
     }
-    // An RGB surface's image has no DRM format modifier the backend exports.
-    if (StateOf(surface)->rgb) {
+    // A private surface has no external allocation, even before its first GPU use.
+    if (!m_device->Surfaces(StateOf(surface)->format->format).modifier) {
         return VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE;
     }
     const bool separate = (flags & VA_EXPORT_SURFACE_SEPARATE_LAYERS) != 0;

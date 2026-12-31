@@ -158,6 +158,7 @@ void Mismatches() {
         {"extent width", [](VkVaSurfaceImageKey& k) { k.extentWidth += 16; }},
         {"extent height", [](VkVaSurfaceImageKey& k) { k.extentHeight += 16; }},
         {"usage", [](VkVaSurfaceImageKey& k) { k.usage &= ~0x8000u; }},
+        {"export handles", [](VkVaSurfaceImageKey& k) { k.exportHandleTypes++; }},
         {"modifier", [](VkVaSurfaceImageKey& k) { k.drmFormatModifier = 0; }},
         {"family count", [](VkVaSurfaceImageKey& k) { k.familyCount = 0; }},
         {"family 0", [](VkVaSurfaceImageKey& k) { k.families[0]++; }},

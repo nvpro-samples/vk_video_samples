@@ -108,7 +108,8 @@ VABufferID CodedBufferOf(VAProfile profile, const VkVaPicture& picture) {
 
 }  // namespace
 
-std::vector<VkVaEncodeProbe> VkVaProbeEncode(const VulkanDeviceContext& dev, VkVideoCodecOperationFlagsKHR codecs) {
+std::vector<VkVaEncodeProbe> VkVaProbeEncode(const VulkanDeviceContext& dev, VkVideoCodecOperationFlagsKHR codecs,
+                                             const std::function<bool(const VkVideoFormatPropertiesKHR&)>& accepts) {
     std::vector<VkVaEncodeProbe> probes;
     if (dev.GetVideoEncodeQueueFamilyIdx() < 0) {
         return probes;
@@ -198,7 +199,9 @@ std::vector<VkVaEncodeProbe> VkVaProbeEncode(const VulkanDeviceContext& dev, VkV
             std::vector<VkVideoFormatPropertiesKHR> formats(count, {VK_STRUCTURE_TYPE_VIDEO_FORMAT_PROPERTIES_KHR});
             if (dev.GetPhysicalDeviceVideoFormatPropertiesKHR(physicalDevice, &info, &count, formats.data()) == VK_SUCCESS) {
                 for (uint32_t i = 0; i < count; i++) {
-                    probe.inputFormats.push_back(formats[i].format);
+                    if (!accepts || accepts(formats[i])) {
+                        probe.inputFormats.push_back(formats[i].format);
+                    }
                 }
             }
         }
