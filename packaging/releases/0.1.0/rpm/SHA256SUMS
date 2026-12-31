@@ -1,0 +1,12 @@
+89cd2df41d0745366ab7d86a65c5b1a8ae29fadfe5466b555537bcbd925cbbde  fedora-42-x86_64/vulkan-va-driver-0.1.0-1.fc42.x86_64.rpm
+4680503772d5475c98635e0a7d5b2ccb512cd90dad658b074c406b393ab545bb  fedora-42-x86_64/vulkan-va-driver-tools-0.1.0-1.fc42.x86_64.rpm
+b6684a2c2c09c2830bd18d7a8dccc2f8d111347476f4c22cfdfde06c3baaf2ce  fedora-42-aarch64/vulkan-va-driver-0.1.0-1.fc42.aarch64.rpm
+1f159e24b1eecaac61f6bf48113d4f49c80672ab39ac22943728ea5bd7d861b8  fedora-42-aarch64/vulkan-va-driver-tools-0.1.0-1.fc42.aarch64.rpm
+1f3d879030ca1f77e254c65fc175e889416ae219588f38cc1338d1f257a0093c  el9-x86_64/vulkan-va-driver-0.1.0-1.el9.x86_64.rpm
+e9091bea120c5f4d3f622c1d511bc3d1297e597c623e7efcb9b5a56db20408c8  el9-x86_64/vulkan-va-driver-tools-0.1.0-1.el9.x86_64.rpm
+e7599fafb31625d8c7730fc6a226672afa4aa44db04af88e6594b162b94987ca  el9-aarch64/vulkan-va-driver-0.1.0-1.el9.aarch64.rpm
+c4080674129cdd6c80508ef73d40835a324bbf93da2411cd7170ea6df84b3a8c  el9-aarch64/vulkan-va-driver-tools-0.1.0-1.el9.aarch64.rpm
+cffcd318255559d382e2560816e56dcded55d21ecd1e235ad1aa510172ca0237  el10-x86_64/vulkan-va-driver-0.1.0-1.el10.x86_64.rpm
+8cc53864d818e7d58cfd2c4b93d713299558bd5a787cb9c6e0d3c2598c1812d3  el10-x86_64/vulkan-va-driver-tools-0.1.0-1.el10.x86_64.rpm
+082c16bc734d50810bc1d462d7b1a00986013148a55b13068281ee2822ce3af4  el10-aarch64/vulkan-va-driver-0.1.0-1.el10.aarch64.rpm
+069c1752ba218d075c0f57534e86384a428dd7820cfab36824e002b8aec2830e  el10-aarch64/vulkan-va-driver-tools-0.1.0-1.el10.aarch64.rpm
