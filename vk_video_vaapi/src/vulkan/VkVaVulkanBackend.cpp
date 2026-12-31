@@ -1131,7 +1131,8 @@ VAStatus VkVaVulkanBackend::AcquireImportedImage(SurfaceId id) {
     };
     // The image stays with the transfer until it completes.
     uint64_t value = 0;
-    result = m_device->SubmitCommands(record, access, [image = m_device->decodeDevice->FindSurface(id)]() {}, &value);
+    result = m_device->SubmitCommands(
+        record, access, [image = m_device->decodeDevice->FindSurface(id)]() {}, &value);
     if (result != VK_SUCCESS) {
         driver->Log(VkVaLogLevel::Error, "the imported surface could not be taken from its exporter (%d)\n", result);
         return Lost(result);
