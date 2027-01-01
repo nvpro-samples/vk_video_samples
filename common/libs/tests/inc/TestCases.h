@@ -325,6 +325,36 @@ std::vector<TestCaseConfig> getColorPrimariesTests();
  */
 std::vector<TestCaseConfig> getTransferTests();
 
+// FLAG_INPUT_SCALE: scaled and cropped conversions, validated against the CPU bilinear model.
+TestCaseConfig TC130_NV12_Downscale_1920x1080_to_1280x720();
+TestCaseConfig TC131_NV12_CropUpscale_960x540_to_1920x1080();
+TestCaseConfig TC132_P010_to_NV12_Downscale();
+TestCaseConfig TC133_NV12_to_P010_Upscale();
+TestCaseConfig TC134_RGBA_to_NV12_CropDownscale();
+TestCaseConfig TC135_NV12_Scale_SameSize();
+TestCaseConfig TC150_P210_to_NV12_CropDownscale();
+TestCaseConfig TC151_NV24_to_NV12_Crop_SameSize();
+TestCaseConfig TC152_NV12_to_P410_Upscale();
+TestCaseConfig TC153_YUV444_to_NV16_Downscale();
+TestCaseConfig TC154_RGBA_to_P410_Downscale_OddWidth();
+TestCaseConfig TC155_P210_to_RGBA_CropUpscale();
+TestCaseConfig TC156_NV24_to_RGBA_Downscale_OddSize();
+TestCaseConfig TC157_NV12_to_RGBA_Downscale();
+TestCaseConfig TC158_P212_to_P012_Downscale();
+TestCaseConfig TC159_P410_CropUpscale();
+TestCaseConfig TC160_RGBA_to_P210_Upscale_OddHeight();
+TestCaseConfig TC161_NV16_to_NV12_CropDownscale();
+TestCaseConfig TC162_NV12_to_YUV444_CropUpscale_OddRect();
+TestCaseConfig TC163_YUV444_to_RGBA_Downscale();
+TestCaseConfig TC164_NV12_to_P010_Narrow_SameSize();
+TestCaseConfig TC165_P010_to_NV12_Narrow_Downscale();
+TestCaseConfig TC166_YUV444_to_P012_Narrow_Downscale();
+TestCaseConfig TC167_P012_to_P010_Scale_SameSize();
+TestCaseConfig TC168_RGBA_to_P010_Narrow_Upscale();
+TestCaseConfig TC169_P010_to_RGBA_Narrow_Downscale();
+TestCaseConfig TC170_RGBA_to_Y410_Narrow_Downscale();
+std::vector<TestCaseConfig> getScaleTests();
+
 /**
  * @brief A defined case that no set runs, and the defect that keeps it out
  *

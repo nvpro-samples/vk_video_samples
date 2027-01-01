@@ -259,6 +259,11 @@ struct ConfigureResult {
 struct DecodeContextCreateInfo {
     // The decode queue of the device context the decode context submits to.
     int32_t queueIndex = 0;
+    // Spreads the context's pictures over every decode queue of the device context, round robin from
+    // queue 0, instead of queueIndex: each picture waits on the GPU for the previous one through a
+    // timeline semaphore of the context, so they complete in submission order. On a GPU with one
+    // decode engine per queue, concurrent contexts then share all of them.
+    bool hwLoadBalancing = false;
     // The context creates the surfaces a packet names by the producer's own picture ids, and
     // returns their device ids in SubmitResult::target (see the decode context API rules).
     bool implicitSurfaces = false;
@@ -269,6 +274,8 @@ struct DecodeContextCreateInfo {
 
 class IDecodeDevice : public VkVideoRefCountBase {
    public:
+    // Needs vkDevCtx's physical device: GetCapabilities and GetSurfaceUsage query only that. Surfaces,
+    // timelines, contexts and the access calls need its VkDevice, which the caller creates before them.
     static VkResult Create(const VulkanDeviceContext* vkDevCtx, VkSharedBaseObj<IDecodeDevice>& device);
 
     virtual const VulkanDeviceContext* GetDeviceContext() const = 0;

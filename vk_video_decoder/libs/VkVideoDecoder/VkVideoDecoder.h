@@ -371,6 +371,7 @@ private:
         , m_decodeFramesData(vkDevCtx)
         , m_decodePicCount(0)
         , m_hwLoadBalancingTimelineSemaphore()
+        , m_hwLoadBalancingValue(0)
         , m_dpbAndOutputCoincide(VK_TRUE)
         , m_videoMaintenance1FeaturesSupported(VK_FALSE)
         , m_enableDecodeComputeFilter((enableDecoderFeatures & ENABLE_POST_PROCESS_FILTER) != 0)
@@ -424,7 +425,7 @@ private:
             timelineCreateInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
             timelineCreateInfo.pNext = NULL;
             timelineCreateInfo.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
-            timelineCreateInfo.initialValue = 0LLU; // assuming m_decodePicCount starts at 0.
+            timelineCreateInfo.initialValue = 0LLU; // m_hwLoadBalancingValue starts at 0
 
             VkSemaphoreCreateInfo createInfo;
             createInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
@@ -514,6 +515,8 @@ private:
     // parameters before the device.
     std::vector<std::weak_ptr<VkParserVideoPictureParameters>> m_pictureParametersObjects;
     VkSemaphore m_hwLoadBalancingTimelineSemaphore;
+    // The value m_hwLoadBalancingTimelineSemaphore reaches when the last submitted decode completes.
+    uint64_t    m_hwLoadBalancingValue;
     uint32_t m_dpbAndOutputCoincide : 1;
     uint32_t m_videoMaintenance1FeaturesSupported : 1;
     uint32_t m_enableDecodeComputeFilter : 1;

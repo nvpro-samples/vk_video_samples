@@ -51,6 +51,8 @@ VkFormat toVkFormat(TestFormat format) {
         case TestFormat::P210:   return VK_FORMAT_G10X6_B10X6R10X6_2PLANE_422_UNORM_3PACK16;
         case TestFormat::P212:   return VK_FORMAT_G12X4_B12X4R12X4_2PLANE_422_UNORM_3PACK16;
         case TestFormat::YUV444: return VK_FORMAT_G8_B8_R8_3PLANE_444_UNORM;
+        case TestFormat::NV24:   return VK_FORMAT_G8_B8R8_2PLANE_444_UNORM;
+        case TestFormat::P410:   return VK_FORMAT_G10X6_B10X6R10X6_2PLANE_444_UNORM_3PACK16;
         case TestFormat::Y410:   return VK_FORMAT_A2B10G10R10_UNORM_PACK32;  // Packed AVYU 4:4:4
         case TestFormat::R8:     return VK_FORMAT_R8_UNORM;
         default:                 return VK_FORMAT_UNDEFINED;
@@ -69,6 +71,8 @@ const char* testFormatName(TestFormat format) {
         case TestFormat::P210:   return "P210 (10-bit 4:2:2)";
         case TestFormat::P212:   return "P212 (12-bit 4:2:2)";
         case TestFormat::YUV444: return "YUV444 (8-bit 4:4:4)";
+        case TestFormat::NV24:   return "NV24 (8-bit 4:4:4)";
+        case TestFormat::P410:   return "P410 (10-bit 4:4:4)";
         case TestFormat::Y410:   return "Y410 (10-bit 4:4:4 packed)";
         case TestFormat::R8:     return "R8 (8-bit single-plane)";
         default:                 return "Unknown";
@@ -150,7 +154,25 @@ static bool formatIs16BitSamples(TestFormat format) {
     return (format == TestFormat::P010) ||
            (format == TestFormat::P012) ||
            (format == TestFormat::P210) ||
-           (format == TestFormat::P212);
+           (format == TestFormat::P212) ||
+           (format == TestFormat::P410);
+}
+
+// The bit depth of a format's samples. A 10- or 12-bit code lies in the top bits of a 16-bit word
+// (formatIs16BitSamples()) or, in Y410, in a third of the pixel's 32-bit word.
+static uint32_t formatSampleBits(TestFormat format) {
+    switch (format) {
+        case TestFormat::P012:
+        case TestFormat::P212:
+            return 12;
+        case TestFormat::P010:
+        case TestFormat::P210:
+        case TestFormat::P410:
+        case TestFormat::Y410:
+            return 10;
+        default:
+            return 8;
+    }
 }
 
 static size_t calculateImageSize(TestFormat format, uint32_t width, uint32_t height);
@@ -175,8 +197,9 @@ struct CanonicalFrame {
     uint32_t height{0};
 };
 
-static float readCanonicalSample(const uint8_t* base, const PlaneBufferGeometry& geom,
-                                 uint32_t x, uint32_t y, uint32_t channel, bool is16Bit) {
+// A sample as it is stored: a byte or a 16-bit word.
+static uint32_t readSample(const uint8_t* base, const PlaneBufferGeometry& geom,
+                           uint32_t x, uint32_t y, uint32_t channel, bool is16Bit) {
     const size_t bytesPerChannel = is16Bit ? 2u : 1u;
     const size_t offset = (size_t)geom.offset
                         + (size_t)y * (size_t)geom.rowPitch
@@ -185,9 +208,14 @@ static float readCanonicalSample(const uint8_t* base, const PlaneBufferGeometry&
     if (is16Bit) {
         uint16_t value = 0;
         memcpy(&value, base + offset, sizeof(value));
-        return (float)value / 65535.0f;
+        return value;
     }
-    return (float)base[offset] / 255.0f;
+    return base[offset];
+}
+
+static float readCanonicalSample(const uint8_t* base, const PlaneBufferGeometry& geom,
+                                 uint32_t x, uint32_t y, uint32_t channel, bool is16Bit) {
+    return (float)readSample(base, geom, x, y, channel, is16Bit) / (is16Bit ? 65535.0f : 255.0f);
 }
 
 static void writeCanonicalSample(uint8_t* base, const PlaneBufferGeometry& geom,
@@ -603,8 +631,17 @@ uint32_t describePlanes(TestFormat format, uint32_t width, uint32_t height,
             planes[1] = {VK_IMAGE_ASPECT_PLANE_1_BIT, width / 2, height, 2};
             return 2;
         case TestFormat::P210:
+        case TestFormat::P212:
             planes[0] = {VK_IMAGE_ASPECT_PLANE_0_BIT, width, height, 2};
             planes[1] = {VK_IMAGE_ASPECT_PLANE_1_BIT, width / 2, height, 4};
+            return 2;
+        case TestFormat::NV24:
+            planes[0] = {VK_IMAGE_ASPECT_PLANE_0_BIT, width, height, 1};
+            planes[1] = {VK_IMAGE_ASPECT_PLANE_1_BIT, width, height, 2};
+            return 2;
+        case TestFormat::P410:
+            planes[0] = {VK_IMAGE_ASPECT_PLANE_0_BIT, width, height, 2};
+            planes[1] = {VK_IMAGE_ASPECT_PLANE_1_BIT, width, height, 4};
             return 2;
         case TestFormat::YUV444:
             planes[0] = {VK_IMAGE_ASPECT_PLANE_0_BIT, width, height, 1};
@@ -927,6 +964,12 @@ TestResult FilterTestApp::runTest(const TestCaseConfig& config) {
     VkVideoPictureResourceInfoKHR inputResourceInfo{VK_STRUCTURE_TYPE_VIDEO_PICTURE_RESOURCE_INFO_KHR};
     inputResourceInfo.codedExtent = {config.inputs[0].width, config.inputs[0].height};
     inputResourceInfo.baseArrayLayer = 0;
+    // FLAG_INPUT_SCALE: the input resource names the source rectangle.
+    if ((config.filterFlags & VulkanFilterYuvCompute::FLAG_INPUT_SCALE) != 0) {
+        inputResourceInfo.codedOffset = {static_cast<int32_t>(config.inputs[0].codedOffsetX),
+                                         static_cast<int32_t>(config.inputs[0].codedOffsetY)};
+        inputResourceInfo.codedExtent = {config.inputs[0].codedW(), config.inputs[0].codedH()};
+    }
     
     VkVideoPictureResourceInfoKHR outputResourceInfo{VK_STRUCTURE_TYPE_VIDEO_PICTURE_RESOURCE_INFO_KHR};
     outputResourceInfo.codedExtent = {config.outputs[0].width, config.outputs[0].height};
@@ -1113,6 +1156,10 @@ TestResult FilterTestApp::runTest(const TestCaseConfig& config) {
                 execDesc.outputs[0].postTransferOp = TransferOpType::COPY_IMAGE_TO_BUFFER;
             }
 
+            // FLAG_INPUT_SCALE: the source rectangle, as the input resource info carries it.
+            if ((config.filterFlags & VulkanFilterYuvCompute::FLAG_INPUT_SCALE) != 0) {
+                execDesc.sourceRegion = {inputResourceInfo.codedOffset, inputResourceInfo.codedExtent};
+            }
             vkResult = yuvFilter->RecordCommandBuffer(cmdBuffer, 0 /* bufferIdx */, execDesc);
         } else {
             vkResult = yuvFilter->RecordCommandBuffer(
@@ -1265,11 +1312,15 @@ TestResult FilterTestApp::runTest(const TestCaseConfig& config) {
             // Compare against a CPU reference computed from the bytes that were actually
             // uploaded. An empty reference makes validateOutput fall through to "did we
             // get any bytes back", which a filter that writes garbage -- or writes only
-            // part of the frame -- passes just as happily as a correct one.
-            std::vector<uint8_t> referenceData =
-                generateReferenceOutput(config, firstInputReference);
+            // part of the frame -- passes just as happily as a correct one. validateOutput()
+            // compares a scaled conversion with a model of its own.
+            const bool scaled = (config.filterFlags & VulkanFilterYuvCompute::FLAG_INPUT_SCALE) != 0;
+            std::vector<uint8_t> referenceData;
+            if (!scaled) {
+                referenceData = generateReferenceOutput(config, firstInputReference);
+            }
 
-            if (referenceData.empty() && !firstInputReference.empty()) {
+            if (!scaled && referenceData.empty() && !firstInputReference.empty()) {
                 // No CPU model for this conversion yet. Say so instead of reporting a
                 // pass: an unvalidated case must not look like a validated one.
                 result.passed = false;
@@ -1285,7 +1336,7 @@ TestResult FilterTestApp::runTest(const TestCaseConfig& config) {
 
                 TestResult valResult = validateOutput(config, outputSlot,
                                                      outputImages[0], readbackBuffer,
-                                                     referenceData);
+                                                     referenceData, firstInputReference);
                 result.passed = valResult.passed;
                 result.psnrY = valResult.psnrY;
                 result.psnrCb = valResult.psnrCb;
@@ -1603,18 +1654,25 @@ VkResult FilterTestApp::generateTestPattern(const TestIOSlot& slot,
         }
 
         case TestFormat::NV12:
-        case TestFormat::I420: {
-            // Generate NV12 test pattern by converting from RGBA
+        case TestFormat::I420:
+        case TestFormat::NV24: {
+            // Generate the test pattern by converting from RGBA
             std::vector<uint8_t> rgbaData;
-            generateRGBATestPattern(TestPatternType::ColorBars, 
+            generateRGBATestPattern(slot.pattern,
                                    slot.width, slot.height, rgbaData);
             
             // Convert RGBA to YCbCr using ColorConversion module
             std::vector<uint8_t> yPlane;
             std::vector<uint8_t> uvPlane;
-            convertRGBAtoNV12(rgbaData.data(), slot.width, slot.height,
-                             ColorPrimaries::BT709, ColorRange::Full,
-                             yPlane, uvPlane);
+            if (slot.format == TestFormat::NV24) {
+                convertRGBAtoNV24(rgbaData.data(), slot.width, slot.height,
+                                  ColorPrimaries::BT709, ColorRange::Full,
+                                  yPlane, uvPlane);
+            } else {
+                convertRGBAtoNV12(rgbaData.data(), slot.width, slot.height,
+                                 ColorPrimaries::BT709, ColorRange::Full,
+                                 yPlane, uvPlane);
+            }
             
             // Combine planes for buffer
             patternData.reserve(yPlane.size() + uvPlane.size());
@@ -1626,10 +1684,11 @@ VkResult FilterTestApp::generateTestPattern(const TestIOSlot& slot,
         case TestFormat::P010:
         case TestFormat::P012:
         case TestFormat::P210:
-        case TestFormat::P212: {
+        case TestFormat::P212:
+        case TestFormat::P410: {
             // For 10/12-bit formats, generate 16-bit data
             std::vector<uint8_t> rgbaData;
-            generateRGBATestPattern(TestPatternType::ColorBars,
+            generateRGBATestPattern(slot.pattern,
                                    slot.width, slot.height, rgbaData);
 
             std::vector<uint16_t> yPlane16;
@@ -1646,6 +1705,10 @@ VkResult FilterTestApp::generateTestPattern(const TestIOSlot& slot,
                 convertRGBAtoP012(rgbaData.data(), slot.width, slot.height,
                                   ColorPrimaries::BT709, ColorRange::Full,
                                   yPlane16, uvPlane16);
+            } else if (slot.format == TestFormat::P410) {
+                convertRGBAtoP410(rgbaData.data(), slot.width, slot.height,
+                                  ColorPrimaries::BT709, ColorRange::Full,
+                                  yPlane16, uvPlane16);
             } else {
                 convertRGBAtoP010(rgbaData.data(), slot.width, slot.height,
                                   ColorPrimaries::BT709, ColorRange::Full,
@@ -1660,7 +1723,7 @@ VkResult FilterTestApp::generateTestPattern(const TestIOSlot& slot,
 
         case TestFormat::Y410: {
             std::vector<uint8_t> rgbaData;
-            generateRGBATestPattern(TestPatternType::ColorBars,
+            generateRGBATestPattern(slot.pattern,
                                    slot.width, slot.height, rgbaData);
             convertRGBAtoY410(rgbaData.data(), slot.width, slot.height,
                               ColorPrimaries::BT709, ColorRange::Full, patternData);
@@ -1668,11 +1731,15 @@ VkResult FilterTestApp::generateTestPattern(const TestIOSlot& slot,
         }
         
         default: {
-            // Fallback: generate simple gradient pattern
+            // Fallback: the random pattern's bytes, which differ from plane to plane, or a byte ramp, which
+            // repeats in every plane of a multiple of 256 bytes.
             size_t size = calculateImageSize(slot.format, slot.width, slot.height);
             patternData.resize(size);
+            uint32_t seed = 12345;
             for (size_t i = 0; i < size; i++) {
-                patternData[i] = static_cast<uint8_t>((i * 17) % 256);
+                seed = seed * 1103515245 + 12345;
+                patternData[i] = (slot.pattern == TestPatternType::Random) ? static_cast<uint8_t>((seed >> 16) & 0xFF)
+                                                                           : static_cast<uint8_t>((i * 17) % 256);
             }
             break;
         }
@@ -1816,11 +1883,247 @@ static ValidationResult compareYcbcrComponents(const std::vector<uint8_t>& actua
     return result;
 }
 
+// The plane of component 0 (Y or red), 1 (Cb or green) or 2 (Cr or blue), and its channel in the plane: RGBA
+// holds them in one plane, a 2-plane Y'CbCr format Cb and Cr in plane 1, a 3-plane one each in its own.
+static void planeOfComponent(uint32_t numPlanes, uint32_t component, uint32_t& plane, uint32_t& channel) {
+    plane = ((numPlanes == 1) || (component == 0)) ? 0 : ((numPlanes == 2) ? 1 : component);
+    channel = (numPlanes == 1) ? component : (((numPlanes == 2) && (component != 0)) ? (component - 1) : 0);
+}
+
+// =============================================================================
+// FLAG_INPUT_SCALE: the CPU model of the filter's scaled conversions
+// =============================================================================
+
+// The filter's bilinear readers (GenInputScaleFuncs): one component of the input's source rectangle, in codes of
+// its bit depth, read at the centre of every sample of a grid over the output whose samples cover subX x subY
+// output pixels. A sample of the component lies at the centre of the input pixels it covers; a read interpolates
+// the four samples around the point, and takes the rectangle's edge outside it.
+static std::vector<double> scaleInputComponent(const TestIOSlot& input, const std::vector<uint8_t>& inputData,
+                                               uint32_t component, const TestIOSlot& output, uint32_t subX, uint32_t subY) {
+    PlaneBufferGeometry geometry[TransferResource::kMaxPlanes];
+    const uint32_t numPlanes = calculatePlaneGeometry(input.format, input.width, input.height, geometry);
+    const bool is16Bit = formatIs16BitSamples(input.format);
+    const double codeStep = is16Bit ? static_cast<double>(1u << (16 - formatSampleBits(input.format))) : 1.0;
+    uint32_t plane = 0;
+    uint32_t channel = 0;
+    planeOfComponent(numPlanes, component, plane, channel);
+
+    const uint32_t inSubX = input.width / geometry[plane].width;
+    const uint32_t inSubY = input.height / geometry[plane].height;
+    const int left = static_cast<int>(input.codedOffsetX / inSubX);
+    const int top = static_cast<int>(input.codedOffsetY / inSubY);
+    const int rectWidth = static_cast<int>((input.codedW() + inSubX - 1) / inSubX);
+    const int rectHeight = static_cast<int>((input.codedH() + inSubY - 1) / inSubY);
+    const auto at = [&](int x, int y) {
+        x = left + std::min(std::max(x, 0), rectWidth - 1);
+        y = top + std::min(std::max(y, 0), rectHeight - 1);
+        return readSample(inputData.data(), geometry[plane], static_cast<uint32_t>(x), static_cast<uint32_t>(y),
+                          channel, is16Bit) / codeStep;
+    };
+
+    // Samples of the component per grid sample.
+    const double stepX = (static_cast<double>(input.codedW()) / output.width) * subX / inSubX;
+    const double stepY = (static_cast<double>(input.codedH()) / output.height) * subY / inSubY;
+    const uint32_t gridWidth = (output.width + subX - 1) / subX;
+    const uint32_t gridHeight = (output.height + subY - 1) / subY;
+    std::vector<double> samples(static_cast<size_t>(gridWidth) * gridHeight);
+    for (uint32_t y = 0; y < gridHeight; y++) {
+        const double py = (y + 0.5) * stepY - 0.5;
+        const double by = std::floor(py);
+        const double fy = py - by;
+        const int iy = static_cast<int>(by);
+        for (uint32_t x = 0; x < gridWidth; x++) {
+            const double px = (x + 0.5) * stepX - 0.5;
+            const double bx = std::floor(px);
+            const double fx = px - bx;
+            const int ix = static_cast<int>(bx);
+            const double upper = at(ix, iy) * (1.0 - fx) + at(ix + 1, iy) * fx;
+            const double lower = at(ix, iy + 1) * (1.0 - fx) + at(ix + 1, iy + 1) * fx;
+            samples[static_cast<size_t>(y) * gridWidth + x] = upper * (1.0 - fy) + lower * fy;
+        }
+    }
+    return samples;
+}
+
+// The codes of a Y'CbCr component at a bit depth and range (ITU-T H.273): the code of the value 0, and the codes that
+// its range of values spans, which is 0 to 1 for Y and -0.5 to 0.5 for Cb and Cr.
+struct CodeLevels {
+    double zero;
+    double scale;
+};
+
+static CodeLevels codeLevels(uint32_t bits, ColorRange range, uint32_t component) {
+    const RangeParams levels(bits);
+    const bool limited = (range == ColorRange::Limited);
+    if (component == 0) {
+        return {limited ? (double)levels.yBlack : 0.0,
+                limited ? (double)(levels.yWhite - levels.yBlack) : (double)levels.maxValue};
+    }
+    return {(double)levels.cZero, limited ? (double)levels.cScale : (double)levels.maxValue};
+}
+
+// The exact result of a scaled conversion, before it is rounded to codes: components 0 to 2 (Y, Cb and Cr, or red,
+// green and blue) in codes of the output's bit depth, each on the component's own grid. Returns false for a packed
+// Y'CbCr input, which the filter does not scale.
+static bool scaledOutputCodes(const TestCaseConfig& config, const std::vector<uint8_t>& inputData,
+                              std::vector<double> (&codes)[3]) {
+    const TestIOSlot& input = config.inputs[0];
+    const TestIOSlot& output = config.outputs[0];
+    const ColorPrimaries primaries = fromVkYcbcrModel(config.ycbcrModel);
+    const ColorRange range = fromVkYcbcrRange(config.ycbcrRange);
+    const size_t pixels = static_cast<size_t>(output.width) * output.height;
+    if (input.format == TestFormat::Y410) {
+        return false;
+    }
+    const auto readValues = [&](uint32_t component, uint32_t subX, uint32_t subY) {
+        std::vector<double> samples = scaleInputComponent(input, inputData, component, output, subX, subY);
+        const CodeLevels levels = codeLevels(formatSampleBits(input.format), range, component);
+        for (double& sample : samples) {
+            sample = (sample - levels.zero) / levels.scale;
+        }
+        return samples;
+    };
+
+    if (config.filterType == VulkanFilterYuvCompute::YCBCR2RGBA) {
+        // Luma and chroma both read at each output pixel.
+        for (uint32_t component = 0; component < 3; component++) {
+            codes[component] = readValues(component, 1, 1);
+        }
+        for (size_t i = 0; i < pixels; i++) {
+            const RGBPixel rgb = ycbcrToRgb(YCbCrPixel(codes[0][i], codes[1][i], codes[2][i]), primaries);
+            codes[0][i] = rgb.r * 255.0;
+            codes[1][i] = rgb.g * 255.0;
+            codes[2][i] = rgb.b * 255.0;
+        }
+        return true;
+    }
+
+    const VkMpFormatInfo* mpInfo = YcbcrVkFormatInfo(toVkFormat(output.format));
+    const uint32_t subX = (mpInfo != nullptr) ? (1u << mpInfo->planesLayout.secondaryPlaneSubsampledX) : 1u;
+    const uint32_t subY = (mpInfo != nullptr) ? (1u << mpInfo->planesLayout.secondaryPlaneSubsampledY) : 1u;
+    if (config.filterType == VulkanFilterYuvCompute::RGBA2YCBCR) {
+        // Each output pixel converted from the RGB read at it, and the chroma averaged over the pixels that a chroma
+        // sample covers.
+        const std::vector<double> r = scaleInputComponent(input, inputData, 0, output, 1, 1);
+        const std::vector<double> g = scaleInputComponent(input, inputData, 1, output, 1, 1);
+        const std::vector<double> b = scaleInputComponent(input, inputData, 2, output, 1, 1);
+        const size_t gridWidth = (output.width + subX - 1) / subX;
+        codes[0].resize(pixels);
+        codes[1].assign(gridWidth * ((output.height + subY - 1) / subY), 0.0);
+        codes[2] = codes[1];
+        for (size_t i = 0; i < pixels; i++) {
+            const YCbCrPixel ycbcr = rgbToYCbCr(RGBPixel(r[i] / 255.0, g[i] / 255.0, b[i] / 255.0), primaries);
+            const size_t chroma = ((i / output.width) / subY) * gridWidth + (i % output.width) / subX;
+            codes[0][i] = ycbcr.y;
+            codes[1][chroma] += ycbcr.cb / (subX * subY);
+            codes[2][chroma] += ycbcr.cr / (subX * subY);
+        }
+    } else {
+        codes[0] = readValues(0, 1, 1);
+        codes[1] = readValues(1, subX, subY);
+        codes[2] = readValues(2, subX, subY);
+    }
+    const uint32_t bits = formatSampleBits(output.format);
+    const double maxCode = static_cast<double>((1u << bits) - 1);
+    for (uint32_t component = 0; component < 3; component++) {
+        const CodeLevels levels = codeLevels(bits, range, component);
+        for (double& code : codes[component]) {
+            code = std::min(std::max(code * levels.scale + levels.zero, 0.0), maxCode);
+        }
+    }
+    return true;
+}
+
+// A scaled conversion must write the code nearest to the exact result, which is at most half a code away. The GPU rounds an
+// 8-bit code when it writes the image, and can do that in half precision, whose steps are up to 1/8 of such a code
+// (kHalfPrecision is half a step). The shader computes the position of a read in single precision: an error of up to
+// kPositionError samples, times the largest difference between two neighbouring samples, comes on top where the rectangle
+// and the output differ in size. The bits that a 10- or 12-bit format leaves unused must be zero, and an alpha channel
+// opaque.
+static ValidationResult compareScaledOutput(const TestCaseConfig& config, const std::vector<uint8_t>& inputData,
+                                            const std::vector<uint8_t>& actual) {
+    constexpr double kPositionError = 1.0 / 4096;
+    constexpr double kHalfPrecision = 1.0 / 16;
+    ValidationResult result;
+    const TestIOSlot& input = config.inputs[0];
+    const TestIOSlot& output = config.outputs[0];
+    std::vector<double> codes[3];
+    if (!scaledOutputCodes(config, inputData, codes)) {
+        result.errorMessage = "No CPU model for this scaled conversion";
+        return result;
+    }
+    PlaneBufferGeometry geometry[TransferResource::kMaxPlanes];
+    const uint32_t numPlanes = calculatePlaneGeometry(output.format, output.width, output.height, geometry);
+    if (actual.size() < calculateImageSize(output.format, output.width, output.height)) {
+        result.errorMessage = "The output is too short";
+        return result;
+    }
+
+    const uint32_t bits = formatSampleBits(output.format);
+    const double maxCode = static_cast<double>((1u << bits) - 1);
+    const bool is16Bit = formatIs16BitSamples(output.format);
+    const uint32_t unusedBits = is16Bit ? (16 - bits) : 0;
+    const bool scales = (input.codedW() != output.width) || (input.codedH() != output.height);
+    const double maxAllowed =
+        0.5 + 0.01 + ((bits == 8) ? kHalfPrecision : 0.0) + (scales ? (kPositionError * maxCode) : 0.0);
+    double psnr[3] = {};
+    double maxError[3] = {};
+    size_t invalidSamples = 0;
+    for (uint32_t component = 0; component < 3; component++) {
+        uint32_t plane = 0;
+        uint32_t channel = 0;
+        planeOfComponent(numPlanes, component, plane, channel);
+        const uint32_t width = geometry[plane].width;
+        double sumSq = 0.0;
+        for (size_t i = 0; i < codes[component].size(); i++) {
+            const uint32_t x = static_cast<uint32_t>(i % width);
+            const uint32_t y = static_cast<uint32_t>(i / width);
+            uint32_t code = 0;
+            if (output.format == TestFormat::Y410) {
+                // Cb in bits 9:0, Y in 19:10, Cr in 29:20 and alpha in 31:30.
+                uint32_t word = 0;
+                memcpy(&word, &actual[i * 4], sizeof(word));
+                code = (word >> ((component == 0) ? 10 : ((component == 1) ? 0 : 20))) & 0x3FF;
+                invalidSamples += ((word >> 30) != 3) ? 1 : 0;
+            } else {
+                const uint32_t sample = readSample(actual.data(), geometry[plane], x, y, channel, is16Bit);
+                code = sample >> unusedBits;
+                invalidSamples += (sample != (code << unusedBits)) ? 1 : 0;
+                if (output.format == TestFormat::RGBA8) {
+                    invalidSamples += (readSample(actual.data(), geometry[plane], x, y, 3, false) != 255) ? 1 : 0;
+                }
+            }
+            const double error = code - codes[component][i];
+            maxError[component] = std::max(maxError[component], std::abs(error));
+            sumSq += error * error;
+        }
+        psnr[component] = 10.0 * std::log10((maxCode * maxCode * codes[component].size()) / std::max(sumSq, 1.0e-9));
+    }
+    result.psnrY = psnr[0];
+    result.psnrCb = psnr[1];
+    result.psnrCr = psnr[2];
+    result.maxErrorY = maxError[0];
+    result.maxErrorCb = maxError[1];
+    result.maxErrorCr = maxError[2];
+    result.passed = (maxError[0] <= maxAllowed) && (maxError[1] <= maxAllowed) && (maxError[2] <= maxAllowed) &&
+                    (invalidSamples == 0);
+    char message[256];
+    snprintf(message, sizeof(message),
+             "errors in %u-bit codes: %.3f %.3f %.3f (allowed %.3f), PSNR %.2f %.2f %.2f dB, %zu invalid samples", bits,
+             maxError[0], maxError[1], maxError[2], maxAllowed, psnr[0], psnr[1], psnr[2], invalidSamples);
+    std::cout << "[REFCMP] " << config.name << " " << message << std::endl;
+    if (!result.passed) {
+        result.errorMessage = message;
+    }
+    return result;
+}
+
 TestResult FilterTestApp::validateOutput(const TestCaseConfig& config,
                                         const TestIOSlot& outputSlot,
                                         VkSharedBaseObj<VkImageResource>& outputImage,
                                         VkSharedBaseObj<VkBufferResource>& outputBuffer,
-                                        const std::vector<uint8_t>& referenceData) {
+                                        const std::vector<uint8_t>& referenceData,
+                                        const std::vector<uint8_t>& inputData) {
     TestResult result;
     result.testName = config.name;
     
@@ -1877,6 +2180,16 @@ TestResult FilterTestApp::validateOutput(const TestCaseConfig& config,
                 std::cerr << "[DUMP] FAILED to open " << path << std::endl;
             }
         }
+    }
+
+    if ((config.filterFlags & VulkanFilterYuvCompute::FLAG_INPUT_SCALE) != 0) {
+        const ValidationResult scaled = compareScaledOutput(config, inputData, actualData);
+        result.passed = scaled.passed;
+        result.psnrY = scaled.psnrY;
+        result.psnrCb = scaled.psnrCb;
+        result.psnrCr = scaled.psnrCr;
+        result.errorMessage = scaled.errorMessage;
+        return result;
     }
 
     // Report the raw agreement between GPU output and CPU reference before
@@ -1946,10 +2259,12 @@ TestResult FilterTestApp::validateOutput(const TestCaseConfig& config,
             case TestFormat::I420:
             case TestFormat::NV16:
             case TestFormat::YUV444:
+            case TestFormat::NV24:
             case TestFormat::P010:
             case TestFormat::P012:
             case TestFormat::P210:
-            case TestFormat::P212: {
+            case TestFormat::P212:
+            case TestFormat::P410: {
                 ValidationResult valResult = compareYcbcrComponents(actualData, referenceData, outputSlot.format,
                                                                     outputSlot.width, outputSlot.height,
                                                                     config.tolerance);
@@ -2042,6 +2357,37 @@ TestResult FilterTestApp::validateOutput(const TestCaseConfig& config,
     return result;
 }
 
+// The RGBA picture of a Y'CbCr one in the given format. A limited range sample is taken back to its code at the
+// format's bit depth: Y from 16, Cb and Cr from 128, scaled to the 8-bit ranges 219 and 224 at that depth.
+static std::vector<uint8_t> canonicalToRgba(const CanonicalFrame& frame, TestFormat format, ColorPrimaries primaries,
+                                            ColorRange range) {
+    const size_t pixels = static_cast<size_t>(frame.width) * frame.height;
+    std::vector<uint8_t> rgba(pixels * 4);
+    const uint32_t bits = formatSampleBits(format);
+    // The filter reads a 16-bit container as UNORM16: a 10-bit code v at the top of
+    // it reads as about v / (2^10 - 1).
+    const float codeMax = (float)((1u << bits) - 1);
+    const float step = (float)(1u << (bits - 8));
+    for (size_t i = 0; i < pixels; i++) {
+        YCbCrPixel ycbcr;
+        if (range == ColorRange::Full) {
+            ycbcr.y  = frame.plane[0][i];
+            ycbcr.cb = frame.plane[1][i] - 0.5f;
+            ycbcr.cr = frame.plane[2][i] - 0.5f;
+        } else {
+            ycbcr.y  = (frame.plane[0][i] * codeMax - 16.0f * step) / (219.0f * step);
+            ycbcr.cb = (frame.plane[1][i] * codeMax - 128.0f * step) / (224.0f * step);
+            ycbcr.cr = (frame.plane[2][i] * codeMax - 128.0f * step) / (224.0f * step);
+        }
+        const RGBPixel rgb = ycbcrToRgb(ycbcr, primaries);
+        rgba[i * 4 + 0] = (uint8_t)(rgb.r * 255.0f + 0.5f);
+        rgba[i * 4 + 1] = (uint8_t)(rgb.g * 255.0f + 0.5f);
+        rgba[i * 4 + 2] = (uint8_t)(rgb.b * 255.0f + 0.5f);
+        rgba[i * 4 + 3] = 255;
+    }
+    return rgba;
+}
+
 std::vector<uint8_t> FilterTestApp::generateReferenceOutput(const TestCaseConfig& config,
                                                             const std::vector<uint8_t>& inputData) {
     std::vector<uint8_t> referenceData;
@@ -2049,14 +2395,14 @@ std::vector<uint8_t> FilterTestApp::generateReferenceOutput(const TestCaseConfig
     if (config.inputs.empty() || config.outputs.empty()) {
         return referenceData;
     }
-    
+
     const TestIOSlot& input = config.inputs[0];
     const TestIOSlot& output = config.outputs[0];
     
     // Get color conversion parameters from config
     ColorPrimaries primaries = fromVkYcbcrModel(config.ycbcrModel);
     ColorRange range = fromVkYcbcrRange(config.ycbcrRange);
-    
+
     switch (config.filterType) {
         case VulkanFilterYuvCompute::RGBA2YCBCR: {
             // Convert RGBA input to YCbCr output using CPU reference
@@ -2094,6 +2440,14 @@ std::vector<uint8_t> FilterTestApp::generateReferenceOutput(const TestCaseConfig
                         break;
                     }
                     
+                    case TestFormat::NV24: {
+                        std::vector<uint8_t> uvPlane;
+                        convertRGBAtoNV24(inputData.data(), input.width, input.height,
+                                          primaries, range, referenceData, uvPlane);
+                        referenceData.insert(referenceData.end(), uvPlane.begin(), uvPlane.end());
+                        break;
+                    }
+
                     case TestFormat::YUV444: {
                         std::vector<uint8_t> yPlane, uPlane, vPlane;
                         convertRGBAtoYUV444(inputData.data(), input.width, input.height,
@@ -2113,7 +2467,8 @@ std::vector<uint8_t> FilterTestApp::generateReferenceOutput(const TestCaseConfig
                     case TestFormat::P010:
                     case TestFormat::P012:
                     case TestFormat::P210:
-                    case TestFormat::P212: {
+                    case TestFormat::P212:
+                    case TestFormat::P410: {
                         std::vector<uint16_t> yPlane16, uvPlane16;
                         if (output.format == TestFormat::P210) {
                             convertRGBAtoP210(inputData.data(), input.width, input.height,
@@ -2123,6 +2478,9 @@ std::vector<uint8_t> FilterTestApp::generateReferenceOutput(const TestCaseConfig
                                               primaries, range, yPlane16, uvPlane16);
                         } else if (output.format == TestFormat::P012) {
                             convertRGBAtoP012(inputData.data(), input.width, input.height,
+                                              primaries, range, yPlane16, uvPlane16);
+                        } else if (output.format == TestFormat::P410) {
+                            convertRGBAtoP410(inputData.data(), input.width, input.height,
                                               primaries, range, yPlane16, uvPlane16);
                         } else {
                             convertRGBAtoP010(inputData.data(), input.width, input.height,
@@ -2162,38 +2520,11 @@ std::vector<uint8_t> FilterTestApp::generateReferenceOutput(const TestCaseConfig
                         // semi-planar or Y410. The shader fetches chroma with imageLoad at
                         // srcPos/ratio -- nearest neighbour, no filtering -- so the reference
                         // replicates chroma the same way via the canonical frame, which uses
-                        // the same x/subX, y/subY indexing. A limited range sample is taken back to
-                        // its code at the format's bit depth: Y from 16, Cb and Cr from 128, scaled
-                        // to the 8-bit ranges 219 and 224 at that depth.
+                        // the same x/subX, y/subY indexing.
                         CanonicalFrame frame;
-                        if (!unpackToCanonical(inputData, input.format,
-                                               input.width, input.height, frame)) {
-                            break;
-                        }
-                        referenceData.resize((size_t)input.width * input.height * 4);
-                        const uint32_t bits = (input.format == TestFormat::P012 || input.format == TestFormat::P212) ? 12
-                                              : (formatIs16BitSamples(input.format) || input.format == TestFormat::Y410) ? 10
-                                                                                                                          : 8;
-                        // The filter reads a 16-bit container as UNORM16: a 10-bit code v at the top of
-                        // it reads as about v / (2^10 - 1).
-                        const float codeMax = (float)((1u << bits) - 1);
-                        const float step = (float)(1u << (bits - 8));
-                        for (size_t i = 0; i < (size_t)input.width * input.height; i++) {
-                            YCbCrPixel ycbcr;
-                            if (range == ColorRange::Full) {
-                                ycbcr.y  = frame.plane[0][i];
-                                ycbcr.cb = frame.plane[1][i] - 0.5f;
-                                ycbcr.cr = frame.plane[2][i] - 0.5f;
-                            } else {
-                                ycbcr.y  = (frame.plane[0][i] * codeMax - 16.0f * step) / (219.0f * step);
-                                ycbcr.cb = (frame.plane[1][i] * codeMax - 128.0f * step) / (224.0f * step);
-                                ycbcr.cr = (frame.plane[2][i] * codeMax - 128.0f * step) / (224.0f * step);
-                            }
-                            const RGBPixel rgb = ycbcrToRgb(ycbcr, primaries);
-                            referenceData[i * 4 + 0] = (uint8_t)(rgb.r * 255.0f + 0.5f);
-                            referenceData[i * 4 + 1] = (uint8_t)(rgb.g * 255.0f + 0.5f);
-                            referenceData[i * 4 + 2] = (uint8_t)(rgb.b * 255.0f + 0.5f);
-                            referenceData[i * 4 + 3] = 255;
+                        if (unpackToCanonical(inputData, input.format,
+                                              input.width, input.height, frame)) {
+                            referenceData = canonicalToRgba(frame, input.format, primaries, range);
                         }
                         break;
                     }

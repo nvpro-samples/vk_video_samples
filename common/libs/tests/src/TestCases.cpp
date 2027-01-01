@@ -2002,6 +2002,199 @@ std::vector<TestCaseConfig> getTransferTests() {
 }
 
 // =============================================================================
+// FLAG_INPUT_SCALE cases: a source rectangle of the input scaled to the output
+// =============================================================================
+static TestCaseConfig createScaled(const char* name, VulkanFilterYuvCompute::FilterType filterType, TestFormat inputFormat,
+                                   uint32_t inputWidth, uint32_t inputHeight, uint32_t offsetX, uint32_t offsetY, uint32_t rectWidth,
+                                   uint32_t rectHeight, TestFormat outputFormat, uint32_t outputWidth, uint32_t outputHeight,
+                                   TestPatternType pattern = TestPatternType::ColorBars) {
+    TestCaseConfig config;
+    config.name = name;
+    config.filterType = filterType;
+    config.ycbcrModel = VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709;
+    config.ycbcrRange = VK_SAMPLER_YCBCR_RANGE_ITU_FULL;
+    config.filterFlags = VulkanFilterYuvCompute::FLAG_INPUT_SCALE;
+    TestIOSlot input;
+    input.format = inputFormat;
+    input.width = inputWidth;
+    input.height = inputHeight;
+    input.codedWidth = rectWidth;
+    input.codedHeight = rectHeight;
+    input.codedOffsetX = offsetX;
+    input.codedOffsetY = offsetY;
+    input.pattern = pattern;
+    input.generateTestPattern = true;
+    input.validateOutput = false;
+    config.inputs.push_back(input);
+    TestIOSlot output;
+    output.format = outputFormat;
+    output.width = outputWidth;
+    output.height = outputHeight;
+    output.generateTestPattern = false;
+    output.validateOutput = true;
+    config.outputs.push_back(output);
+    return config;
+}
+
+TestCaseConfig TC130_NV12_Downscale_1920x1080_to_1280x720() {
+    return createScaled("TC130_NV12_Downscale_1920x1080_to_1280x720", VulkanFilterYuvCompute::YCBCRCOPY, TestFormat::NV12, 1920,
+                        1080, 0, 0, 1920, 1080, TestFormat::NV12, 1280, 720);
+}
+TestCaseConfig TC131_NV12_CropUpscale_960x540_to_1920x1080() {
+    return createScaled("TC131_NV12_CropUpscale_960x540_to_1920x1080", VulkanFilterYuvCompute::YCBCRCOPY, TestFormat::NV12, 1280,
+                        720, 64, 32, 960, 540, TestFormat::NV12, 1920, 1080);
+}
+TestCaseConfig TC132_P010_to_NV12_Downscale() {
+    return createScaled("TC132_P010_to_NV12_Downscale", VulkanFilterYuvCompute::YCBCRCOPY, TestFormat::P010, 1920, 1080, 0, 0,
+                        1920, 1080, TestFormat::NV12, 960, 540);
+}
+TestCaseConfig TC133_NV12_to_P010_Upscale() {
+    return createScaled("TC133_NV12_to_P010_Upscale", VulkanFilterYuvCompute::YCBCRCOPY, TestFormat::NV12, 640, 360, 0, 0, 640,
+                        360, TestFormat::P010, 1920, 1080);
+}
+TestCaseConfig TC134_RGBA_to_NV12_CropDownscale() {
+    return createScaled("TC134_RGBA_to_NV12_CropDownscale", VulkanFilterYuvCompute::RGBA2YCBCR, TestFormat::RGBA8, 1920, 1080, 100,
+                        60, 1600, 900, TestFormat::NV12, 1280, 720);
+}
+TestCaseConfig TC135_NV12_Scale_SameSize() {
+    return createScaled("TC135_NV12_Scale_SameSize", VulkanFilterYuvCompute::YCBCRCOPY, TestFormat::NV12, 1920, 1080, 0, 0, 1920,
+                        1080, TestFormat::NV12, 1920, 1080);
+}
+
+// The cases below read 4:2:2 or 4:4:4, write it, convert a scaled Y'CbCr picture to RGBA, or change the bit depth in narrow
+// range. Their input is random in every plane: a chroma sample read from a neighbouring row or column, or from the other
+// chroma component, is far from the reference.
+static TestCaseConfig createScaledRandom(const char* name, VulkanFilterYuvCompute::FilterType filterType, TestFormat inputFormat,
+                                         uint32_t inputWidth, uint32_t inputHeight, uint32_t offsetX, uint32_t offsetY,
+                                         uint32_t rectWidth, uint32_t rectHeight, TestFormat outputFormat, uint32_t outputWidth,
+                                         uint32_t outputHeight) {
+    return createScaled(name, filterType, inputFormat, inputWidth, inputHeight, offsetX, offsetY, rectWidth, rectHeight,
+                        outputFormat, outputWidth, outputHeight, TestPatternType::Random);
+}
+static TestCaseConfig narrowRange(TestCaseConfig config) {
+    config.ycbcrRange = VK_SAMPLER_YCBCR_RANGE_ITU_NARROW;
+    return config;
+}
+
+TestCaseConfig TC150_P210_to_NV12_CropDownscale() {
+    return createScaledRandom("TC150_P210_to_NV12_CropDownscale", VulkanFilterYuvCompute::YCBCRCOPY, TestFormat::P210, 1920, 1080,
+                              64, 33, 1600, 901, TestFormat::NV12, 1280, 720);
+}
+TestCaseConfig TC151_NV24_to_NV12_Crop_SameSize() {
+    return createScaledRandom("TC151_NV24_to_NV12_Crop_SameSize", VulkanFilterYuvCompute::YCBCRCOPY, TestFormat::NV24, 1280, 720,
+                              31, 17, 960, 540, TestFormat::NV12, 960, 540);
+}
+TestCaseConfig TC152_NV12_to_P410_Upscale() {
+    return createScaledRandom("TC152_NV12_to_P410_Upscale", VulkanFilterYuvCompute::YCBCRCOPY, TestFormat::NV12, 640, 360, 0, 0,
+                              640, 360, TestFormat::P410, 1280, 720);
+}
+TestCaseConfig TC153_YUV444_to_NV16_Downscale() {
+    return createScaledRandom("TC153_YUV444_to_NV16_Downscale", VulkanFilterYuvCompute::YCBCRCOPY, TestFormat::YUV444, 1920, 1080,
+                              0, 0, 1920, 1080, TestFormat::NV16, 1280, 720);
+}
+TestCaseConfig TC154_RGBA_to_P410_Downscale_OddWidth() {
+    return createScaledRandom("TC154_RGBA_to_P410_Downscale_OddWidth", VulkanFilterYuvCompute::RGBA2YCBCR, TestFormat::RGBA8, 1280,
+                              720, 0, 0, 1280, 720, TestFormat::P410, 961, 540);
+}
+TestCaseConfig TC155_P210_to_RGBA_CropUpscale() {
+    return createScaledRandom("TC155_P210_to_RGBA_CropUpscale", VulkanFilterYuvCompute::YCBCR2RGBA, TestFormat::P210, 640, 360, 2,
+                              1, 638, 359, TestFormat::RGBA8, 1280, 720);
+}
+TestCaseConfig TC156_NV24_to_RGBA_Downscale_OddSize() {
+    return createScaledRandom("TC156_NV24_to_RGBA_Downscale_OddSize", VulkanFilterYuvCompute::YCBCR2RGBA, TestFormat::NV24, 1280,
+                              720, 0, 0, 1280, 720, TestFormat::RGBA8, 641, 361);
+}
+TestCaseConfig TC157_NV12_to_RGBA_Downscale() {
+    return createScaledRandom("TC157_NV12_to_RGBA_Downscale", VulkanFilterYuvCompute::YCBCR2RGBA, TestFormat::NV12, 1920, 1080, 0,
+                              0, 1920, 1080, TestFormat::RGBA8, 1280, 720);
+}
+TestCaseConfig TC158_P212_to_P012_Downscale() {
+    return createScaledRandom("TC158_P212_to_P012_Downscale", VulkanFilterYuvCompute::YCBCRCOPY, TestFormat::P212, 1920, 1080, 0, 0,
+                              1920, 1080, TestFormat::P012, 1280, 720);
+}
+TestCaseConfig TC159_P410_CropUpscale() {
+    return createScaledRandom("TC159_P410_CropUpscale", VulkanFilterYuvCompute::YCBCRCOPY, TestFormat::P410, 1280, 720, 5, 3, 601,
+                              401, TestFormat::P410, 1280, 720);
+}
+TestCaseConfig TC160_RGBA_to_P210_Upscale_OddHeight() {
+    return createScaledRandom("TC160_RGBA_to_P210_Upscale_OddHeight", VulkanFilterYuvCompute::RGBA2YCBCR, TestFormat::RGBA8, 640,
+                              360, 0, 0, 640, 360, TestFormat::P210, 960, 541);
+}
+TestCaseConfig TC161_NV16_to_NV12_CropDownscale() {
+    return createScaledRandom("TC161_NV16_to_NV12_CropDownscale", VulkanFilterYuvCompute::YCBCRCOPY, TestFormat::NV16, 1920, 1080,
+                              64, 33, 1600, 901, TestFormat::NV12, 1280, 720);
+}
+TestCaseConfig TC162_NV12_to_YUV444_CropUpscale_OddRect() {
+    return createScaledRandom("TC162_NV12_to_YUV444_CropUpscale_OddRect", VulkanFilterYuvCompute::YCBCRCOPY, TestFormat::NV12, 1280,
+                              720, 64, 32, 641, 361, TestFormat::YUV444, 1280, 720);
+}
+TestCaseConfig TC163_YUV444_to_RGBA_Downscale() {
+    return createScaledRandom("TC163_YUV444_to_RGBA_Downscale", VulkanFilterYuvCompute::YCBCR2RGBA, TestFormat::YUV444, 1920, 1080,
+                              0, 0, 1920, 1080, TestFormat::RGBA8, 1280, 720);
+}
+TestCaseConfig TC164_NV12_to_P010_Narrow_SameSize() {
+    // Every 10-bit code is four times the 8-bit one.
+    return narrowRange(createScaledRandom("TC164_NV12_to_P010_Narrow_SameSize", VulkanFilterYuvCompute::YCBCRCOPY,
+                                          TestFormat::NV12, 1280, 720, 0, 0, 1280, 720, TestFormat::P010, 1280, 720));
+}
+TestCaseConfig TC165_P010_to_NV12_Narrow_Downscale() {
+    return narrowRange(createScaledRandom("TC165_P010_to_NV12_Narrow_Downscale", VulkanFilterYuvCompute::YCBCRCOPY,
+                                          TestFormat::P010, 1920, 1080, 0, 0, 1920, 1080, TestFormat::NV12, 1280, 720));
+}
+TestCaseConfig TC166_YUV444_to_P012_Narrow_Downscale() {
+    return narrowRange(createScaledRandom("TC166_YUV444_to_P012_Narrow_Downscale", VulkanFilterYuvCompute::YCBCRCOPY,
+                                          TestFormat::YUV444, 1280, 720, 0, 0, 1280, 720, TestFormat::P012, 960, 540));
+}
+TestCaseConfig TC167_P012_to_P010_Scale_SameSize() {
+    return createScaledRandom("TC167_P012_to_P010_Scale_SameSize", VulkanFilterYuvCompute::YCBCRCOPY, TestFormat::P012, 1280, 720,
+                              0, 0, 1280, 720, TestFormat::P010, 1280, 720);
+}
+TestCaseConfig TC168_RGBA_to_P010_Narrow_Upscale() {
+    return narrowRange(createScaledRandom("TC168_RGBA_to_P010_Narrow_Upscale", VulkanFilterYuvCompute::RGBA2YCBCR,
+                                          TestFormat::RGBA8, 640, 360, 0, 0, 640, 360, TestFormat::P010, 1280, 720));
+}
+TestCaseConfig TC169_P010_to_RGBA_Narrow_Downscale() {
+    return narrowRange(createScaledRandom("TC169_P010_to_RGBA_Narrow_Downscale", VulkanFilterYuvCompute::YCBCR2RGBA,
+                                          TestFormat::P010, 1280, 720, 0, 0, 1280, 720, TestFormat::RGBA8, 960, 540));
+}
+TestCaseConfig TC170_RGBA_to_Y410_Narrow_Downscale() {
+    return narrowRange(createScaledRandom("TC170_RGBA_to_Y410_Narrow_Downscale", VulkanFilterYuvCompute::RGBA2YCBCR,
+                                          TestFormat::RGBA8, 1280, 720, 0, 0, 1280, 720, TestFormat::Y410, 960, 540));
+}
+
+std::vector<TestCaseConfig> getScaleTests() {
+    return {
+        TC130_NV12_Downscale_1920x1080_to_1280x720(),
+        TC131_NV12_CropUpscale_960x540_to_1920x1080(),
+        TC132_P010_to_NV12_Downscale(),
+        TC133_NV12_to_P010_Upscale(),
+        TC134_RGBA_to_NV12_CropDownscale(),
+        TC135_NV12_Scale_SameSize(),
+        TC150_P210_to_NV12_CropDownscale(),
+        TC151_NV24_to_NV12_Crop_SameSize(),
+        TC152_NV12_to_P410_Upscale(),
+        TC153_YUV444_to_NV16_Downscale(),
+        TC154_RGBA_to_P410_Downscale_OddWidth(),
+        TC155_P210_to_RGBA_CropUpscale(),
+        TC156_NV24_to_RGBA_Downscale_OddSize(),
+        TC157_NV12_to_RGBA_Downscale(),
+        TC158_P212_to_P012_Downscale(),
+        TC159_P410_CropUpscale(),
+        TC160_RGBA_to_P210_Upscale_OddHeight(),
+        TC161_NV16_to_NV12_CropDownscale(),
+        TC162_NV12_to_YUV444_CropUpscale_OddRect(),
+        TC163_YUV444_to_RGBA_Downscale(),
+        TC164_NV12_to_P010_Narrow_SameSize(),
+        TC165_P010_to_NV12_Narrow_Downscale(),
+        TC166_YUV444_to_P012_Narrow_Downscale(),
+        TC167_P012_to_P010_Scale_SameSize(),
+        TC168_RGBA_to_P010_Narrow_Upscale(),
+        TC169_P010_to_RGBA_Narrow_Downscale(),
+        TC170_RGBA_to_Y410_Narrow_Downscale(),
+    };
+}
+
+// =============================================================================
 // Disabled cases
 // =============================================================================
 

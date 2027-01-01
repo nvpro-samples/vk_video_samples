@@ -73,7 +73,7 @@ Comprehensive test runner that runs both standalone and integration tests:
 ## Test Sets
 
 `--list` prints each set and the disabled cases. `--all` runs the standard, regression,
-production, buffer I/O and transfer sets; the smoke and primaries sets are subsets of the
+production, buffer I/O, transfer and scale sets; the smoke and primaries sets are subsets of the
 standard set.
 
 | Set | Option | What it holds |
@@ -85,6 +85,7 @@ standard set.
 | Color primaries | `--primaries` | BT.601, BT.709, BT.2020 |
 | Buffer I/O | in `--all` | A buffer input or output for RGBA to YCbCr, YCbCr to RGBA and the YCbCr copy |
 | Transfer | in `--all` | Pre- and post-transfer around the filter, and the transfer-only filter types |
+| Scale | in `--all` | A source rectangle scaled to the output (`FLAG_INPUT_SCALE`), for 4:2:0, 4:2:2, 4:4:4 and RGBA inputs and outputs at 8, 10 and 12 bits; every sample must be the code nearest to the exact result of a CPU model |
 
 ### The 2x2 subsampled output
 
@@ -120,7 +121,10 @@ no set and not disabled, or is both.
 | I420 | 3-plane | 8-bit | 4:2:0 | ✅ |
 | NV16 | 2-plane | 8-bit | 4:2:2 | ✅ |
 | P210 | 2-plane | 10-bit | 4:2:2 | ✅ |
+| P212 | 2-plane | 12-bit | 4:2:2 | ✅ |
 | YUV444 | 3-plane | 8-bit | 4:4:4 | ✅ |
+| NV24 | 2-plane | 8-bit | 4:4:4 | ✅ |
+| P410 | 2-plane | 10-bit | 4:4:4 | ✅ |
 | Y410 | Packed | 10-bit | 4:4:4 | ✅ |
 
 ## Known Issues

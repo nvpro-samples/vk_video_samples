@@ -468,6 +468,26 @@ void convertRGBAtoP212(const uint8_t* rgba,
                        std::vector<uint16_t>& uvPlane);
 
 /**
+ * @brief Convert RGBA buffer to P410 (10-bit 4:4:4)
+ *
+ * The 4:4:4 sibling of P010 and P210: one chroma sample per pixel.
+ */
+void convertRGBAtoP410(const uint8_t* rgba,
+                       uint32_t width, uint32_t height,
+                       ColorPrimaries primaries, ColorRange range,
+                       std::vector<uint16_t>& yPlane,
+                       std::vector<uint16_t>& uvPlane);
+
+/**
+ * @brief Convert RGBA buffer to NV24 (8-bit 4:4:4, interleaved chroma)
+ */
+void convertRGBAtoNV24(const uint8_t* rgba,
+                       uint32_t width, uint32_t height,
+                       ColorPrimaries primaries, ColorRange range,
+                       std::vector<uint8_t>& yPlane,
+                       std::vector<uint8_t>& uvPlane);
+
+/**
  * @brief Convert RGBA buffer to I420 (3-plane)
  */
 void convertRGBAtoI420(const uint8_t* rgba,
