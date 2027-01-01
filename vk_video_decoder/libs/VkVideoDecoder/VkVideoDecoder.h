@@ -534,6 +534,8 @@ private:
     uint32_t m_preferDistinctOutput : 1;
     uint32_t m_resetDecoder : 1;
     uint32_t m_dumpDecodeData : 1;
+    // Per-session associations: top field (1), bottom field (2), frame (4).
+    uint8_t m_h264DpbPictures[vk::video::dec::MaxBoundSlots]{};
     uint32_t m_numImageTypes;
     uint32_t m_numImageTypesEnabled;
     DecodeFrameBufferIf::ImageSpecsIndex m_imageSpecsIndex;

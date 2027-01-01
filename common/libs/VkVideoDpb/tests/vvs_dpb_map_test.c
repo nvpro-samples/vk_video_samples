@@ -440,6 +440,7 @@ static void CaseLowestFree(void) {
     r = Decode(map, 3, 0, 2, e, 1);
     CHECK(r.setupSlotIndex == 0, "the released slot 0 is reused: %d", r.setupSlotIndex);
     CHECK((r.releasedSurfaceCount == 1) && (r.releasedSurfaces[0] == 1), "surface 1 released");
+    CHECK(r.releasedSlotMask == 1U, "slot 0 released even though reused by the setup");
     vvsDpbMapDestroy(map, NULL);
 }
 

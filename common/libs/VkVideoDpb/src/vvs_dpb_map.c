@@ -238,6 +238,7 @@ static void ReleaseUnlisted(VvsDpbMap map, const VvsDpbMapDecodeInfo* info, VvsD
     }
     for (i = 0; i < releaseCount; i++) {
         result->releasedSurfaces[result->releasedSurfaceCount++] = map->slots[release[i]].surface;
+        result->releasedSlotMask |= 1U << release[i];
         ClearSlot(&map->slots[release[i]]);
     }
 }
