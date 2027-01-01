@@ -1,0 +1,8 @@
+/* The VA driver exports only its init functions: libva opens drivers RTLD_GLOBAL, so any other
+ * exported symbol could interpose on the application's. */
+{
+    global:
+        __vaDriverInit_1_*;
+    local:
+        *;
+};
