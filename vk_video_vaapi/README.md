@@ -160,6 +160,14 @@ On Ubuntu the driver directory is typically `/usr/lib/x86_64-linux-gnu/dri` on x
 On a machine with several GPUs, the client chooses the render node. The driver uses the Vulkan
 device behind that node, or the one `VULKAN_VA_DEVICE_UUID` names.
 
+## Packages
+
+[packaging/README.md](../packaging/README.md) builds Debian and Ubuntu packages (`va-driver-vulkan`,
+`va-driver-vulkan-tools`) and Fedora and Enterprise Linux packages (`vulkan-va-driver`,
+`vulkan-va-driver-tools`) from a checkout, in a container or on the build machine. They install the
+driver into libva's driver directory as `vulkan_drv_video.so`. It is still selected with
+`LIBVA_DRIVER_NAME=vulkan`.
+
 ## Checking with vainfo
 
 After selecting the driver, choose the node that belongs to your GPU. Use that same node in

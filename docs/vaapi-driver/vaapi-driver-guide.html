@@ -53,6 +53,7 @@ a.term:hover, a.term:focus { background: #def6f5; color: #104f62; }
 <li><a href="#requirements">Requirements</a></li>
 <li><a href="#building">Building</a></li>
 <li><a href="#installing-and-selecting-the-driver">Installing and selecting the driver</a></li>
+<li><a href="#packages">Packages</a></li>
 <li><a href="#checking-with-vainfo">Checking with vainfo</a></li>
 <li><a href="#using-it-with-ffmpeg">Using it with FFmpeg</a></li>
 <li><a href="#using-it-with-chromium">Using it with Chromium</a></li>
@@ -153,6 +154,8 @@ unset LIBVA_DRIVERS_PATH
 export LIBVA_DRIVER_NAME=vulkan</code></pre>
 <p><code>cmake --install</code> installs the driver as the component <code>driver</code>, and the capture driver and the tools as <code>tools</code>, under <code>CMAKE_INSTALL_PREFIX</code>: into libva's driver directory when it lies under the prefix, as it does for <code>/usr</code>, otherwise into <code>&lt;libdir&gt;/dri</code>. This tree's default prefix is <code>build/install/&lt;build type&gt;</code>; a driver-only build (<code>VKVA_DRIVER_ONLY</code>) takes the prefix it is given.</p>
 <p>On Ubuntu the driver directory is typically <code>/usr/lib/x86_64-linux-gnu/dri</code> on x86-64 or <code>/usr/lib/aarch64-linux-gnu/dri</code> on Arm64. Keep <code>LIBVA_DRIVER_NAME=vulkan</code> set. On a machine with several GPUs, the client chooses the render node. The driver uses the Vulkan device behind that node, or the one <code>VULKAN_VA_DEVICE_UUID</code> names.</p>
+<h2 id="packages">Packages</h2>
+<p><a href="../../packaging/README.md">packaging/README.md</a> builds Debian and Ubuntu packages (<code>va-driver-vulkan</code>, <code>va-driver-vulkan-tools</code>) and Fedora and Enterprise Linux packages (<code>vulkan-va-driver</code>, <code>vulkan-va-driver-tools</code>) from a checkout, in a container or on the build machine. They install the driver into libva's driver directory as <code>vulkan_drv_video.so</code>. It is still selected with <code>LIBVA_DRIVER_NAME=vulkan</code>.</p>
 <h2 id="checking-with-vainfo">Checking with vainfo</h2>
 <p>After selecting the driver, choose the node that belongs to your GPU. Use that same node in the examples below. Setting <code>VULKAN_VA_DEVICE_UUID</code> to another GPU can break buffer sharing.</p>
 <pre><code class="language-bash">ls /dev/dri/renderD*
