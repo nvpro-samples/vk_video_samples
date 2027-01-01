@@ -534,13 +534,16 @@ on a compute queue and writes every second one back.
 - `QuerySurface` reports `busy` while any access runs.
 - Each decode records a result-status query: inline with `VK_KHR_video_maintenance1`
   (`VK_VIDEO_SESSION_CREATE_INLINE_QUERIES_BIT_KHR`), or in a query pool otherwise. The status is
-  read once, after the decode completes, and kept with the surfaces the decode wrote
-  (`DecodeJobStatus` in `VkVideoDecodeStatus.h`). The context reads it before it reuses the query
+  taken from the query once the decode is complete, and kept with the surfaces the decode wrote
+  (`DecodeJobStatus` in `VkVideoDecodeStatus.h`). The context takes it before it reuses the query
   slot.
+- The semaphore a decode signals covers all commands of its submission, because no pipeline stage
+  stands for the end of a query. A query that still has no result after the signal is read again for
+  up to 10 milliseconds (`kMaxStatusDelay`).
 - Any status other than `VK_QUERY_RESULT_STATUS_COMPLETE_KHR` is a decode error:
   `DecodeStatusResult` maps it to `VK_ERROR_INVALID_VIDEO_STD_PARAMETERS_KHR`. This includes
-  `VK_QUERY_RESULT_STATUS_NOT_READY_KHR` after the decode completed, and any positive status an
-  implementation defines.
+  `VK_QUERY_RESULT_STATUS_NOT_READY_KHR` after that delay, and any positive status an implementation
+  defines.
 - The second field of a frame keeps the first field's error.
 - A device without result-status queries records none; its complete decodes report success.
 
@@ -610,7 +613,7 @@ The decoder sample takes `--packetTrace`, `--packetRecord` and `--packetReplay`.
 | `PacketEquivalence` | same | `scripts/packet_equivalence.py`, which compares two producers' packet traces of one stream |
 | `AdapterTracePictureHold` | same | a picture held while 2000 others are reserved, decoded and freed |
 | `VkVideoDpbMap` | `common/libs/VkVideoDpb/tests/vvs_dpb_map_test.c` | the slot mapper's rules and errors |
-| `DecodeSurfaceStatus` | `vk_video_decoder/test/decoder-interface/` | the `VkResult` of each result status, and a job status read once |
+| `DecodeSurfaceStatus` | `vk_video_decoder/test/decoder-interface/` | the `VkResult` of each result status, and a job status that is kept, arrives late or never arrives |
 | `DecodeSurfaceAccess` | same | the access record: a read waits for the last write, a write for that and every read |
 | `vk-video-dec-header-alone-*` | same | `VkVideoDecodePacket.h` and `VkVideoDecodeDevice.h` each compile alone |
 | `DecoderLinearOutputPath` | `vk_video_decoder/test/linear-output-path/` | the choice of the linear output path (`VkVideoDecoderLinearOutputPath.h`) |

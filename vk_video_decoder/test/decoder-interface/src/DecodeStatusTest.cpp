@@ -16,10 +16,12 @@
 
 /*
  * The decode status a surface reports, without a device: the VkResult each result status maps to,
- * and the job status that reads its query once and keeps what it read.
+ * and the job status that keeps what its query reported, also when the query has no result for some
+ * time after the job's completion, or never one.
  */
 
 #include <atomic>
+#include <chrono>
 #include <climits>
 #include <cstdio>
 #include <thread>
@@ -95,21 +97,69 @@ void TestNoQuery() {
 
 void TestReadErrors() {
     std::atomic<int> calls(0);
-    DecodeJobStatus notReady(Reader(VK_NOT_READY, VK_QUERY_RESULT_STATUS_COMPLETE_KHR, &calls));
     VkQueryResultStatusKHR read = VK_QUERY_RESULT_STATUS_COMPLETE_KHR;
-    Check(notReady.Read(&read) == VK_ERROR_INVALID_VIDEO_STD_PARAMETERS_KHR, "a query with no result is a decode error");
-    Check(read == VK_QUERY_RESULT_STATUS_NOT_READY_KHR, "a query with no result is NOT_READY");
-
     DecodeJobStatus lost(Reader(VK_ERROR_DEVICE_LOST, VK_QUERY_RESULT_STATUS_COMPLETE_KHR, &calls));
     Check(lost.Read(&read) == VK_ERROR_DEVICE_LOST, "a failed read reports its error");
     Check(read == VK_QUERY_RESULT_STATUS_ERROR_KHR, "a failed read is ERROR");
     Check(lost.Read(&read) == VK_ERROR_DEVICE_LOST, "a failed read is kept");
-    Check(calls == 2, "each query is read once");
+    Check(calls == 1, "a failed read is not repeated");
 
     const std::shared_ptr<DecodeJobStatus> failed = DecodeJobStatus::Failed(VK_ERROR_OUT_OF_DEVICE_MEMORY);
     Check(failed->IsRead(), "a failed submit has nothing to read");
     Check(failed->Read(&read) == VK_ERROR_OUT_OF_DEVICE_MEMORY, "a failed submit reports its error");
     Check(read == VK_QUERY_RESULT_STATUS_ERROR_KHR, "a failed submit is ERROR");
+}
+
+// A status that is available some time after the job's completion, and one that never is.
+void TestLateStatus() {
+    using Clock = std::chrono::steady_clock;
+    const int32_t statuses[] = {VK_QUERY_RESULT_STATUS_COMPLETE_KHR, VK_QUERY_RESULT_STATUS_ERROR_KHR};
+    for (const int32_t status : statuses) {
+        for (const VkResult early : {VK_NOT_READY, VK_SUCCESS}) {
+            int missed = 0;
+            int found = 0;
+            Clock::time_point first;
+            DecodeJobStatus late([status, early, &missed, &found, &first](VkQueryResultStatusKHR* pStatus) {
+                const Clock::time_point now = Clock::now();
+                if (missed == 0) {
+                    first = now;
+                }
+                const bool available = (now - first >= std::chrono::milliseconds(1));
+                (available ? found : missed)++;
+                *pStatus = available ? static_cast<VkQueryResultStatusKHR>(status) : VK_QUERY_RESULT_STATUS_NOT_READY_KHR;
+                return available ? VK_SUCCESS : early;
+            });
+            for (int i = 0; i < 2; i++) {
+                VkQueryResultStatusKHR read = VK_QUERY_RESULT_STATUS_NOT_READY_KHR;
+                Check(late.Read(&read) == DecodeStatusResult(static_cast<VkQueryResultStatusKHR>(status)),
+                      "a late status has the result of any other");
+                Check(read == status, "a late status is reported");
+            }
+            Check((missed >= 1) && (found == 1), "a late status is read until it is available, and no more");
+        }
+    }
+
+    // The thread is suspended after its second read for longer than it waits, and the status comes meanwhile.
+    int attempts = 0;
+    DecodeJobStatus suspended([&attempts](VkQueryResultStatusKHR* pStatus) {
+        attempts++;
+        *pStatus = (attempts > 2) ? VK_QUERY_RESULT_STATUS_COMPLETE_KHR : VK_QUERY_RESULT_STATUS_NOT_READY_KHR;
+        if (attempts == 2) {
+            std::this_thread::sleep_for(2 * DecodeJobStatus::kMaxStatusDelay);
+        }
+        return VK_SUCCESS;
+    });
+    Check((suspended.Read() == VK_SUCCESS) && (attempts == 3), "a suspended thread reads the query once more");
+
+    std::atomic<int> calls(0);
+    DecodeJobStatus missing(Reader(VK_NOT_READY, VK_QUERY_RESULT_STATUS_COMPLETE_KHR, &calls));
+    VkQueryResultStatusKHR read = VK_QUERY_RESULT_STATUS_COMPLETE_KHR;
+    const auto start = std::chrono::steady_clock::now();
+    Check(missing.Read(&read) == VK_ERROR_INVALID_VIDEO_STD_PARAMETERS_KHR, "a query with no result is a decode error");
+    Check(read == VK_QUERY_RESULT_STATUS_NOT_READY_KHR, "a query with no result is NOT_READY");
+    Check(std::chrono::steady_clock::now() - start >= DecodeJobStatus::kMaxStatusDelay, "a missing status is waited for");
+    const int reads = calls;
+    Check((missing.Read() == VK_ERROR_INVALID_VIDEO_STD_PARAMETERS_KHR) && (calls == reads), "and not waited for again");
 }
 
 VkResult ReadFrame(int32_t first, int32_t second, VkQueryResultStatusKHR* pStatus, int* pCalls) {
@@ -166,6 +216,34 @@ void TestThreads() {
     }
 }
 
+// Two threads that read a frame while the status of its first field, an error, is late: both report it.
+void TestThreadsLateFirstField() {
+    for (int round = 0; round < 50; round++) {
+        const auto available = std::chrono::steady_clock::now() + std::chrono::milliseconds(1);
+        auto firstField = std::make_shared<DecodeJobStatus>([available](VkQueryResultStatusKHR* pStatus) {
+            *pStatus = VK_QUERY_RESULT_STATUS_ERROR_KHR;
+            return (std::chrono::steady_clock::now() < available) ? VK_NOT_READY : VK_SUCCESS;
+        });
+        std::atomic<int> calls(0);
+        DecodeJobStatus frame(Reader(VK_SUCCESS, VK_QUERY_RESULT_STATUS_COMPLETE_KHR, &calls), firstField);
+        std::atomic<int> errors(0);
+        std::vector<std::thread> threads;
+        for (int t = 0; t < 2; t++) {
+            threads.emplace_back([&frame, &errors]() {
+                VkQueryResultStatusKHR read = VK_QUERY_RESULT_STATUS_NOT_READY_KHR;
+                if ((frame.Read(&read) != VK_ERROR_INVALID_VIDEO_STD_PARAMETERS_KHR) ||
+                    (read != VK_QUERY_RESULT_STATUS_ERROR_KHR)) {
+                    errors++;
+                }
+            });
+        }
+        for (std::thread& thread : threads) {
+            thread.join();
+        }
+        Check(errors == 0, "every thread sees the late error of the first field");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -173,8 +251,10 @@ int main() {
     TestReadOnce();
     TestNoQuery();
     TestReadErrors();
+    TestLateStatus();
     TestFields();
     TestThreads();
+    TestThreadsLateFirstField();
     if (g_failures != 0) {
         fprintf(stderr, "%d checks failed\n", g_failures);
         return 1;

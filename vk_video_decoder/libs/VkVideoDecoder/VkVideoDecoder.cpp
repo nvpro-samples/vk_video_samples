@@ -2415,22 +2415,25 @@ VkResult VkVideoDecoder::SubmitPicture(const vk::video::dec::DecodePacket& packe
             signalSemaphoreCount++;
         }
     } else if (m_copyOnSeparateQueue) {
-        // The copy on the copy family waits for this value, and signals the frame-complete timeline.
+        // The copy on the copy family waits for this value, and signals the frame-complete timeline. Both
+        // signals cover all commands, the decode's result-status query among them: no pipeline stage has it.
         signalSemaphoreInfos[signalSemaphoreCount].sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR;
         signalSemaphoreInfos[signalSemaphoreCount].pNext = nullptr;
         signalSemaphoreInfos[signalSemaphoreCount].semaphore = m_decodeToCopySemaphore;
         signalSemaphoreInfos[signalSemaphoreCount].value = m_decodeToCopyValue + 1;
-        signalSemaphoreInfos[signalSemaphoreCount].stageMask = VK_PIPELINE_STAGE_2_VIDEO_DECODE_BIT_KHR;
+        signalSemaphoreInfos[signalSemaphoreCount].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR;
         signalSemaphoreInfos[signalSemaphoreCount].deviceIndex = 0;
         signalSemaphoreCount++;
     } else if (videoDecodeCompleteSemaphore != VK_NULL_HANDLE) {
         // Without filter: signal the TL semaphore directly from the decoder.
         // The decoder is the only signaler, so TL values are monotonically increasing.
+        // All commands: a surface's status is read after this signal, and the end of a result-status query
+        // belongs to no pipeline stage.
         signalSemaphoreInfos[signalSemaphoreCount].sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR;
         signalSemaphoreInfos[signalSemaphoreCount].pNext = nullptr;
         signalSemaphoreInfos[signalSemaphoreCount].semaphore = videoDecodeCompleteSemaphore;
         signalSemaphoreInfos[signalSemaphoreCount].value = frameSynchronizationInfo.decodeCompleteTimelineValue;
-        signalSemaphoreInfos[signalSemaphoreCount].stageMask = VK_PIPELINE_STAGE_2_VIDEO_DECODE_BIT_KHR;
+        signalSemaphoreInfos[signalSemaphoreCount].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR;
         signalSemaphoreInfos[signalSemaphoreCount].deviceIndex = 0;
         signalSemaphoreCount++;
     }
