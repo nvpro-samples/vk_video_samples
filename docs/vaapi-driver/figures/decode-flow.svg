@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" width="960" height="470" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1f2328" role="img" aria-label="The path of one decoded picture in ten steps, from vaBeginPicture to the completion rule of vaEndPicture.">
+  <defs>
+    <marker id="dec-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect width="960" height="470" fill="#ffffff"/>
+
+  <!-- legend -->
+  <rect x="20" y="12" width="14" height="14" rx="2" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="40" y="24">driver core</text>
+  <rect x="140" y="12" width="14" height="14" rx="2" fill="#ede9fe" stroke="#6d28d9"/>
+  <text x="160" y="24">translator (no Vulkan call)</text>
+  <rect x="340" y="12" width="14" height="14" rx="2" fill="#fef3c7" stroke="#b45309"/>
+  <text x="360" y="24">Vulkan backend</text>
+  <rect x="480" y="12" width="14" height="14" rx="2" fill="#dcf3e3" stroke="#2b7a3d"/>
+  <text x="500" y="24">decoder library</text>
+
+  <!-- row 1 -->
+  <rect x="20" y="46" width="168" height="120" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="30" y="66" font-weight="700" font-size="12.5">1  vaBeginPicture</text>
+  <text x="30" y="88">opens the context's</text>
+  <text x="30" y="104">picture record with</text>
+  <text x="30" y="120">its target surface</text>
+
+  <rect x="208" y="46" width="168" height="120" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="218" y="66" font-weight="700" font-size="12.5">2  vaRenderPicture</text>
+  <text x="218" y="88">adds each buffer to</text>
+  <text x="218" y="104">the record; the record</text>
+  <text x="218" y="120">keeps the buffers alive</text>
+
+  <rect x="396" y="46" width="168" height="120" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="406" y="66" font-weight="700" font-size="12.5">3  vaEndPicture</text>
+  <text x="406" y="88">writes the capture</text>
+  <text x="406" y="104">record when one is</text>
+  <text x="406" y="120">open, then calls the</text>
+  <text x="406" y="136">backend</text>
+
+  <rect x="584" y="46" width="168" height="120" rx="6" fill="#fef3c7" stroke="#b45309"/>
+  <text x="594" y="66" font-weight="700" font-size="12.5">4  Start decode</text>
+  <text x="594" y="88">on the first picture,</text>
+  <text x="594" y="104">create a context or</text>
+  <text x="594" y="120">resume a parked</text>
+  <text x="594" y="136">VP9 or AV1 stream</text>
+
+  <rect x="772" y="46" width="168" height="120" rx="6" fill="#ede9fe" stroke="#6d28d9"/>
+  <text x="782" y="66" font-weight="700" font-size="12.5">5  Translate</text>
+  <text x="782" y="88">build the packet with</text>
+  <text x="782" y="104">inline parameters,</text>
+  <text x="782" y="120">reference state and</text>
+  <text x="782" y="136">compressed bytes</text>
+
+  <line x1="188" y1="106" x2="206" y2="106" stroke="#57606a" stroke-width="1.5" marker-end="url(#dec-arrow)"/>
+  <line x1="376" y1="106" x2="394" y2="106" stroke="#57606a" stroke-width="1.5" marker-end="url(#dec-arrow)"/>
+  <line x1="564" y1="106" x2="582" y2="106" stroke="#57606a" stroke-width="1.5" marker-end="url(#dec-arrow)"/>
+  <line x1="752" y1="106" x2="770" y2="106" stroke="#57606a" stroke-width="1.5" marker-end="url(#dec-arrow)"/>
+  <path d="M856,166 L856,188 L104,188 L104,212" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#dec-arrow)"/>
+
+  <!-- row 2 -->
+  <rect x="20" y="214" width="168" height="128" rx="6" fill="#fef3c7" stroke="#b45309"/>
+  <text x="30" y="234" font-weight="700" font-size="12.5">6  Resolve surfaces</text>
+  <text x="30" y="256">VA ids → decode device</text>
+  <text x="30" y="272">surfaces; images made</text>
+  <text x="30" y="288">at first use; bit depth</text>
+  <text x="30" y="304">and size checked; a</text>
+  <text x="30" y="320">lost reference: none</text>
+
+  <rect x="208" y="214" width="168" height="128" rx="6" fill="#dcf3e3" stroke="#2b7a3d"/>
+  <text x="218" y="234" font-weight="700" font-size="12.5">7  Configure</text>
+  <text x="218" y="256">when the sequence</text>
+  <text x="218" y="272">changes or the picture</text>
+  <text x="218" y="288">is larger than the</text>
+  <text x="218" y="304">session</text>
+
+  <rect x="396" y="214" width="168" height="128" rx="6" fill="#fef3c7" stroke="#b45309"/>
+  <text x="406" y="234" font-weight="700" font-size="12.5">8  Bitstream buffer</text>
+  <text x="406" y="256">the job's bytes, padded</text>
+  <text x="406" y="272">with zeros to the</text>
+  <text x="406" y="288">device's size</text>
+  <text x="406" y="304">alignment</text>
+
+  <rect x="584" y="214" width="168" height="128" rx="6" fill="#dcf3e3" stroke="#2b7a3d"/>
+  <text x="594" y="234" font-weight="700" font-size="12.5">9  SubmitPicture</text>
+  <text x="594" y="256">assigns DPB slots and</text>
+  <text x="594" y="272">submits on a decode</text>
+  <text x="594" y="288">queue: round robin</text>
+  <text x="594" y="304">when balancing is on</text>
+
+  <rect x="772" y="214" width="168" height="128" rx="6" fill="#fef3c7" stroke="#b45309"/>
+  <text x="782" y="234" font-weight="700" font-size="12.5">10  Completion</text>
+  <text x="782" y="256">not shared: return</text>
+  <text x="782" y="272">after the submit</text>
+  <text x="782" y="288">shared: END_PICTURE,</text>
+  <text x="782" y="304">CLIENT or</text>
+  <text x="782" y="320">DMABUF_FENCE</text>
+
+  <line x1="188" y1="278" x2="206" y2="278" stroke="#57606a" stroke-width="1.5" marker-end="url(#dec-arrow)"/>
+  <line x1="376" y1="278" x2="394" y2="278" stroke="#57606a" stroke-width="1.5" marker-end="url(#dec-arrow)"/>
+  <line x1="564" y1="278" x2="582" y2="278" stroke="#57606a" stroke-width="1.5" marker-end="url(#dec-arrow)"/>
+  <line x1="752" y1="278" x2="770" y2="278" stroke="#57606a" stroke-width="1.5" marker-end="url(#dec-arrow)"/>
+
+  <!-- refusals -->
+  <rect x="20" y="366" width="920" height="88" rx="6" fill="#f6f8fa" stroke="#8c959f"/>
+  <text x="32" y="386" font-weight="700" font-size="12.5">Examples of rejected pictures</text>
+  <text x="32" y="406">A picture outside the sizes the device decodes: VA_STATUS_ERROR_RESOLUTION_NOT_SUPPORTED.</text>
+  <text x="32" y="423">A target or reference of another bit depth, or a target smaller than the picture: VA_STATUS_ERROR_INVALID_PARAMETER.</text>
+  <text x="32" y="440">An AV1 or VP9 reference frame with no picture, or a linear import as a target: VA_STATUS_ERROR_INVALID_SURFACE.</text>
+</svg>

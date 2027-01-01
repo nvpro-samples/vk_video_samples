@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 664" width="960" height="664" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" fill="#1f2328" role="img" aria-label="Layers of vulkan_drv_video.so: VA clients, libva, the driver core, the Vulkan backend, the translators, the samples' libraries and the Vulkan driver.">
+  <defs>
+    <marker id="arch-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect width="960" height="664" fill="#ffffff"/>
+
+  <!-- VA clients -->
+  <rect x="20" y="12" width="920" height="84" rx="8" fill="#f6f8fa" stroke="#8c959f" stroke-dasharray="5 4"/>
+  <text x="32" y="31" font-size="13" font-weight="700">VA clients</text>
+  <g>
+    <rect x="30" y="40" width="210" height="46" rx="6" fill="#f3f4f6" stroke="#6b7280"/>
+    <text x="135" y="59" text-anchor="middle" font-weight="700" font-size="13">FFmpeg</text>
+    <text x="135" y="76" text-anchor="middle">VA decode, *_vaapi encoders</text>
+    <rect x="260" y="40" width="210" height="46" rx="6" fill="#f3f4f6" stroke="#6b7280"/>
+    <text x="365" y="59" text-anchor="middle" font-weight="700" font-size="13">GStreamer</text>
+    <text x="365" y="76" text-anchor="middle">va plugin decoders</text>
+    <rect x="490" y="40" width="210" height="46" rx="6" fill="#f3f4f6" stroke="#6b7280"/>
+    <text x="595" y="59" text-anchor="middle" font-weight="700" font-size="13">Chromium</text>
+    <text x="595" y="76" text-anchor="middle">media/gpu/vaapi</text>
+    <rect x="720" y="40" width="210" height="46" rx="6" fill="#f3f4f6" stroke="#6b7280"/>
+    <text x="825" y="59" text-anchor="middle" font-weight="700" font-size="13">libva-utils, others</text>
+    <text x="825" y="76" text-anchor="middle">vainfo, test_va_api</text>
+  </g>
+  <line x1="480" y1="96" x2="480" y2="116" stroke="#57606a" stroke-width="1.5" marker-end="url(#arch-arrow)"/>
+
+  <!-- libva -->
+  <rect x="20" y="118" width="920" height="46" rx="6" fill="#f3f4f6" stroke="#6b7280"/>
+  <text x="480" y="137" text-anchor="middle" font-weight="700" font-size="13">libva</text>
+  <text x="480" y="154" text-anchor="middle">loads &lt;name&gt;_drv_video.so and passes the DRM file descriptor to the driver</text>
+  <line x1="480" y1="164" x2="480" y2="184" stroke="#57606a" stroke-width="1.5" marker-end="url(#arch-arrow)"/>
+
+  <!-- driver -->
+  <rect x="20" y="186" width="920" height="292" rx="8" fill="#f4f8ff" stroke="#1a56c4" stroke-dasharray="5 4"/>
+  <text x="32" y="205" font-size="13" font-weight="700" fill="#1a56c4">vulkan_drv_video.so   (vk_video_vaapi/)</text>
+
+  <rect x="40" y="216" width="880" height="56" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="480" y="238" text-anchor="middle" font-weight="700" font-size="13">Driver core   src/core/   (VkVaDriver)</text>
+  <text x="480" y="257" text-anchor="middle">VA callbacks · object tables · picture records · capture writer</text>
+
+  <line x1="480" y1="272" x2="480" y2="290" stroke="#57606a" stroke-width="1.5" marker-end="url(#arch-arrow)"/>
+  <text x="496" y="285" fill="#57606a" font-size="11">picture record</text>
+  <g transform="translate(0 -96)">
+  <rect x="40" y="388" width="880" height="76" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="480" y="409" text-anchor="middle" font-weight="700" font-size="13">Vulkan backend   src/vulkan/   ·   dispatch and submission</text>
+  <text x="480" y="429" text-anchor="middle">VkVaDevice: one Vulkan device per DRM node, kept for the process · capability probes · VkDevice made at the first surface or context</text>
+  <text x="480" y="447" text-anchor="middle">VkVaVulkanBackend: surfaces, dma-buf export and import, copies, completion modes, import cache and image pool</text>
+
+  </g>
+  <line x1="180" y1="368" x2="180" y2="386" stroke="#57606a" stroke-width="1.5" marker-end="url(#arch-arrow)"/>
+  <line x1="480" y1="368" x2="480" y2="386" stroke="#57606a" stroke-width="1.5" marker-end="url(#arch-arrow)"/>
+  <line x1="780" y1="368" x2="780" y2="386" stroke="#57606a" stroke-width="1.5" marker-end="url(#arch-arrow)"/>
+  <text x="196" y="381" fill="#57606a" font-size="11">VA → decode packet</text>
+  <text x="496" y="381" fill="#57606a" font-size="11">VA → encode packet</text>
+  <text x="796" y="381" fill="#57606a" font-size="11">VA → processing job</text>
+
+  <g transform="translate(0 96)">
+  <rect x="40" y="292" width="280" height="76" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="180" y="313" text-anchor="middle" font-weight="700" font-size="13">Decode translators   src/decode/</text>
+  <text x="180" y="333" text-anchor="middle">H.264 · H.265 · AV1 · VP9</text>
+  <text x="180" y="351" text-anchor="middle">inline Std parameters, reference builders</text>
+
+  <rect x="340" y="292" width="280" height="76" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="480" y="313" text-anchor="middle" font-weight="700" font-size="13">Encode translators   src/encode/</text>
+  <text x="480" y="333" text-anchor="middle">H.264 · H.265 · AV1</text>
+  <text x="480" y="351" text-anchor="middle">packed headers, references, rate control</text>
+
+  <rect x="640" y="292" width="280" height="76" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="780" y="313" text-anchor="middle" font-weight="700" font-size="13">Video processing   VkVaVideoProc</text>
+  <text x="780" y="333" text-anchor="middle">crop, scale, color conversion</text>
+  <text x="780" y="351" text-anchor="middle">NV12 · P010 · RGBA · RGBX · BGRA · BGRX</text>
+
+  </g>
+
+  <line x1="480" y1="478" x2="480" y2="496" stroke="#57606a" stroke-width="1.5" marker-end="url(#arch-arrow)"/>
+
+  <!-- libraries -->
+  <rect x="20" y="498" width="920" height="96" rx="8" fill="#f3fbf5" stroke="#2b7a3d" stroke-dasharray="5 4"/>
+  <text x="32" y="517" font-size="13" font-weight="700" fill="#2b7a3d">Vulkan Video Samples libraries</text>
+  <g>
+    <rect x="30" y="528" width="210" height="54" rx="6" fill="#dcf3e3" stroke="#2b7a3d"/>
+    <text x="135" y="550" text-anchor="middle" font-weight="700">VkVideoDecodeDevice</text>
+    <text x="135" y="568" text-anchor="middle">decode contexts, surfaces</text>
+    <rect x="260" y="528" width="210" height="54" rx="6" fill="#dcf3e3" stroke="#2b7a3d"/>
+    <text x="365" y="550" text-anchor="middle" font-weight="700">VkVideoEncodeContext</text>
+    <text x="365" y="568" text-anchor="middle">sessions, DPB, rate control</text>
+    <rect x="490" y="528" width="210" height="54" rx="6" fill="#dcf3e3" stroke="#2b7a3d"/>
+    <text x="595" y="550" text-anchor="middle" font-weight="700">vvs_dpb_map</text>
+    <text x="595" y="568" text-anchor="middle">DPB slot mapper</text>
+    <rect x="720" y="528" width="210" height="54" rx="6" fill="#dcf3e3" stroke="#2b7a3d"/>
+    <text x="825" y="550" text-anchor="middle" font-weight="700">VkCodecUtils</text>
+    <text x="825" y="568" text-anchor="middle">VulkanFilterYuvCompute, quirks</text>
+  </g>
+  <line x1="480" y1="594" x2="480" y2="612" stroke="#57606a" stroke-width="1.5" marker-end="url(#arch-arrow)"/>
+
+  <!-- Vulkan driver -->
+  <rect x="20" y="614" width="920" height="40" rx="6" fill="#f3f4f6" stroke="#6b7280"/>
+  <text x="480" y="638" text-anchor="middle"><tspan font-weight="700">Vulkan driver with VK_KHR_video_*</tspan>  (NVIDIA, Mesa ANV, Mesa RADV)  →  decode, encode, compute and copy queues</text>
+</svg>

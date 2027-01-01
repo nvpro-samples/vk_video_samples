@@ -268,7 +268,8 @@ li > p { margin: 4px 0; }
 <figcaption>The player drives the packet parser and the decode context.</figcaption>
 </figure>
 <h3 id="an-external-va-style-producer">An external VA-style producer</h3>
-<p>A producer that has complete pictures does not use the parser. It calls the decode device and the decode context directly, in the order a VA-API driver receives its calls:</p>
+<p>A producer that has complete pictures does not use the parser. It calls the decode device and the decode context directly. The table and the diagram show a producer that configures the decode context when it creates it.</p>
+<p>The <a href="../vaapi-driver/vaapi-driver-architecture.md">Vulkan VA-API driver</a> defers these calls. It collects the VA buffers, creates or resumes the decode context at the context's first <code>vaEndPicture</code>, translates the picture, configures the session when the sequence changes and submits the picture. It creates a driver-allocated YUV image at the surface's first use. A <code>DRM_PRIME_2</code> descriptor is imported as an image (<code>IDecodeDevice::ImportSurface</code>). A linear <code>DRM_PRIME</code> import is a buffer the driver copies into an image of its own.</p>
 <table>
 <thead><tr><th>VA-API call</th><th>Decode interface</th></tr></thead>
 <tbody>
@@ -284,7 +285,7 @@ li > p { margin: 4px 0; }
 <tr><td><code>vaDestroyContext</code></td><td>release the context</td></tr>
 </tbody>
 </table>
-<p>VA-API has no sequence event. A VA-style producer calls <code>Configure</code> when it creates the context, and again with <code>DecodeFormat::sequenceUpdate</code> set when the format or the picture size changes. The player's <code>--contextConfigureAsVa N</code> option configures a context this way: with <code>N</code> DPB slots (0 when the producer does not know), no largest coded extent, and, for VP9 and AV1, a sequence update before each picture whose size differs from the last one configured (<code>VulkanVideoProcessor::ConfigureContext</code> and <code>SubmitContextPicture</code>).</p>
+<p>VA-API has no sequence event. The example producer calls <code>Configure</code> when it creates the context, and again with <code>DecodeFormat::sequenceUpdate</code> set when the format or the picture size changes. The player's <code>--contextConfigureAsVa N</code> option configures a context this way: with <code>N</code> DPB slots (0 when the producer does not know), no largest coded extent, and, for VP9 and AV1, a sequence update before each picture whose size differs from the last one configured (<code>VulkanVideoProcessor::ConfigureContext</code> and <code>SubmitContextPicture</code>).</p>
 <figure>
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="560" viewBox="0 0 1000 560" font-family="Inter, 'Noto Sans', system-ui, sans-serif" role="img" aria-label="A VA-style producer: each VA-API call becomes one call of the decode interface. vaEndPicture becomes SubmitPicture.">
 <defs>
@@ -341,7 +342,7 @@ li > p { margin: 4px 0; }
 <polyline points="370,518 880,518" fill="none" stroke="#0b0d12" stroke-width="1.3" marker-end="url(#f4-ah)"/>
 <text x="625.0" y="512" font-size="11.5" fill="#0b0d12" font-family="Inter, 'Noto Sans', system-ui, sans-serif" text-anchor="middle">release the context</text>
 </svg>
-<figcaption>A VA-style producer. Each VA-API call maps to one call of the decode interface.</figcaption>
+<figcaption>Example of an eager VA-style producer. The Vulkan VA-API driver defers decode configuration until it has picture parameters.</figcaption>
 </figure>
 <h2 id="the-decode-device-and-the-decode-context">The decode device and the decode context</h2>
 <h3 id="idecodedevice">IDecodeDevice</h3>

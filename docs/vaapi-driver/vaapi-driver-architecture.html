@@ -1,0 +1,1499 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VA-API driver architecture</title>
+<style>
+:root { color-scheme: light; }
+body { margin: 0; background: #ffffff; color: #1f2328;
+       font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+main { max-width: 960px; margin: 0 auto; padding: 24px clamp(16px, 4vw, 32px) 64px; overflow-wrap: anywhere; }
+h1 { font-size: 2em; margin: 0.4em 0 0.6em; }
+h2 { font-size: 1.45em; margin: 2em 0 0.6em; padding-bottom: 0.25em; border-bottom: 1px solid #d0d7de; }
+h3 { font-size: 1.15em; margin: 1.5em 0 0.5em; }
+h4 { font-size: 1em; margin: 1.2em 0 0.4em; }
+p, ul, ol, table, pre, figure { margin: 0 0 1em; }
+ul, ol { padding-left: 1.6em; }
+li { margin: 0.2em 0; }
+li > ul, li > ol { margin: 0.2em 0 0; }
+code { font: 0.88em/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+       background: #f3f4f6; padding: 0.1em 0.3em; border-radius: 4px; }
+pre { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; padding: 12px 14px; overflow-x: auto; }
+pre code { background: none; padding: 0; font-size: 0.85em; }
+table { border-collapse: collapse; display: block; overflow-x: auto; font-size: 0.93em; }
+th, td { min-width: 8em; border: 1px solid #d0d7de; padding: 6px 10px; text-align: left; vertical-align: top; }
+th { background: #f6f8fa; }
+a { color: #1a56c4; }
+figure { margin: 1.5em 0; overflow-x: auto; }
+figure svg { box-sizing: border-box; min-width: 800px; width: 100%; height: auto; display: block; border: 1px solid #d0d7de; border-radius: 6px; }
+figcaption { font-size: 0.92em; color: #57606a; margin-top: 0.5em; }
+nav.toc { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; padding: 10px 16px; margin: 0 0 1.5em; }
+nav.toc ol { margin: 0.3em 0 0; }
+a.term { color: inherit; text-decoration: underline dotted #176981; text-underline-offset: 4px; }
+a.term:hover, a.term:focus { background: #def6f5; color: #104f62; }
+:focus-visible { outline: 2px solid #176981; outline-offset: 3px; }
+:target { scroll-margin-top: 1em; background: #fff2c1; }
+#tip { position: fixed; z-index: 1; width: min(22rem, 88vw); box-sizing: border-box;
+       padding: .65em .85em; color: white; background: #15394b; border-radius: 6px;
+       box-shadow: 0 2px 12px #0003; font-size: .94em; line-height: 1.45; pointer-events: none; }
+@media (min-width: 760px) { nav.toc ol { columns: 2; } nav.toc li { break-inside: avoid; } }
+@media print { #tip { display: none; } figure svg { min-width: 0; } figure { break-inside: avoid; } }
+.generated { color: #57606a; font-size: 0.85em; }
+</style>
+</head>
+<body>
+<main>
+<h1>VA-API driver architecture</h1>
+<p>On Linux, <a class="term" href="#term-libva" aria-describedby="def-libva" title="The Linux library that exposes VA-API to applications and loads the selected driver.">libva</a> loads <code>vulkan_drv_video.so</code> to run <a class="term" href="#term-va-api" aria-describedby="def-va-api" title="Video Acceleration API. Applications use it to request hardware video decoding, encoding and processing.">VA-API</a> requests on <a class="term" href="#term-vulkan-video" aria-describedby="def-vulkan-video" title="The Vulkan extensions for submitting video decode and encode work to GPU queues.">Vulkan Video</a>. The application chooses the pictures to decode, encode or process. The driver translates those requests into <a class="term" href="#term-packet" aria-describedby="def-packet" title="The description of one picture for the codec library. It carries codec parameters, references and information about the bitstream.">packets</a> and jobs. The samples’ libraries manage Vulkan <a class="term" href="#term-session" aria-describedby="def-session" title="A Vulkan object holding the codec state and limits for a sequence, including its maximum dimensions and reference slots.">sessions</a>, images and queues.</p>
+<p>For an end-to-end example, follow one picture from decode to encode in <a href="#2-how-the-parts-fit-together">section 2</a>. For installation and client commands, see the <a href="vaapi-driver-guide.html">user guide</a>. Hover over linked terms or open the <a href="#glossary">glossary</a> for definitions. Paths start at the repository root.</p>
+<nav class="toc"><strong>Contents</strong>
+<ol>
+<li><a href="#1-what-the-driver-offers">What the driver offers</a></li>
+<li><a href="#2-how-the-parts-fit-together">How the parts fit together</a></li>
+<li><a href="#3-loading-and-the-device">Loading and the device</a></li>
+<li><a href="#4-the-va-object-model">The VA object model</a></li>
+<li><a href="#5-capabilities-and-attributes">Capabilities and attributes</a></li>
+<li><a href="#6-decode">Decode</a></li>
+<li><a href="#7-encode">Encode</a></li>
+<li><a href="#8-synchronization-and-completion">Synchronization and completion</a></li>
+<li><a href="#9-decode-queue-load-balancing">Decode queue load balancing</a></li>
+<li><a href="#10-surfaces">Surfaces</a></li>
+<li><a href="#11-video-processing">Video processing</a></li>
+<li><a href="#12-threading">Threading</a></li>
+<li><a href="#13-gpu-and-vendor-support">GPU and vendor support</a></li>
+<li><a href="#14-capture-and-replay">Capture and replay</a></li>
+<li><a href="#15-limitations">Limitations</a></li>
+<li><a href="#16-configuration-reference">Configuration reference</a></li>
+<li><a href="#glossary">Glossary</a></li>
+</ol>
+</nav>
+<h2 id="1-what-the-driver-offers">1. What the driver offers</h2>
+<table>
+<thead><tr><th>Entry point</th><th>Profiles and formats</th></tr></thead>
+<tbody>
+<tr><td><code>VAEntrypointVLD</code> (decode)</td><td>H.264 Constrained Baseline, Main, High, High 10 and High 4:2:2. <a class="term" href="#term-hevc" aria-describedby="def-hevc" title="High Efficiency Video Coding, also called H.265.">HEVC</a> Main, Main 10 and Main 12 and their <a class="term" href="#term-422" aria-describedby="def-422" title="Two neighboring brightness samples in a row share one pair of color samples.">4:2:2</a> and <a class="term" href="#term-444" aria-describedby="def-444" title="Every brightness sample has its own pair of color samples.">4:4:4</a> profiles. VP9 Profile 0 and Profile 2. AV1 Profile 0. Section 5.1 lists the formats.</td></tr>
+<tr><td><code>VAEntrypointEncSlice</code> (high-quality tuning) and <code>VAEntrypointEncSliceLP</code> (low-latency tuning)</td><td>H.264 Constrained Baseline, Main, High, High 10, High 4:2:2 and High 4:4:4 Predictive. HEVC Main, Main 10, Main 4:2:2 10, Main 4:4:4 and Main 4:4:4 10. AV1 Profile 0. Section 5.2 lists the input formats.</td></tr>
+<tr><td><code>VAEntrypointVideoProc</code> (<code>VAProfileNone</code>)</td><td>Crop, scale and convert between the YUV formats of the decode and encode profiles, and between those and <a class="term" href="#term-rgb" aria-describedby="def-rgb" title="A representation of color using red, green and blue components. RGBA adds alpha and RGBX reserves the last component.">RGB</a> (RGBA, RGBX, BGRA or BGRX). Section 11 covers restrictions.</td></tr>
+</tbody>
+</table>
+<p>A VA configuration pairs a codec <a class="term" href="#term-profile" aria-describedby="def-profile" title="A named set of coding tools and limits within a codec, such as HEVC Main 10.">profile</a> with an <a class="term" href="#term-entry-point" aria-describedby="def-entry-point" title="The operation a VA configuration performs with its profile: decoding, encoding or video processing.">entry point</a>. The table lists candidates. The driver checks Vulkan capabilities, usable image formats and available translators before advertising each combination. For example, a GPU can decode HEVC Main 10 without providing an encode queue or exportable P010 images. Check <code>vainfo</code> on the actual <a class="term" href="#term-render-node" aria-describedby="def-render-node" title="A Linux device file such as /dev/dri/renderD128 that lets an application submit work to a GPU.">render node</a>.</p>
+<h2 id="2-how-the-parts-fit-together">2. How the parts fit together</h2>
+<figure id="fig-architecture">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 664" width="960" height="664" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" fill="#1f2328" role="img" aria-label="Layers of vulkan_drv_video.so: VA clients, libva, the driver core, the Vulkan backend, the translators, the samples' libraries and the Vulkan driver.">
+  <defs>
+    <marker id="architecture-arch-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect width="960" height="664" fill="#ffffff"/>
+
+
+  <rect x="20" y="12" width="920" height="84" rx="8" fill="#f6f8fa" stroke="#8c959f" stroke-dasharray="5 4"/>
+  <text x="32" y="31" font-size="13" font-weight="700">VA clients</text>
+  <g>
+    <rect x="30" y="40" width="210" height="46" rx="6" fill="#f3f4f6" stroke="#6b7280"/>
+    <text x="135" y="59" text-anchor="middle" font-weight="700" font-size="13">FFmpeg</text>
+    <text x="135" y="76" text-anchor="middle">VA decode, *_vaapi encoders</text>
+    <rect x="260" y="40" width="210" height="46" rx="6" fill="#f3f4f6" stroke="#6b7280"/>
+    <text x="365" y="59" text-anchor="middle" font-weight="700" font-size="13">GStreamer</text>
+    <text x="365" y="76" text-anchor="middle">va plugin decoders</text>
+    <rect x="490" y="40" width="210" height="46" rx="6" fill="#f3f4f6" stroke="#6b7280"/>
+    <text x="595" y="59" text-anchor="middle" font-weight="700" font-size="13">Chromium</text>
+    <text x="595" y="76" text-anchor="middle">media/gpu/vaapi</text>
+    <rect x="720" y="40" width="210" height="46" rx="6" fill="#f3f4f6" stroke="#6b7280"/>
+    <text x="825" y="59" text-anchor="middle" font-weight="700" font-size="13">libva-utils, others</text>
+    <text x="825" y="76" text-anchor="middle">vainfo, test_va_api</text>
+  </g>
+  <line x1="480" y1="96" x2="480" y2="116" stroke="#57606a" stroke-width="1.5" marker-end="url(#architecture-arch-arrow)"/>
+
+
+  <rect x="20" y="118" width="920" height="46" rx="6" fill="#f3f4f6" stroke="#6b7280"/>
+  <text x="480" y="137" text-anchor="middle" font-weight="700" font-size="13">libva</text>
+  <text x="480" y="154" text-anchor="middle">loads &lt;name&gt;_drv_video.so and passes the DRM file descriptor to the driver</text>
+  <line x1="480" y1="164" x2="480" y2="184" stroke="#57606a" stroke-width="1.5" marker-end="url(#architecture-arch-arrow)"/>
+
+
+  <rect x="20" y="186" width="920" height="292" rx="8" fill="#f4f8ff" stroke="#1a56c4" stroke-dasharray="5 4"/>
+  <text x="32" y="205" font-size="13" font-weight="700" fill="#1a56c4">vulkan_drv_video.so   (vk_video_vaapi/)</text>
+
+  <rect x="40" y="216" width="880" height="56" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="480" y="238" text-anchor="middle" font-weight="700" font-size="13">Driver core   src/core/   (VkVaDriver)</text>
+  <text x="480" y="257" text-anchor="middle">VA callbacks · object tables · picture records · capture writer</text>
+
+  <line x1="480" y1="272" x2="480" y2="290" stroke="#57606a" stroke-width="1.5" marker-end="url(#architecture-arch-arrow)"/>
+  <text x="496" y="285" fill="#57606a" font-size="11">picture record</text>
+  <g transform="translate(0 -96)">
+  <rect x="40" y="388" width="880" height="76" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="480" y="409" text-anchor="middle" font-weight="700" font-size="13">Vulkan backend   src/vulkan/   ·   dispatch and submission</text>
+  <text x="480" y="429" text-anchor="middle">VkVaDevice: one Vulkan device per DRM node, kept for the process · capability probes · VkDevice made at the first surface or context</text>
+  <text x="480" y="447" text-anchor="middle">VkVaVulkanBackend: surfaces, dma-buf export and import, copies, completion modes, import cache and image pool</text>
+
+  </g>
+  <line x1="180" y1="368" x2="180" y2="386" stroke="#57606a" stroke-width="1.5" marker-end="url(#architecture-arch-arrow)"/>
+  <line x1="480" y1="368" x2="480" y2="386" stroke="#57606a" stroke-width="1.5" marker-end="url(#architecture-arch-arrow)"/>
+  <line x1="780" y1="368" x2="780" y2="386" stroke="#57606a" stroke-width="1.5" marker-end="url(#architecture-arch-arrow)"/>
+  <text x="196" y="381" fill="#57606a" font-size="11">VA → decode packet</text>
+  <text x="496" y="381" fill="#57606a" font-size="11">VA → encode packet</text>
+  <text x="796" y="381" fill="#57606a" font-size="11">VA → processing job</text>
+
+  <g transform="translate(0 96)">
+  <rect x="40" y="292" width="280" height="76" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="180" y="313" text-anchor="middle" font-weight="700" font-size="13">Decode translators   src/decode/</text>
+  <text x="180" y="333" text-anchor="middle">H.264 · H.265 · AV1 · VP9</text>
+  <text x="180" y="351" text-anchor="middle">inline Std parameters, reference builders</text>
+
+  <rect x="340" y="292" width="280" height="76" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="480" y="313" text-anchor="middle" font-weight="700" font-size="13">Encode translators   src/encode/</text>
+  <text x="480" y="333" text-anchor="middle">H.264 · H.265 · AV1</text>
+  <text x="480" y="351" text-anchor="middle">packed headers, references, rate control</text>
+
+  <rect x="640" y="292" width="280" height="76" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="780" y="313" text-anchor="middle" font-weight="700" font-size="13">Video processing   VkVaVideoProc</text>
+  <text x="780" y="333" text-anchor="middle">crop, scale, color conversion</text>
+  <text x="780" y="351" text-anchor="middle">NV12 · P010 · RGBA · RGBX · BGRA · BGRX</text>
+
+  </g>
+
+  <line x1="480" y1="478" x2="480" y2="496" stroke="#57606a" stroke-width="1.5" marker-end="url(#architecture-arch-arrow)"/>
+
+
+  <rect x="20" y="498" width="920" height="96" rx="8" fill="#f3fbf5" stroke="#2b7a3d" stroke-dasharray="5 4"/>
+  <text x="32" y="517" font-size="13" font-weight="700" fill="#2b7a3d">Vulkan Video Samples libraries</text>
+  <g>
+    <rect x="30" y="528" width="210" height="54" rx="6" fill="#dcf3e3" stroke="#2b7a3d"/>
+    <text x="135" y="550" text-anchor="middle" font-weight="700">VkVideoDecodeDevice</text>
+    <text x="135" y="568" text-anchor="middle">decode contexts, surfaces</text>
+    <rect x="260" y="528" width="210" height="54" rx="6" fill="#dcf3e3" stroke="#2b7a3d"/>
+    <text x="365" y="550" text-anchor="middle" font-weight="700">VkVideoEncodeContext</text>
+    <text x="365" y="568" text-anchor="middle">sessions, DPB, rate control</text>
+    <rect x="490" y="528" width="210" height="54" rx="6" fill="#dcf3e3" stroke="#2b7a3d"/>
+    <text x="595" y="550" text-anchor="middle" font-weight="700">vvs_dpb_map</text>
+    <text x="595" y="568" text-anchor="middle">DPB slot mapper</text>
+    <rect x="720" y="528" width="210" height="54" rx="6" fill="#dcf3e3" stroke="#2b7a3d"/>
+    <text x="825" y="550" text-anchor="middle" font-weight="700">VkCodecUtils</text>
+    <text x="825" y="568" text-anchor="middle">VulkanFilterYuvCompute, quirks</text>
+  </g>
+  <line x1="480" y1="594" x2="480" y2="612" stroke="#57606a" stroke-width="1.5" marker-end="url(#architecture-arch-arrow)"/>
+
+
+  <rect x="20" y="614" width="920" height="40" rx="6" fill="#f3f4f6" stroke="#6b7280"/>
+  <text x="480" y="638" text-anchor="middle"><tspan font-weight="700">Vulkan driver with VK_KHR_video_*</tspan>  (NVIDIA, Mesa ANV, Mesa RADV)  →  decode, encode, compute and copy queues</text>
+</svg>
+<figcaption>Figure 1. The VA core sends a completed picture record to the Vulkan backend. The backend invokes the appropriate translator and runs the resulting packet or processing job on the samples’ libraries.</figcaption>
+</figure>
+<h3 id="21-who-does-what">2.1 Who does what</h3>
+<p>The sample player parses a compressed stream with NvVideoParser. A VA application already parses the stream and decides display order. The VA driver takes its picture parameters, reference lists and compressed bytes and builds the same kind of decode packet as the sample parser. Both paths use the same decoder and <a class="term" href="#term-dpb" aria-describedby="def-dpb" title="Decoded picture buffer. The codec keeps reconstructed pictures here so later pictures can refer to them.">DPB</a> slot mapper. The driver can therefore reuse the decoder without starting a player, creating a window or parsing the whole stream again.</p>
+<table>
+<thead><tr><th>Component</th><th>Responsibility</th><th>What crosses the boundary</th></tr></thead>
+<tbody>
+<tr><td>libva and driver entry points</td><td>Load the module and initialize one <a class="term" href="#term-va-display" aria-describedby="def-va-display" title="The libva connection through which a client creates configurations, contexts, surfaces and buffers. It can operate without a window.">VA display</a>.</td><td>The file descriptor for the <a class="term" href="#term-drm" aria-describedby="def-drm" title="Direct Rendering Manager. The Linux graphics subsystem that exposes GPU device nodes and buffer sharing.">DRM</a> node and a table of driver callbacks.</td></tr>
+<tr><td>Driver core (<code>vk_video_vaapi/src/core/</code>)</td><td>Validate VA handles, manage objects and collect the buffers for each picture.</td><td>A completed picture record goes to the selected backend at <code>vaEndPicture</code>.</td></tr>
+<tr><td>Vulkan backend (<code>src/vulkan/</code> under <code>vk_video_vaapi/</code>)</td><td>Resolve VA handles through the core’s tables, invoke translators, manage images and arrange waits.</td><td>Device surface IDs, image views, wait values and completion signals.</td></tr>
+<tr><td>Translators (<code>src/decode/</code>, <code>src/encode/</code> and <code>src/core/VkVaVideoProc.cpp</code>)</td><td>Recover codec state or validate a processing request without submitting GPU work.</td><td>One decode packet, encode packet or processing job goes back to the backend or encode session.</td></tr>
+</tbody>
+</table>
+<p>A <a class="term" href="#term-surface" aria-describedby="def-surface" title="A VA handle for one uncompressed picture. The underlying pixels may be in driver memory or in an imported buffer.">surface</a> names pixel storage. A packet describes what to do with pictures. The translator identifies references by surface, and the codec context assigns Vulkan slots for those references. A VA surface ID, a decode device surface ID and a <a class="term" href="#term-dpb-slot" aria-describedby="def-dpb-slot" title="A numbered place in a video session for a reference picture. A slot can be reassigned independently of the picture’s VA handle.">DPB slot</a> number have separate lifetimes. A slot can be reused while the application still holds the decoded picture for display.</p>
+<h3 id="22-what-the-driver-shares-with-the-samples">2.2 What the driver shares with the samples</h3>
+<p>The backend relies on four parts of the repository. The VA core holds no Vulkan object. The Vulkan backend also uses two services of the decoder's own classes: <code>VkVideoDecoder::GetBitstreamBuffer</code> for bitstream buffers, and <code>VkVideoDecodeDevice::FindSurface</code> to hold a surface's image while an encode or a copy uses it.</p>
+<table>
+<thead><tr><th>Library</th><th>Role in the driver</th></tr></thead>
+<tbody>
+<tr><td><code>VkVideoDecodeDevice</code> and decode contexts (<code>vk_video_decoder/include/vkvideo_parser/VkVideoDecodeDevice.h</code>, <code>vk_video_decoder/libs/VkVideoDecoder/</code>)</td><td>Surfaces, their access state and timelines, dma-buf export and import, video sessions, decode submission.</td></tr>
+<tr><td><code>VkVideoEncodeContext</code> (<code>vk_video_encoder/include/vkvideo_encoder/VkVideoEncodeContext.h</code>)</td><td>Encode sessions, session parameters, DPB images, rate control, bitstream buffers and feedback.</td></tr>
+<tr><td>Slot mapper (<code>vvs_dpb_map.h</code>, library <code>vkvideo-dpb</code>)</td><td>DPB slot assignment for decode and encode.</td></tr>
+<tr><td><code>VulkanFilterYuvCompute</code> and <code>VulkanDeviceContext</code> (<code>common/libs/VkCodecUtils/</code>)</td><td>The processing filter, queue families, dispatch, and the driver quirks table.</td></tr>
+</tbody>
+</table>
+<p>The <a href="../decoder-interface/decoder-interface.html">decoder interface</a> describes the parser and packet contract. The <a href="../window-presentation/window-presentation.html">window presentation guide</a> covers the GLFW presenter used by sample applications. Presentation stays with the VA client. The VA module links the static decoder and builds the encode context against the same Vulkan utilities. The sample encoder’s command-line options, input queue and window are outside this path.</p>
+<p>For tests, <code>vulkan_capture_drv_video.so</code> replaces the Vulkan backend behind the same core. It reports fixed capabilities and records client requests without accessing a GPU. Section 14 explains what replay can verify.</p>
+<h3 id="23-one-picture-from-decode-to-encode">2.3 One picture from decode to encode</h3>
+<p>Consider a client transcoding 8-bit H.264 to HEVC Main on one VA display. Both configurations accept NV12 and the driver can allocate a <a class="term" href="#term-surface" aria-describedby="def-surface" title="A VA handle for one uncompressed picture. The underlying pixels may be in driver memory or in an imported buffer.">surface</a> with both decode output and encode source usage.</p>
+<figure id="fig-transcode">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 390" width="960" height="390" font-family="system-ui, sans-serif" font-size="13" fill="#193242" role="img" aria-label="Decode and encode share an NV12 surface. The GPU orders access through timeline semaphores.">
+  <title>One NV12 surface from H.264 decode to HEVC encode</title>
+  <desc>Both submissions can return before GPU completion. The encoder waits on the decode timeline. Its signal protects the input image, while mapping the coded buffer retrieves the compressed output.</desc>
+  <defs>
+    <marker id="transcode-next" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0L10 5L0 10Z" fill="#375a6c"/>
+    </marker>
+  </defs>
+  <rect width="960" height="390" fill="white"/>
+  <text x="24" y="32" font-size="17" font-weight="700">One NV12 image, two codec contexts</text>
+  <text x="699" y="31" fill="#496476">Submission order</text>
+  <path d="M825 26H930" stroke="#375a6c" stroke-width="1.6" marker-end="url(#transcode-next)"/>
+  <rect x="16" y="53" width="928" height="68" rx="6" fill="#f1f5f9"/>
+  <rect x="16" y="131" width="928" height="82" rx="6" fill="#f1f5f9"/>
+  <rect x="16" y="223" width="928" height="82" rx="6" fill="#f1f5f9"/>
+  <g font-weight="650">
+    <text x="31" y="92">VA client</text>
+    <text x="31" y="177">Decode queue</text>
+    <text x="31" y="269">Encode queue</text>
+  </g>
+  <g fill="#ddeafe" stroke="#6387be">
+    <rect x="157" y="64" width="160" height="46" rx="5"/>
+    <rect x="339" y="64" width="180" height="46" rx="5"/>
+    <rect x="730" y="64" width="198" height="46" rx="5"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="237" y="83" font-weight="650">Submit decode</text>
+    <text x="237" y="100">Target surface S</text>
+    <text x="429" y="83" font-weight="650">Submit encode</text>
+    <text x="429" y="100">Use S as input</text>
+    <text x="829" y="83" font-weight="650">Map coded buffer</text>
+    <text x="829" y="100">Read HEVC bytes</text>
+  </g>
+  <g fill="none" stroke="#375a6c" stroke-width="1.6" marker-end="url(#transcode-next)">
+    <path d="M317 87H337"/>
+    <path d="M237 110V145"/>
+    <path d="M429 110V126H181V264H363"/>
+  </g>
+  <rect x="208" y="147" width="375" height="50" rx="5" fill="#dcf3e3" stroke="#2b7a3d"/>
+  <text x="225" y="168" font-weight="650">Decode H.264 into S</text>
+  <text x="225" y="186">Signal decode timeline</text>
+  <rect x="365" y="239" width="191" height="50" rx="5" fill="#fff1ce" stroke="#b45309"/>
+  <text x="460" y="260" text-anchor="middle" font-weight="650">Wait on the GPU</text>
+  <text x="460" y="278" text-anchor="middle">S must be ready</text>
+  <rect x="584" y="239" width="275" height="50" rx="5" fill="#dcf3e3" stroke="#2b7a3d"/>
+  <text x="601" y="260" font-weight="650">Read S and encode HEVC</text>
+  <text x="601" y="278">Signal encode timeline</text>
+  <g fill="none" stroke="#375a6c" stroke-width="1.6" marker-end="url(#transcode-next)">
+    <path d="M557 264H582"/>
+    <path d="M556 197V221H525V237" stroke-dasharray="4 3"/>
+    <path d="M829 239V112" stroke-dasharray="4 3"/>
+  </g>
+  <text x="812" y="163" text-anchor="end" fill="#375a6c">Collect feedback</text>
+  <text x="812" y="181" text-anchor="end" fill="#375a6c">and compressed bytes</text>
+  <text x="26" y="332" font-weight="650">When can S be overwritten?</text>
+  <text x="26" y="354">Wait for the encoder to finish reading S and for the decoder to release it as a reference.</text>
+  <text x="26" y="374">Mapping the coded buffer is a separate operation. The uncompressed picture stays on the GPU.</text>
+</svg>
+<figcaption>Figure 2. A decoded NV12 image stays on the GPU. The encode waits for the decode signal. The client separately waits for the compressed result and for permission to reuse the input surface.</figcaption>
+</figure>
+<ol>
+<li>The client opens two <a class="term" href="#term-context" aria-describedby="def-context" title="The VA object that keeps the state of one decode, encode or processing pipeline across pictures.">contexts</a> and allocates an NV12 surface. The decode context writes the picture and records a completion value on its <a class="term" href="#term-timeline-semaphore" aria-describedby="def-timeline-semaphore" title="A Vulkan synchronization object with an increasing counter. A queue can wait for a specific value without blocking the CPU.">timeline semaphore</a>.</li>
+<li>Once decode submission returns, the client can pass the same surface to <code>vaBeginPicture</code> on the encode context. The backend schedules the layout transition and the GPU wait. The pixels stay in the original image. No download or second upload is required.</li>
+<li>The encoder reads the picture and keeps its own <a class="term" href="#term-reference-picture" aria-describedby="def-reference-picture" title="A reconstructed picture the codec keeps to predict parts of later pictures.">reference pictures</a>. Its completion value tells the driver when the input is free of that encode. The client must still respect the decoder’s reference list and any other users before overwriting the surface.</li>
+<li>The client maps the <a class="term" href="#term-coded-buffer" aria-describedby="def-coded-buffer" title="The VA buffer that receives compressed output. Map it to read the encoded bytes.">coded buffer</a> to read the HEVC bytes. Waiting on the input surface alone does not collect those bytes. Unmap the coded buffer after consuming the segment.</li>
+</ol>
+<p>This path also works with a <a class="term" href="#term-private-surface" aria-describedby="def-private-surface" title="A GPU image the driver allocates for VA operations without an external memory handle. VA clients can use it on the device or copy pixels to and from host memory. It cannot be exported as a dma-buf.">private surface</a> when both endpoints accept the same image. Insert a processing operation when the encoder needs a different size or supported pixel format. A linear <a class="term" href="#term-dma-buf" aria-describedby="def-dma-buf" title="A Linux buffer shared by file descriptor. Different drivers can access the same memory if they agree on layout and synchronization.">dma-buf</a> import requires a copy before each GPU read, even on a cache hit. An external reader of an exported surface also needs a completion rule of its own (section 8).</p>
+<h2 id="3-loading-and-the-device">3. Loading and the device</h2>
+<h3 id="31-from-vainitialize-to-a-physical-device">3.1 From vaInitialize to a physical device</h3>
+<p>libva calls <code>__vaDriverInit_1_0</code> or <code>__vaDriverInit_1_&lt;N&gt;</code>, where N is the VA-API minor version of the build headers. The version script (<code>vk_video_vaapi/src/vkva_driver.map</code>) limits exports to those entry points to avoid symbol collisions with libraries already in the client process.</p>
+<p>libva passes an open DRM file descriptor to the driver. <code>VkVaDevice::Get</code> looks up that node in the process cache. For a new node, the driver takes the following steps.</p>
+<ol>
+<li>Creates a Vulkan instance and enables the Khronos validation layer if <code>VULKAN_VA_VALIDATION=1</code>.</li>
+<li>Selects the physical device whose <code>VkPhysicalDeviceDrmPropertiesEXT</code> names the primary or render node. <code>VULKAN_VA_DEVICE_UUID</code> overrides this choice by <a class="term" href="#term-uuid" aria-describedby="def-uuid" title="Universally unique identifier. Here it selects a physical Vulkan device independently of its Linux device number.">UUID</a>. If it selects a different GPU, the driver can warn through libva’s info callback. Buffers allocated on the node may then fail to import.</li>
+<li>Requires <code>VK_KHR_synchronization2</code>, <code>VK_KHR_timeline_semaphore</code>, <code>VK_KHR_video_queue</code>, <code>VK_KHR_video_decode_queue</code>, <code>VK_KHR_video_maintenance1</code> and <code>VK_KHR_video_maintenance2</code>. It checks for <code>VK_KHR_external_memory_fd</code>, <code>VK_EXT_external_memory_dma_buf</code> and <code>VK_EXT_image_drm_format_modifier</code> for sharing, and <code>VK_KHR_external_semaphore_fd</code> for sync files. These four extensions are optional. It enables the codec extensions, the encode extensions (queue, H.264, H.265, AV1, quantization map, intra refresh), <code>VK_EXT_queue_family_foreign</code>, <code>VK_EXT_physical_device_drm</code>, <code>VK_KHR_external_fence_fd</code>, <code>VK_KHR_push_descriptor</code>, <code>VK_KHR_unified_image_layouts</code> and <code>VK_EXT_ycbcr_2plane_444_formats</code> where the device has them. 4:4:4 surfaces need the last one.</li>
+<li>Chooses queue families: a decode family, an encode family where the GPU has one, and a compute family. A GPU whose video families have no transfer capability copies on the family <code>VulkanDeviceContext::GetVideoDecodeCopyQueueFamilyIdx()</code> chooses.</li>
+<li>Checks each surface format for export, private allocation and import (section 10). It probes the decode, encode and processing configurations against the available layouts. The results populate the capability table that <code>vaQueryConfigProfiles</code> and the other queries report.</li>
+</ol>
+<p><code>VkVaDevice::Init</code> fails, and so does <code>vaInitialize</code>, when no Vulkan device drives the node, the device lacks a required extension or queue, or the probe produces no usable configurations.</p>
+<h3 id="32-one-device-per-drm-node-kept-for-the-process">3.2 One device per DRM node, kept for the process</h3>
+<p>Displays on the same node share a device. The module is linked with <code>-z nodelete</code> so the cache survives <code>vaTerminate</code> and libva’s <code>dlclose</code>. The next <code>vaInitialize</code> reuses the original selection and validation settings. If the device reports <code>VK_ERROR_DEVICE_LOST</code>, GPU work on displays sharing that device fails. The next initialization replaces the lost device.</p>
+<p><code>exit()</code> destroys a logical device that nothing uses: no display, and no surface, context or coded buffer that a call on another thread holds past <code>vaTerminate</code>. A Vulkan driver can have threads that still work for a device, for example on its shaders. <code>vkDestroyDevice</code> ends that work before <code>exit()</code> destroys the static objects such a thread uses.</p>
+<p><code>vaTerminate</code> frees what the driver keeps for the display. A thread that waits in <code>vaSyncSurface</code> at that moment returns as usual. Every other call on the display must have returned before it.</p>
+<p><code>exit()</code> runs handlers and the destructors of static objects newest first. A Vulkan driver makes static objects when it creates a device and when it compiles its first pipeline. The VA driver registers its handler after each of these calls, and again when the last use of the device ends. Only the first call of the handler destroys devices. The device of a display that is open at that moment stays as it is, also when a static object of the program closes the display later.</p>
+<p>A <code>VkDevice</code> belongs to the process that made it. <code>vaInitialize</code> in a forked child fails with <code>VA_STATUS_ERROR_OPERATION_FAILED</code> when the parent made one for the node before the fork, and the child leaves that device alone when it exits. Fork a child that uses VA before the parent's first surface or context, or let it start a new program with <code>exec()</code>.</p>
+<h3 id="33-why-device-creation-is-deferred">3.3 Why device creation is deferred</h3>
+<p>Chromium probes VA before its GPU sandbox starts and initializes it again inside the sandbox. Reusing the instance avoids reopening render nodes and Vulkan manifests. The sandbox also needs a single-threaded process when it starts, and <code>vkCreateDevice</code> can start driver threads.</p>
+<p><code>vaInitialize</code> and configuration queries therefore use only the physical device. The first <code>vaCreateSurfaces</code> or <code>vaCreateContext</code> creates the logical <code>VkDevice</code>. <code>VaapiInitThreads</code> checks thread counts through these stages. A successful capability query does not guarantee that logical device creation or a later video session allocation will succeed.</p>
+<p><code>CreateDevice</code> creates the device with every decode queue of the decode family (section 9), one encode queue when the GPU has an encode family, and a compute queue. It also creates the copy timeline and eight command buffers for the copies on the copy family.</p>
+<h2 id="4-the-va-object-model">4. The VA object model</h2>
+<figure id="fig-object-model">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 610" width="960" height="610" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1f2328" role="img" aria-label="The VA objects of a display, the backend state of each, the libraries behind them, and the format of an object id.">
+  <defs>
+    <marker id="object-model-obj-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect width="960" height="610" fill="#ffffff"/>
+
+
+  <rect x="20" y="16" width="520" height="58" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="280" y="38" text-anchor="middle" font-weight="700" font-size="13">VkVaDriver   (one per VADisplay)</text>
+  <text x="280" y="58" text-anchor="middle">ctx-&gt;pDriverData · one table per kind of object · capture writer</text>
+
+  <rect x="620" y="16" width="320" height="58" rx="6" fill="#fef3c7" stroke="#b45309"/>
+  <text x="780" y="38" text-anchor="middle" font-weight="700" font-size="13">VkVaDevice   (one per DRM node)</text>
+  <text x="780" y="58" text-anchor="middle">kept for the process · probes · capabilities</text>
+  <line x1="540" y1="45" x2="618" y2="45" stroke="#57606a" stroke-width="1.5" marker-end="url(#object-model-obj-arrow)"/>
+  <text x="579" y="38" text-anchor="middle" fill="#57606a" font-size="11">backend</text>
+
+
+  <text x="20" y="104" font-weight="700" font-size="13">Object tables (vk_video_vaapi/src/core/VkVaObjects.h)</text>
+  <g>
+    <rect x="20" y="114" width="164" height="128" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+    <text x="102" y="134" text-anchor="middle" font-weight="700" font-size="12.5">VkVaConfig</text>
+    <line x1="30" y1="142" x2="174" y2="142" stroke="#1a56c4" stroke-opacity="0.4"/>
+    <text x="30" y="160">vaCreateConfig</text>
+    <text x="30" y="177">profile, entry point</text>
+    <text x="30" y="194">RT format</text>
+    <text x="30" y="211">attribute values</text>
+    <text x="30" y="228">completion mode</text>
+
+    <rect x="209" y="114" width="164" height="128" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+    <text x="291" y="134" text-anchor="middle" font-weight="700" font-size="12.5">VkVaContext</text>
+    <line x1="219" y1="142" x2="363" y2="142" stroke="#1a56c4" stroke-opacity="0.4"/>
+    <text x="219" y="160">vaCreateContext</text>
+    <text x="219" y="177">config, size, flags</text>
+    <text x="219" y="194">picture record:</text>
+    <text x="219" y="211">target and buffers</text>
+    <text x="219" y="228">mutex: one picture</text>
+
+    <rect x="398" y="114" width="164" height="128" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+    <text x="480" y="134" text-anchor="middle" font-weight="700" font-size="12.5">VkVaSurface</text>
+    <line x1="408" y1="142" x2="552" y2="142" stroke="#1a56c4" stroke-opacity="0.4"/>
+    <text x="408" y="160">vaCreateSurfaces</text>
+    <text x="408" y="177">RT format, fourcc</text>
+    <text x="408" y="194">width, height</text>
+    <text x="408" y="211">usage hint</text>
+
+    <rect x="587" y="114" width="164" height="128" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+    <text x="669" y="134" text-anchor="middle" font-weight="700" font-size="12.5">VkVaBuffer</text>
+    <line x1="597" y1="142" x2="741" y2="142" stroke="#1a56c4" stroke-opacity="0.4"/>
+    <text x="597" y="160">vaCreateBuffer</text>
+    <text x="597" y="177">type, element size</text>
+    <text x="597" y="194">element count</text>
+    <text x="597" y="211">bytes (driver's copy)</text>
+    <text x="597" y="228">or a derived host copy</text>
+
+    <rect x="776" y="114" width="164" height="128" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+    <text x="858" y="134" text-anchor="middle" font-weight="700" font-size="12.5">VkVaImage</text>
+    <line x1="786" y1="142" x2="930" y2="142" stroke="#1a56c4" stroke-opacity="0.4"/>
+    <text x="786" y="160">vaCreateImage</text>
+    <text x="786" y="177">vaDeriveImage</text>
+    <text x="786" y="194">VAImage</text>
+    <text x="786" y="211">its buffer</text>
+  </g>
+  <line x1="209" y1="170" x2="186" y2="170" stroke="#57606a" stroke-width="1.5" marker-end="url(#object-model-obj-arrow)"/>
+  <line x1="776" y1="170" x2="753" y2="170" stroke="#57606a" stroke-width="1.5" marker-end="url(#object-model-obj-arrow)"/>
+  <line x1="587" y1="222" x2="564" y2="222" stroke="#57606a" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#object-model-obj-arrow)"/>
+
+
+  <text x="776" y="302" font-weight="700" font-size="13">Backend state</text>
+  <text x="776" y="324" fill="#57606a">src/vulkan/</text>
+  <text x="776" y="341" fill="#57606a">  VkVaVulkanBackend.cpp</text>
+  <text x="776" y="358" fill="#57606a">src/encode/</text>
+  <text x="776" y="375" fill="#57606a">  VkVaEncodeSession.cpp</text>
+  <line x1="102" y1="242" x2="102" y2="280" stroke="#57606a" stroke-width="1.5" marker-end="url(#object-model-obj-arrow)"/>
+  <line x1="291" y1="242" x2="291" y2="280" stroke="#57606a" stroke-width="1.5" marker-end="url(#object-model-obj-arrow)"/>
+  <line x1="480" y1="242" x2="480" y2="280" stroke="#57606a" stroke-width="1.5" marker-end="url(#object-model-obj-arrow)"/>
+  <line x1="669" y1="242" x2="669" y2="280" stroke="#57606a" stroke-width="1.5" marker-end="url(#object-model-obj-arrow)"/>
+  <g>
+    <rect x="20" y="282" width="164" height="110" rx="6" fill="#fef3c7" stroke="#b45309"/>
+    <text x="102" y="302" text-anchor="middle" font-weight="700" font-size="12.5">VkVaProfileCaps</text>
+    <text x="30" y="324">from the device probe:</text>
+    <text x="30" y="341">RT formats, layouts,</text>
+    <text x="30" y="358">sizes, attributes</text>
+
+    <rect x="209" y="282" width="164" height="110" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+    <text x="291" y="302" text-anchor="middle" font-weight="700" font-size="12.5">VulkanContext</text>
+    <text x="219" y="324">decode: decode context</text>
+    <text x="219" y="341">  and translator</text>
+    <text x="219" y="358">encode: session, timeline</text>
+    <text x="219" y="375">VPP: filters, images</text>
+
+    <rect x="398" y="282" width="164" height="110" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+    <text x="480" y="302" text-anchor="middle" font-weight="700" font-size="12.5">VulkanSurface</text>
+    <text x="408" y="324">decode device surface id</text>
+    <text x="408" y="341">shared flag, dma-buf fd</text>
+    <text x="408" y="358">linear import, derived</text>
+    <text x="408" y="375">copy, or an RGB image</text>
+
+    <rect x="587" y="282" width="164" height="110" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+    <text x="669" y="302" text-anchor="middle" font-weight="700" font-size="12.5">CodedBuffer</text>
+    <text x="597" y="324">the encode that writes it</text>
+    <text x="597" y="341">its feedback bytes</text>
+    <text x="597" y="358">the segment of</text>
+    <text x="597" y="375">vaMapBuffer</text>
+  </g>
+
+
+  <line x1="291" y1="392" x2="291" y2="420" stroke="#57606a" stroke-width="1.5" marker-end="url(#object-model-obj-arrow)"/>
+  <line x1="480" y1="392" x2="480" y2="420" stroke="#57606a" stroke-width="1.5" marker-end="url(#object-model-obj-arrow)"/>
+  <line x1="669" y1="392" x2="669" y2="420" stroke="#57606a" stroke-width="1.5" marker-end="url(#object-model-obj-arrow)"/>
+  <rect x="209" y="422" width="353" height="62" rx="6" fill="#dcf3e3" stroke="#2b7a3d"/>
+  <text x="385" y="444" text-anchor="middle" font-weight="700" font-size="12.5">VkVideoDecodeDevice   (vk_video_decoder)</text>
+  <text x="385" y="464" text-anchor="middle">surfaces by 32-bit id: image, layout, last write, reads</text>
+  <rect x="587" y="422" width="353" height="62" rx="6" fill="#dcf3e3" stroke="#2b7a3d"/>
+  <text x="763" y="444" text-anchor="middle" font-weight="700" font-size="12.5">VkVideoEncodeContext   (vk_video_encoder)</text>
+  <text x="763" y="464" text-anchor="middle">session, DPB slots, rate control, feedback</text>
+
+
+  <text x="20" y="516" font-weight="700" font-size="13">Object id (32 bits)</text>
+  <rect x="20" y="526" width="115" height="34" fill="#f3f4f6" stroke="#6b7280"/>
+  <text x="77" y="548" text-anchor="middle">kind (4 bits)</text>
+  <rect x="135" y="526" width="230" height="34" fill="#f3f4f6" stroke="#6b7280"/>
+  <text x="250" y="548" text-anchor="middle">generation (8 bits)</text>
+  <rect x="365" y="526" width="575" height="34" fill="#f3f4f6" stroke="#6b7280"/>
+  <text x="652" y="548" text-anchor="middle">slot + 1 (20 bits)</text>
+  <text x="20" y="584" fill="#57606a">Kinds: 1 config, 2 context, 3 surface, 4 buffer, 5 image. Lookup checks kind and generation. Discard destroyed IDs because the generation wraps.</text>
+</svg>
+<figcaption>Figure 3. The VA objects of one display, the backend state each one carries, the process-wide device, and the format of an object id.</figcaption>
+</figure>
+<p>Each VA display has a table for each object kind. A handle encodes <code>kind (4 bits) | generation (8 bits) | slot + 1 (20 bits)</code>. Lookup checks kind and generation and returns a reference that keeps the object alive for the call. The generation wraps after 256 removals of the same slot, so discard destroyed IDs. Neither zero nor <code>VA_INVALID_ID</code> is issued as a handle.</p>
+<table>
+<thead><tr><th>Object</th><th>Created by</th><th>Holds</th><th>Backend state</th></tr></thead>
+<tbody>
+<tr><td><code>VkVaConfig</code></td><td><code>vaCreateConfig</code></td><td>Profile, entry point, RT format, the attribute values, the capability entry, the shared-surface completion mode.</td><td>None.</td></tr>
+<tr><td><code>VkVaContext</code></td><td><code>vaCreateContext</code></td><td>The configuration, size, render targets, the open picture record and a mutex for it.</td><td><code>VulkanContext</code>: a decode context and translator, an encode session and its timeline, or the processing state.</td></tr>
+<tr><td><code>VkVaSurface</code></td><td><code>vaCreateSurfaces</code></td><td><a class="term" href="#term-rt-format" aria-describedby="def-rt-format" title="Render target format. A VA category describing sampling and bit depth, distinct from the precise pixel layout.">RT format</a>, <a class="term" href="#term-fourcc" aria-describedby="def-fourcc" title="A four-character code that identifies a pixel format, such as NV12. The modifier describes its memory layout.">FourCC</a>, size and usage hint.</td><td><code>VulkanSurface</code>: the decode device surface id, the shared flag and dma-buf descriptor, the linear import, the derived host copy, or the RGB image.</td></tr>
+<tr><td><code>VkVaBuffer</code></td><td><code>vaCreateBuffer</code>, <code>vaDeriveImage</code></td><td>Type, element size and count, the driver's copy of the bytes, or the derived image's host copy.</td><td><code>CodedBuffer</code> for <code>VAEncCodedBufferType</code>: the encode that writes it and its output.</td></tr>
+<tr><td><code>VkVaImage</code></td><td><code>vaCreateImage</code>, <code>vaDeriveImage</code></td><td>The <code>VAImage</code> and its buffer.</td><td>None.</td></tr>
+</tbody>
+</table>
+<p>Between <code>vaBeginPicture</code> and <code>vaEndPicture</code>, the core keeps the target ID and a reference to each submitted buffer in call order. Some buffers contain pointers to client memory. <code>vaRenderPicture</code> copies the <a class="term" href="#term-roi" aria-describedby="def-roi" title="Region of interest. The client can request different quantization in a selected rectangle of the picture.">ROI</a> regions, AV1 segment map and processing pipeline parameters so subsequent client edits cannot change the pending picture.</p>
+<p>At <code>vaTerminate</code> the core releases contexts before coded buffers and surfaces. The process keeps the device until it exits. These scopes explain why destroying a VA object may leave GPU resources alive.</p>
+<table>
+<thead><tr><th>Scope</th><th>What it owns</th><th>When it can be released or reused</th></tr></thead>
+<tbody>
+<tr><td>Process and DRM node</td><td>Physical device selection, capability probes, logical device and queues</td><td>Displays on the node share them. A later initialization replaces a lost device. <code>exit()</code> destroys a logical device that nothing uses (section 3.2).</td></tr>
+<tr><td>VA display</td><td>Object tables, capture writer, parked streams and caches for linear imports</td><td>Closing the last context closes the import caches. A parked stream can survive that context.</td></tr>
+<tr><td>Codec context</td><td>Video session, reference history, slot assignment and jobs</td><td>A new session starts new reference state. A VP9 or AV1 stream may continue in another VA context (section 6.3).</td></tr>
+<tr><td>Surface and queued work</td><td>Image, its layout and access history, and references held by pending work</td><td>Destroying a handle removes it from lookup. In-flight work can retain the backing resources.</td></tr>
+<tr><td>Coded buffer</td><td>Link to the submitted picture and the collected output segment</td><td>Read the segment while mapped. Synchronize or map each result before discarding the buffer (section 7.2).</td></tr>
+</tbody>
+</table>
+<h2 id="5-capabilities-and-attributes">5. Capabilities and attributes</h2>
+<h3 id="51-decode">5.1 Decode</h3>
+<p>For each profile, sampling and bit depth, the driver checks the Vulkan profile, <a class="term" href="#term-rt-format" aria-describedby="def-rt-format" title="Render target format. A VA category describing sampling and bit depth, distinct from the precise pixel layout.">RT format</a> and surface format. It queries decode output (including transfer and sampled usage) separately from <a class="term" href="#term-dpb" aria-describedby="def-dpb" title="Decoded picture buffer. The codec keeps reconstructed pictures here so later pictures can refer to them.">DPB</a> usage. Both must support the format. Devices that store references in a separate image can therefore qualify even when one image cannot serve both purposes.</p>
+<table>
+<thead><tr><th>VA profile</th><th>Vulkan profile</th><th>Own RT format</th><th>Other RT formats</th></tr></thead>
+<tbody>
+<tr><td><code>VAProfileH264ConstrainedBaseline</code>, <code>Main</code>, <code>High</code></td><td>H.264 <code>profile_idc</code> 66, 77, 100</td><td>YUV420</td><td></td></tr>
+<tr><td><code>VAProfileH264High10</code></td><td>H.264 <code>profile_idc</code> 110</td><td>YUV420_10</td><td>YUV420</td></tr>
+<tr><td><code>VAProfileH264High422</code></td><td>H.264 <code>profile_idc</code> 122</td><td>YUV422_10</td><td>Every lower one</td></tr>
+<tr><td><code>VAProfileHEVCMain</code></td><td>H.265 Main</td><td>YUV420</td><td></td></tr>
+<tr><td><code>VAProfileHEVCMain10</code></td><td>H.265 Main 10, and Main for 8-bit pictures</td><td>YUV420_10</td><td>YUV420</td></tr>
+<tr><td><code>VAProfileHEVCMain12</code></td><td>H.265 format range extensions</td><td>YUV420_12</td><td>YUV420, YUV420_10</td></tr>
+<tr><td><code>VAProfileHEVCMain422_10</code>, <code>Main422_12</code></td><td>H.265 format range extensions</td><td>YUV422_10, YUV422_12</td><td>Every lower one</td></tr>
+<tr><td><code>VAProfileHEVCMain444</code>, <code>Main444_10</code>, <code>Main444_12</code></td><td>H.265 format range extensions</td><td>YUV444, YUV444_10, YUV444_12</td><td>Every lower one</td></tr>
+<tr><td><code>VAProfileVP9Profile0</code></td><td>VP9 Profile 0</td><td>YUV420</td><td></td></tr>
+<tr><td><code>VAProfileVP9Profile2</code></td><td>VP9 Profile 2</td><td>YUV420_10, YUV420_12</td><td></td></tr>
+<tr><td><code>VAProfileAV1Profile0</code></td><td>AV1 Main</td><td>YUV420, YUV420_10</td><td></td></tr>
+</tbody>
+</table>
+<p>A lower format has no more chroma samples and no more bits than the profile’s own format. Streams of these profiles can use any of them. The driver offers such a profile only if the device decodes the profile’s own format. The configuration then also lists the lower formats that the device decodes, with the size range common to all of them. The surface must match the stream: an 8-bit picture in a Main 10 stream needs NV12, even when the profile also allows P010.</p>
+<p><strong>H.264 profiles in libva.</strong> The libva 2.17 headers do not name High 10, High 4:2:2 and High 4:4:4 Predictive. The driver uses their numbers (<code>src/core/VkVaVideoFormat.h</code>) and builds with any supported version.</p>
+<p><strong>Interlaced streams.</strong> Some devices decode H.264 High 10 and High 4:2:2 in progressive sequences only. VA-API has no attribute for that, so the configuration succeeds. <code>vaEndPicture</code> then refuses each picture of an interlaced sequence with <code>VA_STATUS_ERROR_UNIMPLEMENTED</code>.</p>
+<p>A decode configuration reports <code>VAConfigAttribRTFormat</code>, <code>VAConfigAttribDecSliceMode</code>, <code>VAConfigAttribDecProcessing</code> and the maximum picture size. Section 8.3 describes the optional completion attribute for shared targets.</p>
+<h3 id="52-encode">5.2 Encode</h3>
+<p>The driver checks <code>VAEntrypointEncSlice</code> (high quality) and <code>VAEntrypointEncSliceLP</code> (low latency) separately. They can expose different quality levels. For each input format, the backend checks for an encode queue and tests the chosen image with encode source usage in addition to its decode and transfer uses. A <a class="term" href="#term-private-surface" aria-describedby="def-private-surface" title="A GPU image the driver allocates for VA operations without an external memory handle. VA clients can use it on the device or copy pixels to and from host memory. It cannot be exported as a dma-buf.">private surface</a> can qualify. Query each encode profile and entry point even if decode supports the same format. For example, a device that decodes P010 may offer only NV12 for encoding.</p>
+<table>
+<thead><tr><th>Encode profile</th><th>RT formats of the input</th></tr></thead>
+<tbody>
+<tr><td>H.264 Constrained Baseline, Main or High</td><td>YUV420</td></tr>
+<tr><td>H.264 High 10</td><td>YUV420_10</td></tr>
+<tr><td>H.264 High 4:2:2</td><td>YUV422, YUV422_10</td></tr>
+<tr><td>H.264 High 4:4:4 Predictive</td><td>YUV444</td></tr>
+<tr><td>HEVC Main</td><td>YUV420</td></tr>
+<tr><td>HEVC Main 10</td><td>YUV420_10</td></tr>
+<tr><td>HEVC Main 4:2:2 10</td><td>YUV422, YUV422_10</td></tr>
+<tr><td>HEVC Main 4:4:4</td><td>YUV444</td></tr>
+<tr><td>HEVC Main 4:4:4 10</td><td>YUV444, YUV444_10</td></tr>
+<tr><td>AV1 Profile 0</td><td>YUV420, YUV420_10</td></tr>
+</tbody>
+</table>
+<p>A profile with two formats is offered when the device encodes either one.</p>
+<p><code>VkVaEncodeProfileCaps</code> combines the probes for a configuration. The driver reports supported rate control, <a class="term" href="#term-packed-headers" aria-describedby="def-packed-headers" title="Codec headers supplied by the VA client as bitstream bytes alongside the structured encode parameters.">packed headers</a>, prediction directions, reference and slice limits, quality levels and codec tools. For H.264 and H.265 it advertises per-layer rate control when both the codec and rate controller support at least two layers, capped at four. AV1 uses one temporal layer.</p>
+<p>There is one exception. On NVIDIA device <code>10de:2e12</code> with driver <code>580.196.07</code> or <code>580.196.11</code>, HEVC encodes of more than 8 bits per sample produce incorrect pixels. On those builds <code>VkVaSupportsEncode</code> withholds encode for HEVC Main 10, Main 4:2:2 10 and Main 4:4:4 10 and for H.264 High 10 and High 4:2:2. Decode, AV1 encode and the other encode profiles keep their usual capability checks.</p>
+<p>Quantization delta maps allow <a class="term" href="#term-roi" aria-describedby="def-roi" title="Region of interest. The client can request different quantization in a selected rectangle of the picture.">ROI</a> or per-block <a class="term" href="#term-qp" aria-describedby="def-qp" title="Quantization parameter. Higher values generally reduce both the number of bits and the amount of detail retained.">QP</a> control. <a class="term" href="#term-rolling-intra-refresh" aria-describedby="def-rolling-intra-refresh" title="The encoder codes a different region of each picture without reference to earlier pictures. After one cycle the whole frame is refreshed, and a decoder recovers without a key frame.">Rolling intra refresh</a> lets a decoder recover over multiple pictures. Each option depends on the corresponding capability across the probes for that configuration. Query the attributes before choosing a mode.</p>
+<h3 id="53-processing-images-and-surfaces">5.3 Processing, images and surfaces</h3>
+<p><strong>Pixel layouts.</strong> The decoder and the encoder use images of two planes, luma and then interleaved chroma. For 4:2:0 these are the pixels of <a class="term" href="#term-nv12" aria-describedby="def-nv12" title="An 8-bit 4:2:0 format with a plane of brightness samples followed by a plane of interleaved U and V samples.">NV12</a>, <a class="term" href="#term-p010" aria-describedby="def-p010" title="A 10-bit 4:2:0 format with the same plane order as NV12. Each sample occupies the upper ten bits of a 16-bit word.">P010</a> and <a class="term" href="#term-p012" aria-describedby="def-p012" title="A 12-bit 4:2:0 format with the same plane order as NV12. Each sample occupies the upper twelve bits of a 16-bit word.">P012</a>. Clients use other layouts for 4:2:2 and 4:4:4: packed pixels (such as YUY2, Y210 and Y410) or three planes (such as 422H and 444P). The <a class="term" href="#term-fourcc" aria-describedby="def-fourcc" title="A four-character code that identifies a pixel format, such as NV12. The modifier describes its memory layout.">FourCC</a> of a surface names the layout the client expects. Its memory keeps the two planes, and <code>vaGetImage</code> and <code>vaPutImage</code> rearrange the samples on the host (<code>src/core/VkVaPixelLayout.cpp</code>). An image of another sampling, bit depth or color model is converted on the GPU (section 10.5). The <a href="vaapi-driver-guide.html">user guide</a> lists the layouts of each sampling and bit depth.</p>
+<p><code>vaQueryImageFormats</code> lists every layout of the formats that the configurations use. For 8-bit 4:2:0 that includes <a class="term" href="#term-i420" aria-describedby="def-i420" title="An 8-bit 4:2:0 format with three planes, one each for Y, U and V. NV12 interleaves the two chroma planes.">I420</a> and YV12. It adds the RGB formats where processing is offered. The list belongs to the device and names no surface format. FFmpeg and mpv read it as the formats that every surface can be uploaded from and downloaded to, so the driver converts between all of them.</p>
+<p><code>vaCreateSurfaces</code> also takes the layout of an image that no surface has, such as I420. The surface then gets the default layout of that sampling and bit depth (NV12 here), and the copies convert. FFmpeg’s <code>hwupload</code> filter needs this, because it asks for surfaces in the format of its input frames. The driver refuses such a request with <code>VA_STATUS_ERROR_INVALID_IMAGE_FORMAT</code> when the client brings its own memory.</p>
+<p>Video processing (<a class="term" href="#term-vpp" aria-describedby="def-vpp" title="Video post-processing. This driver uses a compute shader to crop, scale or convert a picture.">VPP</a>) requires a compute queue, push descriptors and storage image support for the R8, RG8, R16, RG16 and RGBA8 formats. Its configuration lists every YUV format of the decode and encode configurations for which the device makes an image with storage access to both planes. BGRA and BGRX need storage support for B8G8R8A8 and reads and writes without a format.</p>
+<p><code>vaQuerySurfaceAttributes</code> lists the profile’s pixel formats and size limits. Its memory types depend on the render target format selected by <code>vaCreateConfig</code>. Query each format separately. <code>VA</code> means the driver can allocate the surface. <code>DRM_PRIME</code> allows a linear input to processing or encode. <code>DRM_PRIME_2</code> allows image import with a supported layout. The driver lists the external buffer descriptor only when an import is possible. A surface that the driver exported can come back with either type for every configuration (section 10.3). RGB surfaces use driver allocation. Test export separately as described in section 10.</p>
+<p>The vendor string includes the module version, device name and Vulkan driver properties. Clients that switch behaviour on known vendor strings (FFmpeg's driver quirks, for example) apply none to it.</p>
+<h2 id="6-decode">6. Decode</h2>
+<figure id="fig-decode-flow">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" width="960" height="470" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1f2328" role="img" aria-label="The path of one decoded picture in ten steps, from vaBeginPicture to the completion rule of vaEndPicture.">
+  <defs>
+    <marker id="decode-flow-dec-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect width="960" height="470" fill="#ffffff"/>
+
+
+  <rect x="20" y="12" width="14" height="14" rx="2" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="40" y="24">driver core</text>
+  <rect x="140" y="12" width="14" height="14" rx="2" fill="#ede9fe" stroke="#6d28d9"/>
+  <text x="160" y="24">translator (no Vulkan call)</text>
+  <rect x="340" y="12" width="14" height="14" rx="2" fill="#fef3c7" stroke="#b45309"/>
+  <text x="360" y="24">Vulkan backend</text>
+  <rect x="480" y="12" width="14" height="14" rx="2" fill="#dcf3e3" stroke="#2b7a3d"/>
+  <text x="500" y="24">decoder library</text>
+
+
+  <rect x="20" y="46" width="168" height="120" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="30" y="66" font-weight="700" font-size="12.5">1  vaBeginPicture</text>
+  <text x="30" y="88">opens the context's</text>
+  <text x="30" y="104">picture record with</text>
+  <text x="30" y="120">its target surface</text>
+
+  <rect x="208" y="46" width="168" height="120" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="218" y="66" font-weight="700" font-size="12.5">2  vaRenderPicture</text>
+  <text x="218" y="88">adds each buffer to</text>
+  <text x="218" y="104">the record; the record</text>
+  <text x="218" y="120">keeps the buffers alive</text>
+
+  <rect x="396" y="46" width="168" height="120" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="406" y="66" font-weight="700" font-size="12.5">3  vaEndPicture</text>
+  <text x="406" y="88">writes the capture</text>
+  <text x="406" y="104">record when one is</text>
+  <text x="406" y="120">open, then calls the</text>
+  <text x="406" y="136">backend</text>
+
+  <rect x="584" y="46" width="168" height="120" rx="6" fill="#fef3c7" stroke="#b45309"/>
+  <text x="594" y="66" font-weight="700" font-size="12.5">4  Start decode</text>
+  <text x="594" y="88">on the first picture,</text>
+  <text x="594" y="104">create a context or</text>
+  <text x="594" y="120">resume a parked</text>
+  <text x="594" y="136">VP9 or AV1 stream</text>
+
+  <rect x="772" y="46" width="168" height="120" rx="6" fill="#ede9fe" stroke="#6d28d9"/>
+  <text x="782" y="66" font-weight="700" font-size="12.5">5  Translate</text>
+  <text x="782" y="88">build the packet with</text>
+  <text x="782" y="104">inline parameters,</text>
+  <text x="782" y="120">reference state and</text>
+  <text x="782" y="136">compressed bytes</text>
+
+  <line x1="188" y1="106" x2="206" y2="106" stroke="#57606a" stroke-width="1.5" marker-end="url(#decode-flow-dec-arrow)"/>
+  <line x1="376" y1="106" x2="394" y2="106" stroke="#57606a" stroke-width="1.5" marker-end="url(#decode-flow-dec-arrow)"/>
+  <line x1="564" y1="106" x2="582" y2="106" stroke="#57606a" stroke-width="1.5" marker-end="url(#decode-flow-dec-arrow)"/>
+  <line x1="752" y1="106" x2="770" y2="106" stroke="#57606a" stroke-width="1.5" marker-end="url(#decode-flow-dec-arrow)"/>
+  <path d="M856,166 L856,188 L104,188 L104,212" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#decode-flow-dec-arrow)"/>
+
+
+  <rect x="20" y="214" width="168" height="128" rx="6" fill="#fef3c7" stroke="#b45309"/>
+  <text x="30" y="234" font-weight="700" font-size="12.5">6  Resolve surfaces</text>
+  <text x="30" y="256">VA ids → decode device</text>
+  <text x="30" y="272">surfaces; images made</text>
+  <text x="30" y="288">at first use; bit depth</text>
+  <text x="30" y="304">and size checked; a</text>
+  <text x="30" y="320">lost reference: none</text>
+
+  <rect x="208" y="214" width="168" height="128" rx="6" fill="#dcf3e3" stroke="#2b7a3d"/>
+  <text x="218" y="234" font-weight="700" font-size="12.5">7  Configure</text>
+  <text x="218" y="256">when the sequence</text>
+  <text x="218" y="272">changes or the picture</text>
+  <text x="218" y="288">is larger than the</text>
+  <text x="218" y="304">session</text>
+
+  <rect x="396" y="214" width="168" height="128" rx="6" fill="#fef3c7" stroke="#b45309"/>
+  <text x="406" y="234" font-weight="700" font-size="12.5">8  Bitstream buffer</text>
+  <text x="406" y="256">the job's bytes, padded</text>
+  <text x="406" y="272">with zeros to the</text>
+  <text x="406" y="288">device's size</text>
+  <text x="406" y="304">alignment</text>
+
+  <rect x="584" y="214" width="168" height="128" rx="6" fill="#dcf3e3" stroke="#2b7a3d"/>
+  <text x="594" y="234" font-weight="700" font-size="12.5">9  SubmitPicture</text>
+  <text x="594" y="256">assigns DPB slots and</text>
+  <text x="594" y="272">submits on a decode</text>
+  <text x="594" y="288">queue: round robin</text>
+  <text x="594" y="304">when balancing is on</text>
+
+  <rect x="772" y="214" width="168" height="128" rx="6" fill="#fef3c7" stroke="#b45309"/>
+  <text x="782" y="234" font-weight="700" font-size="12.5">10  Completion</text>
+  <text x="782" y="256">not shared: return</text>
+  <text x="782" y="272">after the submit</text>
+  <text x="782" y="288">shared: END_PICTURE,</text>
+  <text x="782" y="304">CLIENT or</text>
+  <text x="782" y="320">DMABUF_FENCE</text>
+
+  <line x1="188" y1="278" x2="206" y2="278" stroke="#57606a" stroke-width="1.5" marker-end="url(#decode-flow-dec-arrow)"/>
+  <line x1="376" y1="278" x2="394" y2="278" stroke="#57606a" stroke-width="1.5" marker-end="url(#decode-flow-dec-arrow)"/>
+  <line x1="564" y1="278" x2="582" y2="278" stroke="#57606a" stroke-width="1.5" marker-end="url(#decode-flow-dec-arrow)"/>
+  <line x1="752" y1="278" x2="770" y2="278" stroke="#57606a" stroke-width="1.5" marker-end="url(#decode-flow-dec-arrow)"/>
+
+
+  <rect x="20" y="366" width="920" height="88" rx="6" fill="#f6f8fa" stroke="#8c959f"/>
+  <text x="32" y="386" font-weight="700" font-size="12.5">Examples of rejected pictures</text>
+  <text x="32" y="406">A picture outside the sizes the device decodes: VA_STATUS_ERROR_RESOLUTION_NOT_SUPPORTED.</text>
+  <text x="32" y="423">A target or reference of another bit depth, or a target smaller than the picture: VA_STATUS_ERROR_INVALID_PARAMETER.</text>
+  <text x="32" y="440">An AV1 or VP9 reference frame with no picture, or a linear import as a target: VA_STATUS_ERROR_INVALID_SURFACE.</text>
+</svg>
+<figcaption>Figure 4. The path of one decoded picture, from vaBeginPicture to the completion rule of vaEndPicture.</figcaption>
+</figure>
+<h3 id="61-one-picture">6.1 One picture</h3>
+<ol>
+<li><code>vaBeginPicture</code> opens the context's picture record with its target surface.</li>
+<li><code>vaRenderPicture</code> adds each buffer to the record. The core holds the context's mutex for both calls and for <code>vaEndPicture</code>, so a context has one picture at a time.</li>
+<li><code>vaEndPicture</code> writes the picture to the capture when one is open and calls the backend.</li>
+<li>On the first picture, <code>StartDecode</code> creates a decode context or resumes a parked VP9 or AV1 stream (section 6.3). This happens before translation so the translator sees the stream’s history.</li>
+<li>The translator builds the decode packet, <a class="term" href="#term-std" aria-describedby="def-std" title="The Vulkan Video standard codec structures used to pass codec-specific parameters to the driver.">Std</a> parameter sets, reference state and <a class="term" href="#term-bitstream" aria-describedby="def-bitstream" title="The compressed bytes for a video sequence. Decoding consumes them and encoding produces them.">bitstream</a>.</li>
+<li>The backend resolves VA IDs to decode device surface IDs and checks the size, sampling and bit depth. A missing reference becomes a non-existing entry. AV1 and VP9 reject a missing picture if the current frame actually names it. Linear imports cannot serve as decode surfaces. With AV1 film grain the picture writes two surfaces, and the client may begin it on either one (section 6.2).</li>
+<li>The decoder configures the <a class="term" href="#term-session" aria-describedby="def-session" title="A Vulkan object holding the codec state and limits for a sequence, including its maximum dimensions and reference slots.">session</a> on first use, a sequence change or a picture that exceeds its capacity. It limits slots to the device maximum and the codec’s needs. H.264 uses <code>num_ref_frames + 1</code>, HEVC uses <code>STD_VIDEO_H265_MAX_DPB_SIZE</code>, and VP9 and AV1 use nine.</li>
+<li>The backend copies the compressed bytes into a decoder bitstream buffer and pads with zeros to meet the device’s size alignment.</li>
+<li><code>SubmitPicture</code> assigns slots, records the commands and submits the decode (section 9).</li>
+<li>The completion mode of the shared surfaces the picture writes determines whether <code>vaEndPicture</code> waits (section 8).</li>
+</ol>
+<h3 id="62-what-the-translators-derive">6.2 What the translators derive</h3>
+<p><code>VK_KHR_video_maintenance2</code> lets the driver send parameter sets inline with each picture. The translators use parameter set ID 0 and prepend a three-byte start code to each H.264 and H.265 slice. They reconstruct the following information from headers and previous pictures.</p>
+<table>
+<thead><tr><th>Codec</th><th>What the translator supplies</th></tr></thead>
+<tbody>
+<tr><td>H.264</td><td>Default reference counts, <a class="term" href="#term-idr" aria-describedby="def-idr" title="Instantaneous decoding refresh. This picture starts a new reference history for H.264 or H.265.">IDR</a> fields, field selection, non-existing references, <a class="term" href="#term-poc" aria-describedby="def-poc" title="Picture order count. A value that determines display order, which can differ from decoding order.">POCs</a> after <a class="term" href="#term-mmco" aria-describedby="def-mmco" title="Memory management control operation. An H.264 command that updates which pictures the decoder keeps as references.">MMCO</a> 5 and the long-term reference index from reference marking.</td></tr>
+<tr><td>H.265</td><td>Short-term reference sets ordered by POC and long-term order inferred from slice headers or, when possible, the initial reference list.</td></tr>
+<tr><td>VP9</td><td>Raw quantizer, loop filter and segmentation values from the uncompressed frame header.</td></tr>
+<tr><td>AV1</td><td>Reference order hints and sign bias, maximum frame dimensions, the tile sizes and positions, and distinct reconstruction (<code>current_frame</code>) and film-grain display (<code>current_display_picture</code>) IDs.</td></tr>
+</tbody>
+</table>
+<p>For AV1 and VP9, the translator uses <code>refresh_frame_flags = 0xFF</code> to establish a setup slot. The slot mapper determines which references survive.</p>
+<p><strong>AV1 film grain.</strong> The decode writes the reconstruction to <code>current_frame</code>, which later pictures reference, and the picture with grain to <code>current_display_picture</code>. The client may begin the picture on either surface. Another target is refused with <code>VA_STATUS_ERROR_INVALID_SURFACE</code>.</p>
+<p><strong>AV1 tiles.</strong> With uniform spacing the translator derives every tile size from the frame size. With nonuniform spacing VA carries at most 63 sizes for up to 64 columns or rows. The translator takes every size but the last from VA’s arrays and gives the last tile the superblocks that remain. It refuses the picture with <code>VA_STATUS_ERROR_INVALID_PARAMETER</code> when a dimension has more than 64 tiles or more tiles than superblocks, when a tile leaves no superblock for the tiles after it, or when the superres denominator is outside 9 to 16.</p>
+<p><strong>H.264 initial quantizers.</strong> <code>pic_init_qp_minus26</code> and <code>pic_init_qs_minus26</code> arrive in two forms when the samples have more than 8 bits. Some clients copy the values of the PPS. FFmpeg adds <code>6 * (bit depth - 8)</code> to both, and <code>va.h</code> does not say which is right. A PPS codes <code>pic_init_qp_minus26</code> from <code>-26 - 6 * (bit depth - 8)</code> to 25. A value above 25 therefore includes the offset, and a value below -26 does not. Between these limits the numbers do not tell. The translator then takes the offset out of both when <code>pic_init_qs_minus26</code> is positive (<code>SetInitialQps</code>): encoders code values close to 0 there, which FFmpeg raises by 12 at 10 bits.</p>
+<p>The slot mapper (<code>vvs_dpb_map.h</code>) assigns the DPB slots from the reference state. The same packet format is what the samples' own parser produces, so the trace tools compare the two producers line by line (<a href="#14-capture-and-replay">section 14</a>).</p>
+<h3 id="63-streams-across-contexts">6.3 Streams across contexts</h3>
+<p>FFmpeg can recreate a VA context when VP9 changes size. The first picture after the change can still reference earlier frames. A Vulkan session cannot use another session’s DPB, so the backend retains up to two VP9 or AV1 streams after context destruction. This includes the translator, decoder, reference history and session. The next context of the same profile adopts the newest one unless the first picture is a VP9 key frame or a shown AV1 key frame.</p>
+<p>The decoder reserves a session extent of at least 4096×2304 for these codecs, bounded by the device limit and increased for a larger initial stream. A frame exceeding the session requires reconfiguration. A new session cannot reuse the previous session’s references.</p>
+<p>Continuation matches the profile and the first picture, without a stream identifier. Starting a context releases other parked streams of that profile. An application that interleaves independent streams restarts each at a key frame.</p>
+<p>Some devices keep the references in an image of the decode context instead of the surfaces. That image has the size of the picture that configured the session, which can be smaller than the session’s extent. The decoder does not enlarge it for a later, larger frame that still fits the session.</p>
+<h3 id="64-errors">6.4 Errors</h3>
+<p><code>vaSyncSurface</code> returns <code>VA_STATUS_ERROR_DECODING_ERROR</code> when the decode's result-status query reports an error, or has no result 10 milliseconds after the decode’s completion. <code>vaQuerySurfaceError</code> then reports one entry that covers the whole picture, because Vulkan reports a status per picture, not per macroblock.</p>
+<h2 id="7-encode">7. Encode</h2>
+<figure id="fig-encode-flow">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" width="960" height="420" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1f2328" role="img" aria-label="The path of one encoded picture in eight steps, from the session made at vaCreateContext to the coded buffer the client maps.">
+  <defs>
+    <marker id="encode-flow-enc-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect width="960" height="420" fill="#ffffff"/>
+
+
+  <rect x="20" y="12" width="14" height="14" rx="2" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="40" y="24">driver core</text>
+  <rect x="140" y="12" width="14" height="14" rx="2" fill="#ede9fe" stroke="#6d28d9"/>
+  <text x="160" y="24">translator (no Vulkan call)</text>
+  <rect x="340" y="12" width="14" height="14" rx="2" fill="#fef3c7" stroke="#b45309"/>
+  <text x="360" y="24">Vulkan backend and encode session</text>
+  <rect x="580" y="12" width="14" height="14" rx="2" fill="#dcf3e3" stroke="#2b7a3d"/>
+  <text x="600" y="24">encode context (vk_video_encoder)</text>
+
+
+  <rect x="20" y="46" width="215" height="128" rx="6" fill="#fef3c7" stroke="#b45309"/>
+  <text x="30" y="66" font-weight="700" font-size="12.5">1  vaCreateContext</text>
+  <text x="30" y="88">an encode session and an encode</text>
+  <text x="30" y="104">context; the session is configured</text>
+  <text x="30" y="120">at once with one DPB slot, so a</text>
+  <text x="30" y="136">device with no session left or a</text>
+  <text x="30" y="152">size it cannot encode fails here</text>
+
+  <rect x="255" y="46" width="215" height="128" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="265" y="66" font-weight="700" font-size="12.5">2  vaRenderPicture</text>
+  <text x="265" y="88">sequence, picture, slice, misc</text>
+  <text x="265" y="104">and packed header buffers;</text>
+  <text x="265" y="120">ROI regions and AV1 segment</text>
+  <text x="265" y="136">maps are snapshotted</text>
+
+  <rect x="490" y="46" width="215" height="128" rx="6" fill="#fef3c7" stroke="#b45309"/>
+  <text x="500" y="66" font-weight="700" font-size="12.5">3  vaEndPicture: the input</text>
+  <text x="500" y="88">the input surface's image, layout</text>
+  <text x="500" y="104">and the GPU work to wait for;</text>
+  <text x="500" y="120">a linear import is first copied</text>
+  <text x="500" y="136">into the surface's own image</text>
+
+  <rect x="725" y="46" width="215" height="128" rx="6" fill="#ede9fe" stroke="#6d28d9"/>
+  <text x="735" y="66" font-weight="700" font-size="12.5">4  Translate</text>
+  <text x="735" y="88">packed headers → Std parameters;</text>
+  <text x="735" y="104">the codec's reference process</text>
+  <text x="735" y="120">(H.264 MMCO, H.265 RPS, AV1);</text>
+  <text x="735" y="136">rate control, ROI and QP maps,</text>
+  <text x="735" y="152">intra refresh, segmentation</text>
+
+  <line x1="235" y1="110" x2="253" y2="110" stroke="#57606a" stroke-width="1.5" marker-end="url(#encode-flow-enc-arrow)"/>
+  <line x1="470" y1="110" x2="488" y2="110" stroke="#57606a" stroke-width="1.5" marker-end="url(#encode-flow-enc-arrow)"/>
+  <line x1="705" y1="110" x2="723" y2="110" stroke="#57606a" stroke-width="1.5" marker-end="url(#encode-flow-enc-arrow)"/>
+  <path d="M832,174 L832,196 L127,196 L127,218" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#encode-flow-enc-arrow)"/>
+
+
+  <rect x="20" y="220" width="215" height="128" rx="6" fill="#ede9fe" stroke="#6d28d9"/>
+  <text x="30" y="240" font-weight="700" font-size="12.5">5  Validate</text>
+  <text x="30" y="262">check packet fields against</text>
+  <text x="30" y="278">codec and Vulkan rules</text>
+  <text x="30" y="294">reject out-of-range values</text>
+  <text x="30" y="310">(INVALID_PARAMETER)</text>
+
+  <rect x="255" y="220" width="215" height="128" rx="6" fill="#dcf3e3" stroke="#2b7a3d"/>
+  <text x="265" y="240" font-weight="700" font-size="12.5">6  Encode context</text>
+  <text x="265" y="262">DPB slots from the slot mapper;</text>
+  <text x="265" y="278">session parameters; encode with</text>
+  <text x="265" y="294">rate control and a feedback</text>
+  <text x="265" y="310">query, submitted on the encode</text>
+  <text x="265" y="326">queue after the input's waits</text>
+
+  <rect x="490" y="220" width="215" height="128" rx="6" fill="#fef3c7" stroke="#b45309"/>
+  <text x="500" y="240" font-weight="700" font-size="12.5">7  Record the access</text>
+  <text x="500" y="262">the encode becomes the input</text>
+  <text x="500" y="278">surface's last write, on the</text>
+  <text x="500" y="294">context's encode timeline:</text>
+  <text x="500" y="310">later decodes, uploads and</text>
+  <text x="500" y="326">vaSyncSurface wait for it</text>
+
+  <rect x="725" y="220" width="215" height="128" rx="6" fill="#fef3c7" stroke="#b45309"/>
+  <text x="735" y="240" font-weight="700" font-size="12.5">8  vaSyncBuffer, vaMapBuffer</text>
+  <text x="735" y="262">sync waits for feedback</text>
+  <text x="735" y="278">map returns one segment</text>
+  <text x="735" y="294">with headers, coded picture,</text>
+  <text x="735" y="310">optional filler and suffix</text>
+  <text x="735" y="326">units</text>
+
+  <line x1="235" y1="284" x2="253" y2="284" stroke="#57606a" stroke-width="1.5" marker-end="url(#encode-flow-enc-arrow)"/>
+  <line x1="470" y1="284" x2="488" y2="284" stroke="#57606a" stroke-width="1.5" marker-end="url(#encode-flow-enc-arrow)"/>
+  <line x1="705" y1="284" x2="723" y2="284" stroke="#57606a" stroke-width="1.5" marker-end="url(#encode-flow-enc-arrow)"/>
+
+  <rect x="20" y="368" width="920" height="40" rx="6" fill="#f6f8fa" stroke="#8c959f"/>
+  <text x="32" y="392">With VKVA_ENCODE_SYNC_ANY_THREAD, a worker can collect the result. A wait can still delay submission on the same context.</text>
+</svg>
+<figcaption>Figure 5. An encode session turns the input picture into a packet and delivers the compressed bytes through a coded buffer.</figcaption>
+</figure>
+<h3 id="71-the-session">7.1 The session</h3>
+<p>When the client specifies a size, <code>vaCreateContext</code> reserves an encode session with one <a class="term" href="#term-dpb" aria-describedby="def-dpb" title="Decoded picture buffer. The codec keeps reconstructed pictures here so later pictures can refer to them.">DPB</a> slot and one active reference. This lets the client fall back early if the device rejects the size or has no free session (<code>VA_STATUS_ERROR_MAX_NUM_EXCEEDED</code>). The reservation also exposes quantization map and intra refresh support. The first picture’s parameter sets determine the final session size and reference capacity.</p>
+<h3 id="72-one-picture">7.2 One picture</h3>
+<ol>
+<li><code>vaBeginPicture</code> selects the input surface. <code>vaRenderPicture</code> stores the buffers and copies ROI regions and AV1 segment maps. The backend checks that the surface can be an encode input and has the sampling and bit depth of the configuration. Another surface is refused with <code>VA_STATUS_ERROR_INVALID_SURFACE</code>.</li>
+<li>At <code>vaEndPicture</code> the backend gets the input surface's image and its access state. A linear import is first copied into the surface's own image (section 10.4).</li>
+<li>The translator combines <a class="term" href="#term-packed-headers" aria-describedby="def-packed-headers" title="Codec headers supplied by the VA client as bitstream bytes alongside the structured encode parameters.">packed headers</a> with structured VA parameters. It updates the reference history using H.264 sliding window and MMCO, HEVC reference picture sets or AV1 reference frame updates. The packet carries the reconstructed state and final reference lists.</li>
+<li>The translator maps <a class="term" href="#term-cqp" aria-describedby="def-cqp" title="Constant quantization parameter. The client chooses quantization settings and the resulting bit rate varies.">CQP</a>, <a class="term" href="#term-cbr" aria-describedby="def-cbr" title="Constant bit rate. The encoder aims to spend bits at a steady rate over time.">CBR</a> or <a class="term" href="#term-vbr" aria-describedby="def-vbr" title="Variable bit rate. The encoder can spend more bits on complex pictures while targeting an average rate.">VBR</a> rate control, <a class="term" href="#term-hrd" aria-describedby="def-hrd" title="Hypothetical reference decoder. Its buffer model describes how quickly coded data arrives and is consumed.">HRD</a> settings, temporal layers, ROI, per-block QP, rolling intra refresh and AV1 segmentation as applicable. Packet validation checks codec and Vulkan constraints. A range error returns <code>VA_STATUS_ERROR_INVALID_PARAMETER</code>.</li>
+<li>The encode context maps the reference state to DPB slots with the slot mapper's encode entry, creates session parameters per parameter-set identity and quality level, records the encode with its rate-control commands and its feedback query, and submits it on the encode queue. The encode waits on the GPU for the input surface's last write and every read since, and signals the context's encode timeline. An input image smaller than the picture (the coded size less its right and bottom cropping) is refused with <code>VA_STATUS_ERROR_INVALID_PARAMETER</code>. The bitstream buffer holds 3.5 times the raw picture for H.264 and 2.5 times for H.265 and AV1 (<code>MaxPictureBytes</code>), because at the lowest QPs noise codes into more bytes than the raw picture has. For 3840x2160 in 8-bit 4:2:0 these are 45 MB and 32 MB. A context has one for each picture in flight, at most eight.</li>
+<li>The backend records the encode as the surface's last write, so a later decode, upload or <code>vaSyncSurface</code> of that surface waits for it.</li>
+<li><code>vaSyncBuffer</code> waits for feedback and returns a status. <code>vaMapBuffer</code> also waits if necessary and returns one <code>VACodedBufferSegment</code>. It contains prefix units, the coded picture, optional filler and suffix units. <code>vaUnmapBuffer</code> ends access to that segment.</li>
+</ol>
+<p>The driver uses <code>vkGetEncodedVideoSessionParametersKHR</code> for the implementation’s parameter sets so the stream reflects any changes the implementation made to the client’s <a class="term" href="#term-sps" aria-describedby="def-sps" title="Sequence parameter set. H.264 and H.265 settings that apply across pictures, such as dimensions and coding tools.">SPS</a>, <a class="term" href="#term-pps" aria-describedby="def-pps" title="Picture parameter set. H.264 and H.265 settings shared by the slices of a picture.">PPS</a> or sequence header. An HEVC stream names the profile of the VA configuration, also where the client’s parameter sets name another one. GStreamer’s <code>vah265enc</code>, for example, names Main for 10-bit samples. A range extensions stream also names its profile in nine flags of the SPS and the video parameter set, for which the <a class="term" href="#term-std" aria-describedby="def-std" title="The Vulkan Video standard codec structures used to pass codec-specific parameters to the driver.">Std</a> structures have no members. The encode context sets the flags of the format where the implementation left all nine 0 (<code>WithRangeExtensionsFlags</code>). FFmpeg’s hardware decoders need them to recognize the profile.</p>
+<p><strong>Input reuse and output collection are separate.</strong> The input timeline tells the driver when the encoder has stopped reading the image. Feedback also carries the encoded bytes. Reusing a coded buffer waits for its previous result and drops it. A coded buffer destroyed before its result is mapped or synchronized leaves that result with the encode context until the context is released.</p>
+<p><strong>H.264 reference lists.</strong> Vulkan takes one pair of reference lists for a picture. With packed slice headers, the translator builds the pair from the slice header, list modifications included. Without them it sends the initial reference lists. Every active entry of <code>RefPicList0</code> and <code>RefPicList1</code> that a slice’s parameters name must then be the <a class="term" href="#term-reference-picture" aria-describedby="def-reference-picture" title="A reconstructed picture the codec keeps to predict parts of later pictures.">reference picture</a> the initial list holds at that position, in every slice. A picture that asks for another order is refused with <code>VA_STATUS_ERROR_INVALID_PARAMETER</code>.</p>
+<h3 id="73-device-specific-encode-limits">7.3 Device-specific encode limits</h3>
+<p>The translators keep to what the device reports and the implementation limits in section 13.</p>
+<ul>
+<li>H.265 coding blocks are offered from 16x16 up (<code>VAConfigAttribEncHEVCBlockSizes</code>). An SPS with block sizes the implementation does not list is coded with listed ones.</li>
+<li>NVIDIA devices code H.264 4:4:4 pictures with CAVLC. The translator clears the client’s <code>entropy_coding_mode_flag</code> for them (<code>VkVaH264CodesCabac</code>), and the stream’s <a class="term" href="#term-pps" aria-describedby="def-pps" title="Picture parameter set. H.264 and H.265 settings shared by the slices of a picture.">PPS</a> says so.</li>
+<li>NVIDIA devices code one interpolation filter for an AV1 block. A sequence header with <code>enable_dual_filter</code> makes a decoder read two, and Vulkan has no capability for this tool. The translator clears the flag on every device, and <code>VAConfigAttribEncAV1</code> does not report the tool.</li>
+<li>Pictures with separate color planes are refused.</li>
+<li>The driver omits <code>VAConfigAttribMaxFrameSize</code> because the probes cannot guarantee a hard per-picture byte limit.</li>
+<li>H.265 scaling lists, PCM, dependent slice segments and weighted prediction are refused and reported as unsupported in <code>VAConfigAttribEncHEVCFeatures</code>.</li>
+</ul>
+<h2 id="8-synchronization-and-completion">8. Synchronization and completion</h2>
+<figure id="fig-sync-modes">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 564" width="960" height="564" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1f2328" role="img" aria-label="Four completion cases of a decode: a surface that is not shared, and a shared surface in END_PICTURE, CLIENT and DMABUF_FENCE mode; when vaEndPicture returns and how the reader waits.">
+  <defs>
+    <marker id="sync-modes-sync-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect width="960" height="564" fill="#ffffff"/>
+
+
+  <text x="20" y="28" font-weight="700" font-size="12.5">Surface and mode</text>
+  <text x="270" y="28" font-weight="700" font-size="12.5">Decoding thread and GPU</text>
+  <text x="660" y="28" font-weight="700" font-size="12.5">The reader</text>
+  <line x1="270" y1="42" x2="630" y2="42" stroke="#57606a" stroke-width="1" marker-end="url(#sync-modes-sync-arrow)"/>
+  <text x="634" y="46" fill="#57606a" font-size="11">time</text>
+
+
+
+  <rect x="20" y="56" width="920" height="88" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="30" y="80" font-weight="700">Not shared</text>
+  <text x="30" y="98">any configuration</text>
+  <text x="30" y="116" fill="#57606a">driver-allocated, not exported</text>
+  <text x="230" y="84" fill="#57606a" font-size="11">CPU</text>
+  <text x="230" y="114" fill="#57606a" font-size="11">GPU</text>
+  <rect x="270" y="70" width="90" height="20" rx="3" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="315" y="84" text-anchor="middle" font-size="11">vaEndPicture</text>
+  <text x="366" y="84" font-size="11" fill="#57606a">returns after the submit</text>
+  <rect x="360" y="100" width="250" height="20" rx="3" fill="#fef3c7" stroke="#b45309"/>
+  <text x="485" y="114" text-anchor="middle" font-size="11">decode</text>
+  <text x="660" y="80">vaSyncSurface, vaGetImage, an</text>
+  <text x="660" y="96">encode or a processing input</text>
+  <text x="660" y="112">waits for the decode</text>
+
+
+  <rect x="20" y="154" width="920" height="88" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="30" y="178" font-weight="700">Shared, END_PICTURE</text>
+  <text x="30" y="196">the default mode</text>
+  <text x="30" y="214" fill="#57606a">imported or exported surface</text>
+  <text x="230" y="182" fill="#57606a" font-size="11">CPU</text>
+  <text x="230" y="212" fill="#57606a" font-size="11">GPU</text>
+  <rect x="270" y="168" width="340" height="20" rx="3" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="440" y="182" text-anchor="middle" font-size="11">vaEndPicture waits for the decode</text>
+  <rect x="360" y="198" width="250" height="20" rx="3" fill="#fef3c7" stroke="#b45309"/>
+  <text x="485" y="212" text-anchor="middle" font-size="11">decode</text>
+  <text x="660" y="178">reads the dma-buf at once,</text>
+  <text x="660" y="194">with no other synchronization</text>
+
+
+  <rect x="20" y="252" width="920" height="88" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="30" y="276" font-weight="700">Shared, CLIENT</text>
+  <text x="30" y="294">chosen at vaCreateConfig</text>
+  <text x="30" y="312" fill="#57606a">(include/va_vulkan.h)</text>
+  <text x="230" y="280" fill="#57606a" font-size="11">CPU</text>
+  <text x="230" y="310" fill="#57606a" font-size="11">GPU</text>
+  <rect x="270" y="266" width="90" height="20" rx="3" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="315" y="280" text-anchor="middle" font-size="11">vaEndPicture</text>
+  <text x="366" y="280" font-size="11" fill="#57606a">returns after the submit</text>
+  <rect x="360" y="296" width="250" height="20" rx="3" fill="#fef3c7" stroke="#b45309"/>
+  <text x="485" y="310" text-anchor="middle" font-size="11">decode</text>
+  <text x="660" y="276">calls vaSyncSurface first, on a</text>
+  <text x="660" y="292">thread of its own if it wants the</text>
+  <text x="660" y="308">decoding thread free</text>
+
+
+  <rect x="20" y="350" width="920" height="88" rx="6" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="30" y="374" font-weight="700">Shared, DMABUF_FENCE</text>
+  <text x="30" y="392">where the device exports sync</text>
+  <text x="30" y="410" fill="#57606a">files and Linux is 6.0 or newer</text>
+  <text x="230" y="378" fill="#57606a" font-size="11">CPU</text>
+  <text x="230" y="408" fill="#57606a" font-size="11">GPU</text>
+  <rect x="270" y="364" width="90" height="20" rx="3" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="315" y="378" text-anchor="middle" font-size="11">vaEndPicture</text>
+  <text x="366" y="378" font-size="11" fill="#57606a">returns after submit and fence attach</text>
+  <rect x="360" y="394" width="250" height="20" rx="3" fill="#fef3c7" stroke="#b45309"/>
+  <text x="485" y="408" text-anchor="middle" font-size="11">decode</text>
+  <line x1="610" y1="390" x2="610" y2="420" stroke="#b45309" stroke-width="2"/>
+  <text x="614" y="430" font-size="11" fill="#b45309">fence</text>
+  <text x="660" y="374">waits for the dma-buf's write</text>
+  <text x="660" y="390">fence: implicitly, or through an</text>
+  <text x="660" y="406">exported sync file on the GPU;</text>
+  <text x="660" y="422">no CPU waits</text>
+
+
+  <rect x="20" y="450" width="920" height="102" rx="6" fill="#ffffff" stroke="#8c959f"/>
+  <text x="32" y="470">AV1 film grain writes the reconstruction and a separate display surface. A host wait or a fence covers each shared one.</text>
+  <text x="32" y="488">A host wait lasts at most ten seconds, and vaEndPicture returns its result (a timeout, a decode error).</text>
+  <text x="32" y="506">A fence that cannot be attached triggers a host wait. VULKAN_VA_ASYNC=0 requests a host wait for every decode. Setting it</text>
+  <text x="32" y="524">to 1 removes the host waits, and a fence that cannot be attached then fails vaEndPicture.</text>
+  <text x="32" y="542">An encode returns after submission. The client collects the result with vaMapBuffer. Video processing completes in vaEndPicture.</text>
+</svg>
+<figcaption>Figure 6. When vaEndPicture returns for each kind of surface and completion mode, and how the reader waits for the decode.</figcaption>
+</figure>
+<h3 id="81-surface-access-tracking">8.1 Surface access tracking</h3>
+<p>A <a class="term" href="#term-surface" aria-describedby="def-surface" title="A VA handle for one uncompressed picture. The underlying pixels may be in driver memory or in an imported buffer.">surface</a> carries its current <a class="term" href="#term-image-layout" aria-describedby="def-image-layout" title="The state of a Vulkan image that says which kind of access it is ready for, such as decode output or encode input. A transition changes it and must be ordered with other accesses. A transition from the undefined layout may discard the contents.">image layout</a>, the completion signal for the last write and the reads since then. A reader waits for the last writer. A writer also waits for outstanding readers. A layout change counts as a write even if it leaves every pixel unchanged. This is why the backend records an encode as a write to its input surface.</p>
+<table>
+<thead><tr><th>Work</th><th>Signal</th><th>What it orders</th></tr></thead>
+<tbody>
+<tr><td>Decode</td><td>Decode context timeline</td><td>The reconstructed picture and any separate output, plus reads of reference pictures.</td></tr>
+<tr><td>Encode</td><td>Encode context timeline</td><td>The input’s transition and use by the encoder. A separate feedback query describes the output bytes.</td></tr>
+<tr><td>Image transfer</td><td>Device copy timeline</td><td>Uploads, downloads, derived image copies, linear imports and transfers to or from processing images.</td></tr>
+<tr><td>Processing</td><td>Processing context timeline</td><td>Compute work between input and output transfers. The call waits for the result.</td></tr>
+</tbody>
+</table>
+<p>The backend takes a snapshot of the layout and waits, submits work, then records the new access. Each access to the record is locked, but the three steps are not one atomic operation. A client that uses one surface from two contexts at the same time orders those uses itself. A queue lock orders host calls to that queue. The timeline values order work across queues.</p>
+<h3 id="82-when-vaendpicture-returns">8.2 When vaEndPicture returns</h3>
+<p><strong>Submission and completion are different events.</strong> For an ordinary, unexported decode target, <code>vaEndPicture</code> normally returns after submission. A following encode can wait on the GPU. Use <code>vaSyncSurface</code> to wait on the host and check the status before external access.</p>
+<p>A surface becomes shared on import or export. The completion mode in section 8.3 applies to subsequent decodes into a <a class="term" href="#term-shared-surface" aria-describedby="def-shared-surface" title="A surface imported from or exported to a dma-buf. External access requires agreement about when each reader and writer finishes.">shared surface</a>. If the picture was submitted before the first export, call <code>vaSyncSurface</code> before <code>vaExportSurfaceHandle</code>. Exporting a handle does not wait for that picture. The consumer must also finish using the buffer before the producer overwrites it.</p>
+<p>Completion covers every shared surface a picture writes. With AV1 film grain the decode writes the reconstruction and a separate display surface. If either one is shared, the mode applies to the picture. One decode signal completes both surfaces, so one wait serves both, and a fence goes to the dma-buf of each shared one.</p>
+<p>A host wait in <code>vaEndPicture</code> lasts at most ten seconds, and its result is the status of <code>vaEndPicture</code>: <code>VA_STATUS_ERROR_TIMEDOUT</code> after a timeout, <code>VA_STATUS_ERROR_DECODING_ERROR</code> for a decode that reports an error, and <code>VA_STATUS_ERROR_OPERATION_FAILED</code> after a device loss.</p>
+<p>An encode normally returns after submission. Once eight pictures are in flight, a new submission can wait for the oldest. Reusing a coded buffer can also wait for its previous result. <code>vaSyncBuffer</code> reports that the result arrived. <code>vaMapBuffer</code> also reports the status of the encode itself (<code>VA_STATUS_ERROR_ENCODING_ERROR</code>), so check it after a successful <code>vaSyncBuffer</code> too.</p>
+<p>libva documents <code>vaEndPicture</code> as non-blocking (<a href="https://github.com/intel/libva/blob/2.20.0/va/va.h">va.h</a>). Two paths of this driver wait in that call. A decode into a shared surface waits on the host by default, for readers that do not synchronize, and video processing waits for its result (section 11).</p>
+<h3 id="83-the-private-configuration-attributes">8.3 The private configuration attributes</h3>
+<p><code>vk_video_vaapi/include/va_vulkan.h</code> defines two experimental <a class="term" href="#term-configuration-attribute" aria-describedby="def-configuration-attribute" title="A VA type and value pair. A driver can report a set of capabilities on query and accept a specific choice when the client creates a configuration.">configuration attribute</a> types. The high bytes <code>0x76 0x76</code> spell <code>vv</code> in ASCII. The low bytes distinguish decode and encode. These numbers go in <code>VAConfigAttrib.type</code>. The bits below go in <code>VAConfigAttrib.value</code>. The <code>VAConfigID</code> returned by <code>vaCreateConfig</code> is a separate handle.</p>
+<table>
+<thead><tr><th>Type defined in the driver</th><th>Where the driver offers it</th><th>How Chromium uses it</th></tr></thead>
+<tbody>
+<tr><td><code>0x76760001</code> · <code>VKVA_CONFIG_ATTRIB_SHARED_SURFACE_SYNC</code></td><td>Decode on <code>VAEntrypointVLD</code></td><td><a href="https://gist.github.com/zlatinski/16807a8869194999010530dceefd4876/646988e70b6d6b4e67c3559ac71467927b96f1a8#file-0001-vaapi-decode-sync-patch-L548">Patch 0001</a> queries the mask when requesting a nondefault mode and passes one supported bit to <code>vaCreateConfig</code>.</td></tr>
+<tr><td><code>0x76760002</code> · <code>VKVA_CONFIG_ATTRIB_ENCODE_SYNC</code></td><td>Encode on <code>VAEntrypointEncSlice</code> and <code>VAEntrypointEncSliceLP</code></td><td><a href="https://gist.github.com/zlatinski/16807a8869194999010530dceefd4876/646988e70b6d6b4e67c3559ac71467927b96f1a8#file-0003-vaapi-async-encode-patch-L904">Patch 0003</a> queries the mask to decide whether a worker may collect results. Chromium omits this attribute at creation.</td></tr>
+</tbody>
+</table>
+<p>The patches copy the numbers into <code>VaapiWrapper</code>. Chromium calls <a class="term" href="#term-libva" aria-describedby="def-libva" title="The Linux library that exposes VA-API to applications and loads the selected driver.">libva</a>, which dispatches <code>vaGetConfigAttributes</code> to the active driver. Query for the exact <a class="term" href="#term-profile" aria-describedby="def-profile" title="A named set of coding tools and limits within a codec, such as HEVC Main 10.">profile</a> and <a class="term" href="#term-entry-point" aria-describedby="def-entry-point" title="The operation a VA configuration performs with its profile: decoding, encoding or video processing.">entry point</a>. Check the return status first, then reject <code>VA_ATTRIB_NOT_SUPPORTED</code> before testing any bits. On a failed query or a missing bit, Chromium omits the attribute and keeps its ordinary path.</p>
+<p><strong>C++ clients.</strong> Both numbers lie outside the range of libva’s <code>VAConfigAttribType</code> enum. C++ gives no meaning to converting such a number to the enum or to loading a field that holds it as the enum, and Clang’s <code>-fsanitize=enum</code> stops on either. The driver copies these fields as bytes and compares them as 32-bit integers (<code>src/core/VkVaEnumBits.h</code>). A C++ client does the same: it writes <code>VAConfigAttrib::type</code> with <code>memcpy</code> from a <code>uint32_t</code> and never reads it back as the enum.</p>
+<p>For example, a decode query returning <code>0x07</code> offers all three modes. To put the wait on a worker, pass <code>0x02</code> for type <code>0x76760001</code>. The driver rejects zero, multiple bits such as <code>0x07</code>, or an unsupported bit with <code>VA_STATUS_ERROR_INVALID_VALUE</code>. Omitting the attribute selects <code>END_PICTURE</code> on this driver.</p>
+<table>
+<thead><tr><th>Mode and bit</th><th>When <code>vaEndPicture</code> returns for a shared target</th><th>Reader’s responsibility</th></tr></thead>
+<tbody>
+<tr><td><code>END_PICTURE</code> · <code>0x01</code></td><td>After the host waits for the decode.</td><td>Read after a successful return.</td></tr>
+<tr><td><code>CLIENT</code> · <code>0x02</code></td><td>After submission.</td><td>Wait with <code>vaSyncSurface</code> and check its status before reading. A worker can do this.</td></tr>
+<tr><td><code>DMABUF_FENCE</code> · <code>0x04</code></td><td>After attaching a write fence or waiting on the host.</td><td>Wait for the dma-buf’s fences implicitly or export them with <code>DMA_BUF_IOCTL_EXPORT_SYNC_FILE</code> and wait explicitly.</td></tr>
+</tbody>
+</table>
+<p>With <code>VKVA_SHARED_SURFACE_SYNC=ON</code>, a decode profile offers <code>END_PICTURE</code> and <code>CLIENT</code> if it can write an imported or exported image. A linear input buffer cannot serve as a decode target. A profile with only private targets returns <code>VA_ATTRIB_NOT_SUPPORTED</code> and rejects explicit mode requests. The driver adds <code>DMABUF_FENCE</code> if the device can export a binary semaphore as a sync file and the kernel is Linux 6.0 or newer. For such a decode the backend submits a wait on the decode timeline that signals a binary semaphore. It exports that signal as a sync file and attaches it as a write <a class="term" href="#term-fence" aria-describedby="def-fence" title="A signal that GPU work has finished. An external reader must wait for the signal before using the result.">fence</a> with <code>DMA_BUF_IOCTL_IMPORT_SYNC_FILE</code> to the dma-buf of every shared surface the picture writes. If it cannot fence every one of them, <code>vaEndPicture</code> waits on the host for the decode.</p>
+<p><code>VULKAN_VA_ASYNC</code> overrides the modes. <code>0</code> forces a host wait on every decode. <code>1</code> removes the host waits: an <code>END_PICTURE</code> decode returns after the submit, and a <code>DMABUF_FENCE</code> decode whose fence cannot be attached fails with <code>VA_STATUS_ERROR_OPERATION_FAILED</code> instead of waiting. Leave it unset for normal operation.</p>
+<h3 id="84-waiting-for-encode-results">8.4 Waiting for encode results</h3>
+<p>For type <code>0x76760002</code>, bit <code>0x01</code> means <code>VKVA_ENCODE_SYNC_ANY_THREAD</code>. A worker may call <code>vaSyncSurface</code> on the input, or <code>vaSyncBuffer</code>, <code>vaMapBuffer</code> and <code>vaUnmapBuffer</code> on the <a class="term" href="#term-coded-buffer" aria-describedby="def-coded-buffer" title="The VA buffer that receives compressed output. Map it to read the encoded bytes.">coded buffer</a>, outside the application’s VA lock. Keep these objects alive until the worker finishes. The guarantee covers those calls only. The driver accepts any subset of the offered bits at creation without changing how it handles the encode.</p>
+<p>Feedback collection and submission share the encode context’s mutex. A worker waiting for feedback can delay the next submission on that context. A <code>vaSyncBuffer</code> call can wait for the lock even with a zero timeout. With a finite timeout, each earlier picture can consume the full interval.</p>
+<p>The build switches <code>VKVA_SHARED_SURFACE_SYNC</code> and <code>VKVA_ENCODE_SYNC</code> are independent and both default to <code>ON</code>. Turning off the former removes the choice of decode mode. Turning off the latter hides the encode capability. <code>vaGetConfigAttributes</code> reports what is available. <code>vaQueryConfigAttributes</code> reports what the client supplied at creation. For the patched browser, a successful <code>client-sync</code> request appears as <code>0x02</code>. The encode attribute stays absent even if its worker runs.</p>
+<h3 id="85-chromium-and-these-attributes">8.5 Chromium and these attributes</h3>
+<p>Chromium’s zero-copy presentation path requires an exportable decode <a class="term" href="#term-surface" aria-describedby="def-surface" title="A VA handle for one uncompressed picture. The underlying pixels may be in driver memory or in an imported buffer.">surface</a> and a compositor that can import its <a class="term" href="#term-dma-buf" aria-describedby="def-dma-buf" title="A Linux buffer shared by file descriptor. Different drivers can access the same memory if they agree on layout and synchronization.">dma-buf</a>. A private image cannot supply this handle. Chromium can reuse the exported image for many pictures. The default <code>END_PICTURE</code> mode waits in <code>vaEndPicture</code> so the browser can read each finished picture without another wait. This behavior requires neither attribute.</p>
+<p>The experimental <a href="https://gist.github.com/zlatinski/16807a8869194999010530dceefd4876/646988e70b6d6b4e67c3559ac71467927b96f1a8">Chromium patch set</a> targets <a href="https://chromium.googlesource.com/chromium/src/+/41b98ffe295673b676ccec15e1b36a52aa04c588/">Chromium main at 41b98ffe</a>. Both media features default to off. Apply 0001 through 0003 in order. The sandbox patch is independent. The browser checks the bits the driver reports for the profile and entry point before it selects a mode.</p>
+<ul>
+<li><a href="https://gist.github.com/zlatinski/16807a8869194999010530dceefd4876/646988e70b6d6b4e67c3559ac71467927b96f1a8#file-0001-vaapi-decode-sync-patch-L556">Patch 0001</a> skips the private query for <code>end-picture</code>. For <code>client-sync</code>, a worker calls <code>vaSyncSurface</code> before Chromium releases the frame to its reader. For <code>dmabuf-fence</code>, the <a href="https://gist.github.com/zlatinski/16807a8869194999010530dceefd4876/646988e70b6d6b4e67c3559ac71467927b96f1a8#file-0001-vaapi-decode-sync-patch-L310">frame converter</a> exports the fence from the first dma-buf and passes it to the GPU or waits on the host. It checks the requested mode, even if negotiation fell back to the default. Export failure or a timed-out host wait can let a frame through without a verified dependency. Keep this mode experimental until the reader waits successfully or rejects the frame.</li>
+<li><a href="https://gist.github.com/zlatinski/16807a8869194999010530dceefd4876/646988e70b6d6b4e67c3559ac71467927b96f1a8#file-0002-vaapi-encode-test-features-patch-L143">Patch 0002</a> passes feature settings to the encode test programs. It adds no driver interface.</li>
+<li><a href="https://gist.github.com/zlatinski/16807a8869194999010530dceefd4876/646988e70b6d6b4e67c3559ac71467927b96f1a8#file-0003-vaapi-async-encode-patch-L971">Patch 0003</a> probes the encode capability during initialization even when <code>VaapiEncodeAsyncResults</code> is off. <a href="https://gist.github.com/zlatinski/16807a8869194999010530dceefd4876/646988e70b6d6b4e67c3559ac71467927b96f1a8#file-0003-vaapi-async-encode-patch-L287">The worker path</a> needs both the feature and the bit. It waits on the input, then maps and unmaps the coded buffer. Otherwise Chromium collects each result after submission. A codec that needs feedback before the next picture still allows only one submitted frame at a time.</li>
+<li><a href="https://gist.github.com/zlatinski/16807a8869194999010530dceefd4876/646988e70b6d6b4e67c3559ac71467927b96f1a8#file-0004-linux-vaapi-gpu-sandbox-patch-L93">Patch 0004</a> separately changes GPU process permissions. On a Linux VA-API build its gate checks for an active or secondary NVIDIA GPU, accelerated decode or encode enabled, and <code>VaapiOnNvidiaGPUs</code>. Neither private attribute controls this policy. See “GPU sandbox” in the <a href="vaapi-driver-guide.html">user guide</a>.</li>
+</ul>
+<p>A reader that imports the exported dma-buf through another API, such as <a class="term" href="#term-gbm" aria-describedby="def-gbm" title="Generic Buffer Management. A Linux interface used to allocate or import images for display and rendering.">GBM</a>, must accept the exported <a class="term" href="#term-drm-format-modifier" aria-describedby="def-drm-format-modifier" title="A number describing how pixels are laid out in memory, such as a particular tiling or compression scheme.">DRM format modifier</a> for that <a class="term" href="#term-fourcc" aria-describedby="def-fourcc" title="A four-character code that identifies a pixel format, such as NV12. The modifier describes its memory layout.">FourCC</a>.</p>
+<h2 id="9-decode-queue-load-balancing">9. Decode queue load balancing</h2>
+<figure id="fig-queue-balancing">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" width="960" height="420" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1f2328" role="img" aria-label="Two decode contexts A and B on a device with two decode queues. With balancing off both use queue 0 and queue 1 is idle. With balancing on each context alternates between the queues, each picture waiting for the previous picture of its context.">
+  <defs>
+    <marker id="queue-balancing-lb-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1a56c4"/>
+    </marker>
+    <marker id="queue-balancing-lb-axis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect width="960" height="420" fill="#ffffff"/>
+
+
+  <rect x="20" y="16" width="450" height="236" rx="8" fill="#f6f8fa" stroke="#8c959f"/>
+  <text x="34" y="38" font-weight="700" font-size="12.5">Balancing off   (VULKAN_VA_HW_LOAD_BALANCING=0)</text>
+  <text x="34" y="98" font-weight="700">queue 0</text>
+  <text x="34" y="168" font-weight="700">queue 1</text>
+  <line x1="100" y1="110" x2="450" y2="110" stroke="#d0d7de"/>
+  <line x1="100" y1="180" x2="450" y2="180" stroke="#d0d7de"/>
+  <g font-size="11" text-anchor="middle">
+    <rect x="100" y="80" width="36" height="28" rx="3" fill="#ddeafe" stroke="#1a56c4"/><text x="118" y="98">A1</text>
+    <rect x="140" y="80" width="36" height="28" rx="3" fill="#dcf3e3" stroke="#2b7a3d"/><text x="158" y="98">B1</text>
+    <rect x="180" y="80" width="36" height="28" rx="3" fill="#ddeafe" stroke="#1a56c4"/><text x="198" y="98">A2</text>
+    <rect x="220" y="80" width="36" height="28" rx="3" fill="#dcf3e3" stroke="#2b7a3d"/><text x="238" y="98">B2</text>
+    <rect x="260" y="80" width="36" height="28" rx="3" fill="#ddeafe" stroke="#1a56c4"/><text x="278" y="98">A3</text>
+    <rect x="300" y="80" width="36" height="28" rx="3" fill="#dcf3e3" stroke="#2b7a3d"/><text x="318" y="98">B3</text>
+    <rect x="340" y="80" width="36" height="28" rx="3" fill="#ddeafe" stroke="#1a56c4"/><text x="358" y="98">A4</text>
+    <rect x="380" y="80" width="36" height="28" rx="3" fill="#dcf3e3" stroke="#2b7a3d"/><text x="398" y="98">B4</text>
+  </g>
+  <text x="110" y="168" fill="#57606a">idle</text>
+  <line x1="100" y1="214" x2="440" y2="214" stroke="#57606a" marker-end="url(#queue-balancing-lb-axis)"/>
+  <text x="100" y="236" fill="#57606a">time: 8 pictures one after another on one engine</text>
+
+
+  <rect x="490" y="16" width="450" height="236" rx="8" fill="#f6f8fa" stroke="#8c959f"/>
+  <text x="504" y="38" font-weight="700" font-size="12.5">Balancing on   (the default)</text>
+  <text x="504" y="98" font-weight="700">queue 0</text>
+  <text x="504" y="168" font-weight="700">queue 1</text>
+  <line x1="570" y1="110" x2="920" y2="110" stroke="#d0d7de"/>
+  <line x1="570" y1="180" x2="920" y2="180" stroke="#d0d7de"/>
+  <g font-size="11" text-anchor="middle">
+    <rect x="570" y="80" width="36" height="28" rx="3" fill="#ddeafe" stroke="#1a56c4"/><text x="588" y="98">A1</text>
+    <rect x="610" y="80" width="36" height="28" rx="3" fill="#dcf3e3" stroke="#2b7a3d"/><text x="628" y="98">B1</text>
+    <rect x="650" y="80" width="36" height="28" rx="3" fill="#ddeafe" stroke="#1a56c4"/><text x="668" y="98">A3</text>
+    <rect x="690" y="80" width="36" height="28" rx="3" fill="#dcf3e3" stroke="#2b7a3d"/><text x="708" y="98">B3</text>
+    <rect x="610" y="150" width="36" height="28" rx="3" fill="#ddeafe" stroke="#1a56c4"/><text x="628" y="168">A2</text>
+    <rect x="650" y="150" width="36" height="28" rx="3" fill="#dcf3e3" stroke="#2b7a3d"/><text x="668" y="168">B2</text>
+    <rect x="690" y="150" width="36" height="28" rx="3" fill="#ddeafe" stroke="#1a56c4"/><text x="708" y="168">A4</text>
+    <rect x="730" y="150" width="36" height="28" rx="3" fill="#dcf3e3" stroke="#2b7a3d"/><text x="748" y="168">B4</text>
+  </g>
+
+  <line x1="606" y1="108" x2="612" y2="148" stroke="#1a56c4" stroke-width="1.2" stroke-dasharray="3 2" marker-end="url(#queue-balancing-lb-arrow)"/>
+  <line x1="646" y1="150" x2="652" y2="110" stroke="#1a56c4" stroke-width="1.2" stroke-dasharray="3 2" marker-end="url(#queue-balancing-lb-arrow)"/>
+  <line x1="686" y1="108" x2="692" y2="148" stroke="#1a56c4" stroke-width="1.2" stroke-dasharray="3 2" marker-end="url(#queue-balancing-lb-arrow)"/>
+  <text x="780" y="66" fill="#1a56c4" font-size="11">dashed: A waits for</text>
+  <text x="780" y="82" fill="#1a56c4" font-size="11">its previous picture</text>
+  <text x="780" y="98" fill="#1a56c4" font-size="11">(timeline semaphore)</text>
+  <line x1="570" y1="214" x2="910" y2="214" stroke="#57606a" marker-end="url(#queue-balancing-lb-axis)"/>
+  <text x="570" y="236" fill="#57606a">time: both engines busy; each context in order</text>
+
+
+  <rect x="20" y="268" width="14" height="14" rx="2" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="40" y="280">A: decode context of process 1</text>
+  <rect x="260" y="268" width="14" height="14" rx="2" fill="#dcf3e3" stroke="#2b7a3d"/>
+  <text x="280" y="280">B: decode context of process 2</text>
+  <text x="20" y="310">Each decode context sends its pictures round robin over every queue of the decode family, starting at queue 0.</text>
+  <text x="20" y="328">Each picture waits on the GPU for the previous picture of its context, so a context's pictures complete in submission order.</text>
+  <text x="20" y="346">On NVIDIA GPUs each decode queue is one decode engine, and a queue index names the same engine in every process.</text>
+  <text x="20" y="364">One stream gains nothing: its pictures still run one after another. Concurrent streams share every engine.</text>
+  <text x="20" y="382">A device with one decode queue uses it either way.</text>
+</svg>
+<figcaption>Figure 7. Two decode contexts with balancing off, both on queue 0, and with balancing on, each spreading its pictures over both queues and chaining them with a timeline semaphore.</figcaption>
+</figure>
+<p>The device requests every queue in the selected decode <a class="term" href="#term-queue-family" aria-describedby="def-queue-family" title="A group of Vulkan queues with the same capabilities, such as decoding video or copying images.">queue family</a>. Each decode context starts at queue 0 and rotates across those queues. Each submission waits on the GPU for the previous picture in the same context through a <a class="term" href="#term-timeline-semaphore" aria-describedby="def-timeline-semaphore" title="A Vulkan synchronization object with an increasing counter. A queue can wait for a specific value without blocking the CPU.">timeline semaphore</a>. This preserves order. The VA driver enables the same mechanism as the decoder sample’s <code>--enableHwLoadBalancing</code>.</p>
+<p>On NVIDIA GPUs each decode queue is one decode engine, and a queue index names the same engine in every process. Keeping every stream on queue 0 leaves the other engines idle. Rotating the submissions lets independent streams overlap. It does not remove the dependencies within one stream. <code>VULKAN_VA_HW_LOAD_BALANCING=0</code> selects queue 0 for all pictures. A single-queue device behaves the same in either mode.</p>
+<p>The table shows combined frames per second for two FFmpeg processes on an NVIDIA RTX 5000 Ada Generation Laptop GPU with two decode queues. The test used <code>-hwaccel vaapi</code>, a fixed graphics clock and 1,080 frames per 2160p stream. Each number is the median of three runs. The numbers describe this device and workload.</p>
+<table>
+<thead><tr><th>Stream</th><th>Off</th><th>On</th></tr></thead>
+<tbody>
+<tr><td>H.264, 63 Mbit/s</td><td>166</td><td>274</td></tr>
+<tr><td>H.264, 16 Mbit/s</td><td>196</td><td>321</td></tr>
+<tr><td>HEVC, 33 Mbit/s</td><td>365</td><td>532</td></tr>
+</tbody>
+</table>
+<p>One process decodes the three streams at 160 to 161, 192 and 348 frames per second, the same in both modes. NVDEC through CUDA reaches 313, 367 and 609 frames per second on the same two-process workload. These numbers describe decode throughput only.</p>
+<h2 id="10-surfaces">10. Surfaces</h2>
+<figure id="fig-surface-modes">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1f2328" role="img" aria-label="Four kinds of VA surface and what each allows, and the path of a linear import through the import cache, the copy and the image pool.">
+  <defs>
+    <marker id="surface-modes-surf-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect width="960" height="560" fill="#ffffff"/>
+
+
+  <g>
+    <rect x="20" y="16" width="215" height="232" rx="6" fill="#ffffff" stroke="#1a56c4"/>
+    <rect x="20" y="16" width="215" height="46" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+    <text x="127" y="35" text-anchor="middle" font-weight="700" font-size="12.5">Allocated by the driver</text>
+    <text x="127" y="53" text-anchor="middle">MEM_TYPE_VA</text>
+    <text x="30" y="82">Private or exportable image</text>
+    <text x="30" y="98">allocated on first use or export</text>
+    <text x="30" y="122">Shared only after export</text>
+    <text x="30" y="140">Decode target: yes</text>
+    <text x="30" y="158">Encode input: yes *</text>
+    <text x="30" y="176">vaDeriveImage: yes</text>
+    <text x="30" y="194">Export requires a usable modifier</text>
+    <text x="30" y="218">Decode returns after the</text>
+    <text x="30" y="234">submit; readers go through VA</text>
+  </g>
+  <g>
+    <rect x="255" y="16" width="215" height="232" rx="6" fill="#ffffff" stroke="#1a56c4"/>
+    <rect x="255" y="16" width="215" height="46" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+    <text x="362" y="35" text-anchor="middle" font-weight="700" font-size="12.5">Exported</text>
+    <text x="362" y="53" text-anchor="middle">vaExportSurfaceHandle</text>
+    <text x="265" y="82">Image: the driver's; the client</text>
+    <text x="265" y="98">gets a DRM_PRIME_2 dma-buf</text>
+    <text x="265" y="122">Shared: yes</text>
+    <text x="265" y="140">Decode target: yes</text>
+    <text x="265" y="158">Encode input: yes *</text>
+    <text x="265" y="176">vaDeriveImage: yes</text>
+    <text x="265" y="194">Layers: composed or separate</text>
+    <text x="265" y="218">Decode completes: as the</text>
+    <text x="265" y="234">configuration's mode says</text>
+  </g>
+  <g>
+    <rect x="490" y="16" width="215" height="232" rx="6" fill="#ffffff" stroke="#b45309"/>
+    <rect x="490" y="16" width="215" height="46" rx="6" fill="#fef3c7" stroke="#b45309"/>
+    <text x="597" y="35" text-anchor="middle" font-weight="700" font-size="12.5">Imported with a modifier</text>
+    <text x="597" y="53" text-anchor="middle">MEM_TYPE_DRM_PRIME_2</text>
+    <text x="500" y="82">Image: the client's dma-buf,</text>
+    <text x="500" y="98">one object, its modifier</text>
+    <text x="500" y="122">Shared: yes</text>
+    <text x="500" y="140">Decode target: yes</text>
+    <text x="500" y="158">Encode input: if the device</text>
+    <text x="500" y="174">imports the modifier for encode</text>
+    <text x="500" y="192">vaDeriveImage: no</text>
+    <text x="500" y="218">Decode completes: as the</text>
+    <text x="500" y="234">configuration's mode says</text>
+  </g>
+  <g>
+    <rect x="725" y="16" width="215" height="232" rx="6" fill="#ffffff" stroke="#b45309"/>
+    <rect x="725" y="16" width="215" height="46" rx="6" fill="#fef3c7" stroke="#b45309"/>
+    <text x="832" y="35" text-anchor="middle" font-weight="700" font-size="12.5">Imported linear</text>
+    <text x="832" y="53" text-anchor="middle">MEM_TYPE_DRM_PRIME</text>
+    <text x="735" y="82">Buffer: the client's, copied into</text>
+    <text x="735" y="98">a driver-allocated image</text>
+    <text x="735" y="122">Shared: yes</text>
+    <text x="735" y="140">Decode target: no</text>
+    <text x="735" y="158">Encode input: yes *</text>
+    <text x="735" y="176">vaDeriveImage, vaPutImage: no</text>
+    <text x="735" y="194">Export: no</text>
+    <text x="735" y="218">Read by: encode, processing</text>
+    <text x="735" y="234">input, vaGetImage</text>
+  </g>
+  <text x="20" y="270" fill="#57606a">* Both private and exportable images can feed the encoder when the selected format and layout support encode input.</text>
+
+
+  <text x="20" y="306" font-weight="700" font-size="13">A linear import, frame by frame</text>
+  <rect x="20" y="318" width="150" height="80" rx="6" fill="#f3f4f6" stroke="#6b7280"/>
+  <text x="95" y="340" text-anchor="middle" font-weight="700">Client dma-buf</text>
+  <text x="95" y="360" text-anchor="middle">linear, no modifier;</text>
+  <text x="95" y="376" text-anchor="middle">a new fd every frame</text>
+
+  <rect x="195" y="318" width="180" height="80" rx="6" fill="#fef3c7" stroke="#b45309"/>
+  <text x="285" y="340" text-anchor="middle" font-weight="700">Import cache</text>
+  <text x="285" y="360" text-anchor="middle">dma-buf inode + layout</text>
+  <text x="285" y="376" text-anchor="middle">→ VkBuffer and memory</text>
+
+  <rect x="400" y="318" width="180" height="80" rx="6" fill="#fef3c7" stroke="#b45309"/>
+  <text x="490" y="340" text-anchor="middle" font-weight="700">Copy, copy family</text>
+  <text x="490" y="360" text-anchor="middle">before every GPU read;</text>
+  <text x="490" y="376" text-anchor="middle">edges padded</text>
+
+  <rect x="605" y="318" width="160" height="80" rx="6" fill="#fef3c7" stroke="#b45309"/>
+  <text x="685" y="340" text-anchor="middle" font-weight="700">Own optimal image</text>
+  <text x="685" y="360" text-anchor="middle">from the image pool,</text>
+  <text x="685" y="376" text-anchor="middle">by shape</text>
+
+  <rect x="790" y="318" width="150" height="80" rx="6" fill="#dcf3e3" stroke="#2b7a3d"/>
+  <text x="865" y="340" text-anchor="middle" font-weight="700">Reader</text>
+  <text x="865" y="360" text-anchor="middle">encode, processing</text>
+  <text x="865" y="376" text-anchor="middle">input, vaGetImage</text>
+
+  <line x1="170" y1="358" x2="193" y2="358" stroke="#57606a" stroke-width="1.5" marker-end="url(#surface-modes-surf-arrow)"/>
+  <line x1="375" y1="358" x2="398" y2="358" stroke="#57606a" stroke-width="1.5" marker-end="url(#surface-modes-surf-arrow)"/>
+  <line x1="580" y1="358" x2="603" y2="358" stroke="#57606a" stroke-width="1.5" marker-end="url(#surface-modes-surf-arrow)"/>
+  <line x1="765" y1="358" x2="788" y2="358" stroke="#57606a" stroke-width="1.5" marker-end="url(#surface-modes-surf-arrow)"/>
+
+  <rect x="20" y="436" width="920" height="108" rx="6" fill="#f6f8fa" stroke="#8c959f"/>
+  <line x1="285" y1="434" x2="285" y2="400" stroke="#57606a" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#surface-modes-surf-arrow)"/>
+  <line x1="685" y1="434" x2="685" y2="400" stroke="#57606a" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#surface-modes-surf-arrow)"/>
+  <text x="32" y="456" font-weight="700" font-size="12.5">vaDestroySurfaces of a linear import</text>
+  <text x="32" y="476">The buffer and its imported memory park in the import cache (VULKAN_VA_IMPORT_CACHE, 8 by default), keyed by st_dev, st_ino and layout.</text>
+  <text x="32" y="494">The image pool (VULKAN_VA_IMAGE_POOL, 4 by default) matches format, extent, usage, export handle types, modifier and sharing.</text>
+  <text x="32" y="512">The next import of the same buffer takes the import back; the next linear import of that shape takes the image, whichever buffer it imports.</text>
+  <text x="32" y="530">Both caches are open only while the display has a context. The content is copied from the buffer before every GPU read.</text>
+</svg>
+<figcaption>Figure 8. YUV allocation, export and import paths. A linear import can reuse both a buffer and an image but still requires a copy.</figcaption>
+</figure>
+<table>
+<thead><tr><th>Surface path</th><th>Who owns the storage?</th><th>Where are pixels copied?</th></tr></thead>
+<tbody>
+<tr><td>Driver-allocated YUV</td><td>The decode device</td><td>The encoder can read the same image if the format and usage match.</td></tr>
+<tr><td>Exported YUV</td><td>The driver allocates it and the reader holds a dma-buf descriptor.</td><td>Export shares storage. The reader must respect completion.</td></tr>
+<tr><td><code>DRM_PRIME_2</code> import</td><td>An external producer supplies the image layout.</td><td>No copy. The backend imports the image with its modifier and plane layouts, and the first read shows the producer’s picture.</td></tr>
+<tr><td>Exported surface that comes back</td><td>The driver allocated it, and the client passes the dma-buf descriptor back.</td><td>No copy. The new surface is the exported image.</td></tr>
+<tr><td>Linear <code>DRM_PRIME</code> import</td><td>An external producer supplies the buffer.</td><td>The backend copies the buffer into a video image before every GPU read.</td></tr>
+<tr><td>RGB</td><td>The processing backend</td><td>Processing uses the RGB image directly. Host access still requires a copy.</td></tr>
+</tbody>
+</table>
+<h3 id="101-allocation">10.1 Allocation</h3>
+<p>The decode device allocates a profile-independent <a class="term" href="#term-yuv" aria-describedby="def-yuv" title="Here this means digital Y′CbCr video, with one luma component and two color-difference components.">YUV</a> image (<code>VK_KHR_video_maintenance1</code>). The client can request it before the stream profile is known. Its usage includes decode output, sampling and transfers in both directions. The driver adds DPB usage for surface-backed references and encode source usage for compatible configurations.</p>
+<ul>
+<li>The driver creates the YUV image on demand, at first use or export.</li>
+<li>The extent is the requested size rounded up to 16 and to the device's picture access granularity. A client may ask for the visible size (1080 rows) of a stream whose coded size is larger (1088 rows).</li>
+<li>The extent of a 4:2:2 or 4:4:4 surface is also a multiple of <code>encodeInputPictureGranularity</code> of every encoder that takes its format, for example 32x32. An encoder that reads whole blocks then finds the last ones inside the image. A 4:2:0 surface is not rounded to these blocks, because exports, derived images and imports share its layout with the client.</li>
+<li>The image is exclusive to the decode family, or concurrent over the decode family, the encode family (for encode inputs) and the copy family when that is a separate family. No queue family ownership transfer is needed.</li>
+<li><code>VkVaDevice::ProbeSurfaces</code> checks each sampling and bit depth separately. For NV12, P010 and P012 it prefers a <a class="term" href="#term-drm-format-modifier" aria-describedby="def-drm-format-modifier" title="A number describing how pixels are laid out in memory, such as a particular tiling or compression scheme.">DRM format modifier</a> that supports the image’s usage, including decode output and DPB where needed, and allows <a class="term" href="#term-dma-buf" aria-describedby="def-dma-buf" title="A Linux buffer shared by file descriptor. Different drivers can access the same memory if they agree on layout and synchronization.">dma-buf</a> export. On NVIDIA it prefers a block height of two <a class="term" href="#term-gob" aria-describedby="def-gob" title="Group of bytes. The unit NVIDIA&#x27;s block-linear layout arranges pixels in. A block is a power-of-two number of GOBs high.">GOBs</a> (<code>0x0300000000606011</code>) to match the reference pictures.</li>
+<li>If no exportable layout qualifies, the driver checks optimal tiling with the same usage and no external memory handle. A successful check allows a <a class="term" href="#term-private-surface" aria-describedby="def-private-surface" title="A GPU image the driver allocates for VA operations without an external memory handle. VA clients can use it on the device or copy pixels to and from host memory. It cannot be exported as a dma-buf.">private surface</a>. Modifier zero means <code>DRM_FORMAT_MOD_LINEAR</code>, a real layout distinct from private storage.</li>
+<li>4:2:2 and 4:4:4 surfaces are always private. Their two planes are not the packed or three-plane pixels that other APIs expect behind the surface’s FourCC (section 5.3).</li>
+<li>An explicit <code>VA_SURFACE_ATTRIB_USAGE_HINT_EXPORT</code> requires an exportable image. A <code>VASurfaceAttribDRMFormatModifiers</code> list must contain the selected modifier. If either requirement cannot be met, <code>vaCreateSurfaces</code> refuses the request.</li>
+<li>The backend allocates RGB surfaces (RGBA, RGBX, BGRA and BGRX) immediately in VA memory. They support processing and image copies only.</li>
+</ul>
+<h3 id="102-export">10.2 Export</h3>
+<p>A <a class="term" href="#term-private-surface" aria-describedby="def-private-surface" title="A GPU image the driver allocates for VA operations without an external memory handle. VA clients can use it on the device or copy pixels to and from host memory. It cannot be exported as a dma-buf.">private surface</a> returns <code>VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE</code> on export. For exportable images, <code>vaExportSurfaceHandle</code> supports <code>VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2</code>. The descriptor contains one <a class="term" href="#term-dma-buf" aria-describedby="def-dma-buf" title="A Linux buffer shared by file descriptor. Different drivers can access the same memory if they agree on layout and synchronization.">dma-buf</a> object, its size and modifier. Choose exactly one of these flags.</p>
+<ul>
+<li><code>VA_EXPORT_SURFACE_COMPOSED_LAYERS</code> returns one layer with both planes (NV12, P010 or P012).</li>
+<li><code>VA_EXPORT_SURFACE_SEPARATE_LAYERS</code> returns a layer per plane: R8 or R16 for the luma plane, and GR88 or GR1616 for the chroma plane, or RG88 or RG1616 for some clients (below).</li>
+</ul>
+<p><strong>The name of the chroma plane.</strong> <code>drm_fourcc.h</code> calls a texel with Cb in its low bits and Cr in its high ones GR88 or GR1616. Some importers look the name up there, such as libplacebo. Clients that draw with OpenGL pass it on to EGL, whose implementations list the texel under different names (<code>eglQueryDmaBufFormatsEXT</code>): Mesa’s as GR88 and GR1616, NVIDIA’s as RG88 and RG1616. An export does not say who will import it, so the driver goes by what the process shows (<code>src/core/VkVaEglFormats.h</code>).</p>
+<table>
+<thead><tr><th>The export</th><th>The name</th></tr></thead>
+<tbody>
+<tr><td>On a thread whose current EGL display lists its formats, as in mpv and Kodi</td><td>RG88 or RG1616 if the display lists that one and not the one of <code>drm_fourcc.h</code>. Otherwise GR88 or GR1616.</td></tr>
+<tr><td>On any other thread, with NVIDIA’s own Vulkan driver. Firefox exports on a decoder thread and passes the name to EGL later.</td><td>RG88 or RG1616</td></tr>
+<tr><td>The same in a process that has the shared library of libplacebo loaded, such as FFmpeg with its <code>libplacebo</code> filter</td><td>GR88 or GR1616</td></tr>
+<tr><td>On any other thread, with any other Vulkan driver</td><td>GR88 or GR1616</td></tr>
+</tbody>
+</table>
+<p>The driver loads neither library itself. A program that links libplacebo statically and exports without a current EGL display gets RG88 or RG1616 from NVIDIA’s driver.</p>
+<p>Close the returned descriptor after use. From the export on, the surface is shared (section 8.2). With the shared-surface attribute enabled, the driver keeps a duplicate for attaching write fences. The driver also remembers the image behind each dma-buf that it exports, for a client that passes the buffer back (section 10.3).</p>
+<p>A Vulkan client that imports the two planes one by one, such as FFmpeg’s <code>libplacebo</code> filter and mpv’s Vulkan renderer, shows wrong chroma on an NVIDIA driver without the fix of <a href="https://github.com/nvpro-samples/vk_video_samples/issues/261">issue 261</a>. The descriptor is right: it gives the offset of the chroma plane from the start of the dma-buf.</p>
+<p>A modifier must work for both the Vulkan producer and the client that imports it. Check the exact <a class="term" href="#term-fourcc" aria-describedby="def-fourcc" title="A four-character code that identifies a pixel format, such as NV12. The modifier describes its memory layout.">FourCC</a>, modifier and usage at the consumer. A Vulkan format query alone does not show that another API imports the pair.</p>
+<h3 id="103-import-with-a-drm-format-modifier">10.3 Import with a DRM format modifier</h3>
+<p>Import and export have separate capability checks. Use <code>vaQuerySurfaceAttributes</code> with the desired configuration and <a class="term" href="#term-rt-format" aria-describedby="def-rt-format" title="Render target format. A VA category describing sampling and bit depth, distinct from the precise pixel layout.">RT format</a> to check which memory types the driver accepts. An unsupported import fails before the driver takes a file descriptor.</p>
+<p><code>vaCreateSurfaces</code> with <code>VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2</code> takes an array of <code>VADRMPRIMESurfaceDescriptor</code>, one for each surface of the call (<a href="https://github.com/intel/libva/blob/2.20.0/va/va_drmcommon.h">va_drmcommon.h</a>). Each surface imports the dma-buf of its own descriptor, with its modifier and plane layouts, through <code>VkVideoDecodeDevice::ImportSurface</code>. The client retains its file descriptors.</p>
+<p>The driver checks each descriptor (<code>VkVaDescribeImport</code> in <code>src/core/VkVaDmaBuf.cpp</code>). A descriptor it does not take fails the call with <code>VA_STATUS_ERROR_INVALID_PARAMETER</code>, and the surfaces the call already made are destroyed. A descriptor has:</p>
+<ul>
+<li>the surface’s FourCC and at least the requested size, in an even width and height if another exporter made the buffer;</li>
+<li>one dma-buf with a valid file descriptor, as one object or as an object for each plane with the same modifier;</li>
+<li>one layer with both planes (NV12, P010 or P012), or two layers of one plane each (R8 and GR88 or RG88, or R16 and GR1616 or RG1616). These are the two arrangements <code>vaExportSurfaceHandle</code> writes;</li>
+<li>for every plane, a nonzero pitch and an offset inside the size that the descriptor gives for the dma-buf. A size of zero means that the client does not know it, and is not checked.</li>
+</ul>
+<p>This shared surface can be an encode input only if the device imports that modifier with encode usage.</p>
+<p><strong>The first read shows the producer’s picture.</strong> A new Vulkan image starts in the undefined <a class="term" href="#term-image-layout" aria-describedby="def-image-layout" title="The state of a Vulkan image that says which kind of access it is ready for, such as decode output or encode input. A transition changes it and must be ordered with other accesses. A transition from the undefined layout may discard the contents.">image layout</a>, and a transition from that layout may discard what the memory holds. The backend instead takes the image from its exporter (<code>AcquireImportedImage</code>). It records a queue family ownership transfer from the foreign queue family, or the external one without <code>VK_EXT_queue_family_foreign</code>, that keeps the image in the general layout. Every later transition starts from that state, keeps the picture and waits for the transfer on the GPU.</p>
+<p>The driver does not wait for the implicit <a class="term" href="#term-fence" aria-describedby="def-fence" title="A signal that GPU work has finished. An external reader must wait for the signal before using the result.">fences</a> of an imported dma-buf. The producer finishes its write before a VA call reads the surface.</p>
+<p>FFmpeg’s DRM-to-VA mapping can take this path for an input with a known modifier.</p>
+<p><strong>An exported surface can come back.</strong> The driver remembers the dma-bufs that it exported on a render node in this process (<code>VkVaExports</code>), by the <code>st_dev</code>, <code>st_ino</code> and <code>st_size</code> of each buffer. It remembers the latest export of every surface, and the exported buffer under every imported surface, for as long as the surface exists. Of the buffers without a surface it remembers the latest 1,024, because nothing tells the driver when a client closes its last descriptor. Before Linux 5.3 all dma-bufs share one inode, and the driver remembers none.</p>
+<p>A surface that a client creates over a remembered buffer is the exported image: the driver imports it with the size, modifier and plane layouts of the export. The client can describe the buffer with <code>DRM_PRIME_2</code>, or with the <code>DRM_PRIME</code> descriptor of section 10.4, which has no field for the modifier. The new surface can be a decode or processing target. The FourCC, offsets and pitches must be those of the export, and so must the modifier if the descriptor names one. Otherwise the call fails with <code>VA_STATUS_ERROR_INVALID_PARAMETER</code>.</p>
+<p>Chromium depends on this. When an H.264 stream changes its profile and keeps its size, Chromium creates a new configuration and context, keeps its frames, and imports the dma-buf of each frame as a surface of the new configuration. It uses <code>DRM_PRIME</code> with a driver that it does not know.</p>
+<h3 id="104-linear-import">10.4 Linear import</h3>
+<p>The linear import path needs a <a class="term" href="#term-dma-buf" aria-describedby="def-dma-buf" title="A Linux buffer shared by file descriptor. Different drivers can access the same memory if they agree on layout and synchronization.">dma-buf</a> that Vulkan can import as a transfer source buffer, with the pixels of NV12, P010 or P012. It can feed encode or <a class="term" href="#term-vpp" aria-describedby="def-vpp" title="Video post-processing. This driver uses a compute shader to crop, scale or convert a picture.">VPP</a> even when the device cannot export a video image. <code>VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME</code> with <code>VASurfaceAttribExternalBuffers</code> describes a buffer with no modifier. The driver takes the buffer as linear, unless it exported the buffer itself (section 10.3). Chromium sends this descriptor to a driver it does not know, for example for the input frames of its VA encoder. NVIDIA's linear images take no video usage, so the driver uses a separate image.</p>
+<ul>
+<li>The buffer is imported as a Vulkan buffer. Both planes must lie inside it, in rows of whole texels, at offsets that are multiples of 4. A tiled descriptor is refused.</li>
+<li>Before every GPU read (an encode, a processing input, <code>vaGetImage</code>), the buffer is copied into the surface's own video image on the copy family. The rows and columns beyond the picture are filled from its last row and column, because an encoder reads whole blocks.</li>
+<li>The producer writes the linear buffer and finishes before the driver reads it. The driver does not wait for the dma-buf’s implicit fences. The surface can feed an encode, processing or <code>vaGetImage</code>. Decode, processing output, export, <code>vaPutImage</code> and <code>vaDeriveImage</code> are unavailable for this import.</li>
+</ul>
+<p>A client such as Chromium's VA encoder imports a buffer as a new surface for every frame and destroys the surface after the encode, while its producer cycles through a set of buffers. Two caches keep the cost down (<code>vk_video_vaapi/src/core/VkVaLruCache.h</code>).</p>
+<ul>
+<li><strong>The import cache</strong> (<code>VULKAN_VA_IMPORT_CACHE</code>, 8 entries by default) keeps a destroyed import's buffer and imported memory, keyed by the dma-buf's identity (the <code>st_dev</code> and <code>st_ino</code> of its inode) and the layout the client describes. The next import of the same buffer in the same layout takes them back with no memory import. An entry keeps its dma-buf alive.</li>
+<li><strong>The image pool</strong> (<code>VULKAN_VA_IMAGE_POOL</code>, 4 entries by default) keeps a destroyed import's own video image, keyed by format, extent, usage, export handle types, modifier and sharing. This separates a private image from an exportable image with a linear modifier. The next linear import of that shape takes it, whichever buffer it imports. The decode device keeps the image's access state, so the next surface waits on the GPU for the work of the one before.</li>
+</ul>
+<p>Both caches evict the least recently used entries. Each holds up to 256 entries and accepts <code>0</code> to disable caching. Closing the last context on the display releases the cached resources. The driver still copies the contents of the linear buffer before every GPU read.</p>
+<p><strong>What the caches save.</strong> Measured on an NVIDIA RTX 5000 Ada Generation Laptop GPU with Chromium’s <code>video_encode_accelerator_perf_tests</code>, H.264 at 1080p. The test rotates through 60 buffers. They miss the default import cache, and 299 of 300 frames reuse an image from the pool. The mean <code>vaDestroySurfaces</code> time falls from 361 to 187 microseconds and <code>vaEndPicture</code> from 519 to 188 microseconds. With an import cache large enough for the rotation, an import that hits takes 2.5 microseconds.</p>
+<p>Throughput depends on how much work the client overlaps. With four encodes outstanding and the results collected on a worker thread, H.264 goes from 437.6 to 437.9 frames per second and AV1 from 287.9 to 327.0. These are medians of three interleaved runs with the caches off and on.</p>
+<h3 id="105-host-access-with-vagetimage-vaputimage-and-vaderiveimage">10.5 Host access with vaGetImage, vaPutImage and vaDeriveImage</h3>
+<p><code>vaGetImage</code> and <code>vaPutImage</code> copy between the surface and the image's buffer through a host-visible staging buffer on the copy family. Readbacks prefer host-cached memory. The backend keeps up to eight staging buffers of each direction between copies. <code>vaPutImage</code> does not scale. The image can have any format that <code>vaQueryImageFormats</code> lists.</p>
+<table>
+<thead><tr><th>Image</th><th>What the calls do</th></tr></thead>
+<tbody>
+<tr><td>The surface's sampling and bit depth, in any layout</td><td>The host rearranges the samples (section 5.3). Their values stay.</td></tr>
+<tr><td>RGB, with an RGB surface</td><td>The host exchanges red and blue where the two formats differ.</td></tr>
+<tr><td>Any other format</td><td>The filter of section 11 converts on the GPU (<code>ConvertImage</code>). Between RGB and YUV it uses the <a class="term" href="#term-bt601" aria-describedby="def-bt601" title="An ITU video standard associated with standard definition. Its matrix for converting between RGB and luma and chroma differs from BT.709.">BT.601</a> matrix and limited-range YUV. Without a processing configuration that lists both formats, the call returns <code>VA_STATUS_ERROR_INVALID_IMAGE_FORMAT</code>.</td></tr>
+</tbody>
+</table>
+<p>A YUV rectangle must start on a whole chroma sample of the surface and of the image: on even coordinates for 4:2:0 and in an even column for 4:2:2. A YUV image goes into an RGB surface at (0, 0) only. Elsewhere the call returns <code>VA_STATUS_ERROR_UNIMPLEMENTED</code>.</p>
+<p>A readback waits on the host. An upload completes on the GPU. For a shared surface, <code>vaPutImage</code> waits before returning. A conversion waits on the host in both directions. It uses up to two images of the surface's size, which the backend keeps until the display's last context is destroyed.</p>
+<p>An upload, a conversion or a processing output that reaches the surface's right or bottom edge also fills the padding beyond that edge, up to the end of the picture's last block. The padding repeats the picture's last column and row. An encoder reads it with the picture's last blocks.</p>
+<p>For a driver-allocated 4:2:0 surface, <code>vaDeriveImage</code> exposes a host copy with two planes and 256-byte aligned rows. A map compares the surface’s content version with the copy’s version and downloads newer pixels. Unmap compares the bytes with a snapshot and uploads changed data. A repeated upload and encode loop can therefore avoid reading the surface back.</p>
+<p><code>vaCreateImage</code> gives a 4:2:0 image with two planes the same pitches and offsets as a derived image of that size (<code>LayoutImage</code>). GStreamer 1.22.2 maps derived images and reads them with the layout of a created one.</p>
+<p>Imported, 4:2:2, 4:4:4 and RGB surfaces cannot be derived. Use <code>vaCreateImage</code> and <code>vaGetImage</code> for readback. Use <code>vaPutImage</code> for uploads only where the surface accepts writes. <code>VULKAN_VA_DERIVE=0</code> makes <code>vaDeriveImage</code> return <code>VA_STATUS_ERROR_OPERATION_FAILED</code> to exercise the fallback.</p>
+<p>A decode, a processing output, <code>vaPutImage</code> and a derived image’s own write-back advance the surface’s content version, so the next map of a derived image downloads the new picture. The driver does not see a write another API makes through an exported dma-buf. After such a write, read the surface with <code>vaGetImage</code> and a separately created image.</p>
+<p><code>vaGetImage</code> and <code>vaPutImage</code> refuse a derived image as their image argument (<code>VA_STATUS_ERROR_INVALID_IMAGE</code>), for any surface.</p>
+<h2 id="11-video-processing">11. Video processing</h2>
+<p>The client supplies one <code>VAProcPipelineParameterBuffer</code>. It identifies the input surface, source and output rectangles, color standards and ranges. The output rectangle must start at (0, 0). Another origin is refused with <code>VA_STATUS_ERROR_INVALID_PARAMETER</code>. The backend runs <code>VulkanFilterYuvCompute</code> on the compute queue and waits before returning from <code>vaEndPicture</code>. The filter uses <code>FLAG_INPUT_SCALE</code> to crop and scale the source and to change its chroma sampling. It places each chroma sample at the center of the luma samples it covers, in the input and the output. A change of bit depth keeps what the sample values mean. Limited-range codes scale by a power of two: luma 235 at 8 bits is 940 at 10 bits. In full range, the largest code of one depth becomes the largest code of the other: 255 is 1023. The output has the code nearest to the exact result. The GPU rounds 8-bit samples itself. It can take the next code when the exact result is almost halfway between two.</p>
+<p>A player that cannot show a 4:2:2 or 4:4:4 surface converts it here, and may learn that a format is refused only when the first picture arrives. The configuration therefore takes every YUV format that a decode can produce.</p>
+<p>The filter needs storage images. A YUV input is copied to an intermediate image, and a YUV result is copied back on the copy queue. RGB surfaces already support storage access. This means a YUV-to-YUV job waits on the CPU three times under the processing lock. It waits for the full input copy even for a crop, then for compute, then for the output copy. Other processing jobs and image conversions (section 10.5) on this display must wait their turn.</p>
+<p>The driver does not fill the background. It does not read <code>output_background_color</code>, and the pixels of the output surface outside the output rectangle are not written. Use an output rectangle that covers the surface when the rest of the surface matters. Beyond the surface’s right and bottom edges, an output that reaches them fills the padding (section 10.5). An odd width is rounded up to an even one in 4:2:0 and 4:2:2, and an odd height in 4:2:0, because neighboring luma samples share a chroma sample there.</p>
+<p><code>vaQueryVideoProcPipelineCaps</code> points the color standard lists at the driver’s own arrays, whatever the caller put there, and leaves the pixel format members as the caller set them. <code>vaQuerySurfaceAttributes</code> lists the formats.</p>
+<table>
+<thead><tr><th>Request</th><th>Processing rules</th></tr></thead>
+<tbody>
+<tr><td>YUV to YUV</td><td>Any two formats the configuration lists. Start the source rectangle on a chroma sample: an even column for 4:2:0 and 4:2:2, and an even row for 4:2:0. Keep the same matrix and range.</td></tr>
+<tr><td>YUV to RGB or RGB to YUV</td><td><a class="term" href="#term-bt601" aria-describedby="def-bt601" title="An ITU video standard associated with standard definition. Its matrix for converting between RGB and luma and chroma differs from BT.709.">BT.601</a>, <a class="term" href="#term-bt709" aria-describedby="def-bt709" title="An ITU video standard for high definition. Its matrix gives a different weight to each RGB channel than BT.601.">BT.709</a> or BT.2020. RGB is full range. YUV defaults to limited range.</td></tr>
+<tr><td>Unspecified matrix</td><td>A YUV copy inherits the matrix from the other side when available. Otherwise the default is BT.601.</td></tr>
+<tr><td>Unsupported</td><td>RGB to RGB, filters, rotation, mirroring, blending, fields, references and additional outputs. <code>vaQueryVideoProcFilters</code> returns an empty list.</td></tr>
+</tbody>
+</table>
+<h2 id="12-threading">12. Threading</h2>
+<p>The core locks each display’s object tables for lookup. Each context has a separate mutex for <code>vaBeginPicture</code>, <code>vaRenderPicture</code> and <code>vaEndPicture</code>. Different contexts can prepare pictures in parallel. The lock covers each call, so the application must keep a picture’s calls together.</p>
+<table>
+<thead><tr><th>Shared resource</th><th>Serialization</th></tr></thead>
+<tbody>
+<tr><td>Queue</td><td>Submit calls on a given Vulkan queue are serialized. GPU ordering between queues uses explicit waits.</td></tr>
+<tr><td>Copies and dma-buf fences</td><td>Copies share one lock and fence operations share another. Processing and RGB copies run one at a time.</td></tr>
+<tr><td>Encode</td><td>Each coded buffer has its own lock. The encode context coordinates feedback and submission (section 8.4).</td></tr>
+<tr><td>Import cache and image pool</td><td>Each has its own lock. Evicted resources are released after unlocking.</td></tr>
+</tbody>
+</table>
+<p><strong>Client coordination.</strong> The client orders conflicting uses of one surface across contexts (section 8.1). It also keeps <code>vaDestroySurfaces</code> apart from a <code>vaEndPicture</code> that runs in another thread on the same display. Destruction removes the surface from the reference history of every context, and the driver does not hold a translating context’s lock for it.</p>
+<h2 id="13-gpu-and-vendor-support">13. GPU and vendor support</h2>
+<p>The driver probes capabilities before applying implementation-specific limits. The table lists the behaviors the code accounts for. Check the installed driver and device before applying an entry to another GPU or driver version.</p>
+<p>Mesa’s ANV driver enables its video queues with the <code>ANV_DEBUG</code> options <code>video-decode</code> and <code>video-encode</code> (Mesa 25.2). See the <a href="vaapi-driver-guide.html">user guide</a> for a process-local setup and capability check.</p>
+<table>
+<thead><tr><th>Implementation</th><th>Observable behavior</th><th>What the code does</th></tr></thead>
+<tbody>
+<tr><td>NVIDIA</td><td>Each decode queue is one decode engine, and a queue index names the same engine in every process.</td><td>Decode contexts spread their pictures over every decode queue (section 9).</td></tr>
+<tr><td>NVIDIA</td><td>Linear images take no video usage.</td><td>A linear import is copied into an optimal image before each GPU read (section 10.4).</td></tr>
+<tr><td>NVIDIA</td><td>Video images without a modifier use the block-linear layout with a block height of two GOBs; references must share the target's layout.</td><td>That modifier is preferred for every surface (section 10.1).</td></tr>
+<tr><td>NVIDIA</td><td>The GL and Vulkan drivers do not wait for a dma-buf's implicit fences.</td><td><code>END_PICTURE</code> is the default completion of shared surfaces (section 8.3).</td></tr>
+<tr><td>NVIDIA</td><td><code>vkCreateDevice</code> starts driver threads.</td><td>The <code>VkDevice</code> is created at the first surface or context (section 3.3).</td></tr>
+<tr><td>NVIDIA</td><td>An encode session past the device's limit is refused with <code>VK_ERROR_TOO_MANY_OBJECTS</code>.</td><td><code>vaCreateContext</code> returns <code>VA_STATUS_ERROR_MAX_NUM_EXCEEDED</code>.</td></tr>
+<tr><td>NVIDIA</td><td>H.264 4:4:4 pictures are coded with CAVLC.</td><td>The encode translator clears <code>entropy_coding_mode_flag</code> for them (section 7.3).</td></tr>
+<tr><td>NVIDIA</td><td>AV1 blocks are coded with one interpolation filter, also when the sequence header sets <code>enable_dual_filter</code>.</td><td>The encode translator clears that flag (section 7.3).</td></tr>
+<tr><td>Mesa ANV and RADV</td><td>The video queue families have no transfer capability.</td><td>Copies run on the family <code>VulkanDeviceContext</code> chooses, and surfaces are shared with it.</td></tr>
+<tr><td>Mesa ANV</td><td>A VP9 decode writes per-session state on the host while it is recorded (versions before 26.3.0).</td><td>A VP9 decode is recorded after the previous decode of the session completes (<code>VulkanVideoDriverQuirks::vp9DecodeRecordAfterPreviousDecode</code>).</td></tr>
+<tr><td>Mesa ANV</td><td>H.265 decode sessions created at the picture size can hang the GPU on some streams.</td><td>H.265 sessions are created at the largest coded extent of the profile (<code>h265DecodeSessionAtMaxCodedExtent</code>).</td></tr>
+<tr><td>Mesa ANV</td><td>H.265 encodes of several slice segments per picture can hang the GPU.</td><td>One slice segment per picture (<code>VkVaH265MaxSliceSegments</code>).</td></tr>
+<tr><td>Mesa ANV</td><td>H.264 encode is reported for 10-bit samples, which the encoder does not code (versions before 25.3.0).</td><td>H.264 High 10 encode is not offered there (<code>VkVaEncodeProbeHolds</code>).</td></tr>
+<tr><td>Mesa ANV</td><td>An AV1 intra-only frame's reference names are read even though they are unused.</td><td>Every name of an intra-only frame points at a reference frame that holds a picture.</td></tr>
+<tr><td>Mesa RADV</td><td>The encoder replaces the H.265 coding and transform block sizes with its own and codes deeper transform trees than the SPS says.</td><td>The SPS gets the depth those block sizes allow (<code>VkVaH265MinTransformDepth</code>); the stream carries the implementation's parameter sets.</td></tr>
+<tr><td>Mesa RADV</td><td>Encode DPB images cannot be read back.</td><td>The encode DPB is created without transfer source usage (<code>encodeDpbNotReadable</code>).</td></tr>
+</tbody>
+</table>
+<p>The quirks keyed by Vulkan driver id and version are in <code>common/libs/VkCodecUtils/VulkanVideoDriverQuirks.h</code>. The encode limits keyed by driver id and version are in <code>vk_video_vaapi/src/encode/VkVaEncodeCaps.cpp</code>. <code>vk_video_vaapi/tests/caps/devices/</code> holds recorded probes of two GPUs and the VA capabilities each must produce.</p>
+<h2 id="14-capture-and-replay">14. Capture and replay</h2>
+<p>Set <code>VULKAN_VA_CAPTURE_DIR</code> to an existing writable directory. The core writes one <code>vkva-&lt;pid&gt;-&lt;n&gt;.vkvatrace</code> per display. It records configurations, surface and context descriptions, picture parameters and buffers, and coded-buffer allocation metadata. Captures can contain compressed input and client data. Treat them like the original media.</p>
+<p>The capture backend additionally records plane hashes for <code>vaPutImage</code> uploads. These identify frames in the original source file. The trace contains neither a copy of the raw frames nor the resulting encoded stream. A live Vulkan trace lacks those upload records.</p>
+<table>
+<thead><tr><th>Question</th><th>Tool or test</th><th>What it can establish</th></tr></thead>
+<tbody>
+<tr><td>What did the client submit?</td><td><code>vkva-trace-dump</code></td><td>The sequence of VA objects and picture buffers in one trace.</td></tr>
+<tr><td>Did the two decode paths agree?</td><td><code>vkva-references-replay</code>, <code>vkva-packet-trace &lt;capture&gt; --translate</code> and the parser’s packet trace</td><td>Compare references, slot assignments or translated picture fields without a GPU.</td></tr>
+<tr><td>Did the encode translator preserve the requested syntax?</td><td><code>vkva-encode-replay</code> and <code>vkva-decode-lists</code></td><td>Inspect headers, packet state and lists without encoding pixels.</td></tr>
+<tr><td>Does encoded output decode correctly?</td><td><code>vkva-encode-device</code>, the original source and an independent decoder</td><td>Re-encode uploaded frames on a GPU and examine the resulting stream.</td></tr>
+<tr><td>Do external consumers see the finished picture?</td><td>GPU tests and <code>vkva-implicit-sync-probe</code></td><td>Exercise real transfers, shared-buffer waits and readers on the target stack.</td></tr>
+</tbody>
+</table>
+<p>Device-free tests exercise the core, probes, translators and cache policy. They cannot verify an actual image layout, queue dependency or driver’s behavior. See the <a href="vaapi-driver-guide.html">user guide</a> for capture, replay and test commands.</p>
+<h2 id="15-limitations">15. Limitations</h2>
+<ul>
+<li>There is no VP8, MPEG-2, VC-1 or JPEG, no VP9 encode, and no 4:2:2 or 4:4:4 for VP9 and AV1. There is no 12-bit encode, no 4:0:0 encode, and no HEVC profile with 16-bit samples.</li>
+<li>4:2:2 and 4:4:4 surfaces are private. They cannot be exported, imported or derived (sections 5.3 and 10.1). Video processing converts them to a format that can (section 11).</li>
+<li>A device can refuse interlaced H.264 High 10 and High 4:2:2 streams (section 5.1).</li>
+<li>H.264 High 4:4:4 Predictive is encode only. VA-API’s picture parameters cannot signal its lossless macroblocks (<code>qpprime_y_zero_transform_bypass_flag</code>), and its scaling matrices have no 8x8 lists for Cb and Cr. A decode could return wrong pixels without an error.</li>
+<li>HEVC decode refuses separate color planes, extended precision processing and aligned CABAC bypass with <code>VA_STATUS_ERROR_UNIMPLEMENTED</code>, and different luma and chroma bit depths with <code>VA_STATUS_ERROR_INVALID_PARAMETER</code>.</li>
+<li>AV1 decode refuses monochrome and large-scale tiles with <code>VA_STATUS_ERROR_UNIMPLEMENTED</code>.</li>
+<li>H.264 slice groups (arbitrary slice order and flexible macroblock ordering) are refused with <code>VA_STATUS_ERROR_UNIMPLEMENTED</code>.</li>
+<li>Surfaces are exported only as <code>DRM_PRIME_2</code> with one object. Each <code>DRM_PRIME_2</code> import takes the planes of one dma-buf (section 10.3).</li>
+<li>A buffer that another process exported counts as linear if it comes in with <code>DRM_PRIME</code>, whose descriptor has no field for the modifier. Use <code>DRM_PRIME_2</code> for it (sections 10.3 and 10.4).</li>
+<li>The driver does not wait for the implicit fences of an imported dma-buf. The producer finishes its write before a VA call reads the surface (sections 10.3 and 10.4).</li>
+<li>A derived image does not show a write another API makes through an exported dma-buf. <code>vaGetImage</code> and <code>vaPutImage</code> refuse a derived image (section 10.5).</li>
+<li>A decode error covers the whole picture in <code>vaQuerySurfaceError</code>.</li>
+<li><code>vaPutSurface</code>, subpictures, <code>vaLockSurface</code>, <code>vaAcquireBufferHandle</code>, multi-frame contexts, <code>vaCopy</code>, <code>vaQueryProcessingRate</code> and <code>vaCreateBuffer2</code> return <code>VA_STATUS_ERROR_UNIMPLEMENTED</code>.</li>
+<li>The only display attribute is <code>VADisplayPCIID</code>, the PCI vendor and device ids of the GPU. No display attribute can be set.</li>
+<li>Video processing has no filters, rotation, mirroring, blending or deinterlacing. The output rectangle starts at (0, 0), and the driver does not fill the background outside it. <code>vaQueryVideoProcPipelineCaps</code> returns the driver’s own color standard arrays (section 11).</li>
+<li>Encode does not report <code>VAConfigAttribMaxFrameSize</code>, interlaced encode, H.265 scaling lists, PCM, dependent slice segments or weighted prediction, or AV1 dual interpolation filters.</li>
+<li>An H.264 encode without packed slice headers takes only the initial reference lists (section 7.2).</li>
+<li>A coded buffer destroyed before its result is collected leaves the result with the encode context. <code>vaSyncBuffer</code> and <code>vaMapBuffer</code> of one encode context share a lock with its submissions (sections 7.2 and 8.4).</li>
+<li>A VP9 or AV1 stream continues in a new context by profile and first picture, without a stream identifier. A context’s reference image keeps the size of the picture that configured the session (section 6.3).</li>
+<li>The client orders the uses of one surface from several contexts, and keeps <code>vaDestroySurfaces</code> apart from a <code>vaEndPicture</code> in another thread (sections 8.1 and 12).</li>
+<li>A VA client that reads a shared surface's dma-buf with no synchronization needs <code>END_PICTURE</code> completion, which costs the decoding thread a wait per picture.</li>
+</ul>
+<h2 id="16-configuration-reference">16. Configuration reference</h2>
+<table>
+<thead><tr><th>Variable</th><th>Effect</th></tr></thead>
+<tbody>
+<tr><td><code>VULKAN_VA_LOG</code></td><td><code>error</code> (default), <code>warning</code>, <code>info</code> or <code>debug</code>. Messages go to libva's callbacks.</td></tr>
+<tr><td><code>VULKAN_VA_CAPTURE_DIR</code></td><td>Writes one capture per display into an existing writable directory.</td></tr>
+<tr><td><code>VULKAN_VA_DEVICE_UUID</code></td><td>The Vulkan device to use, as a dashed UUID.</td></tr>
+<tr><td><code>VULKAN_VA_VALIDATION</code></td><td><code>1</code> enables the Khronos validation layer.</td></tr>
+<tr><td><code>VULKAN_VA_ASYNC</code></td><td>Unset uses each configuration’s mode. <code>0</code> forces a host wait on every decode. <code>1</code> removes the host waits, and a fence that cannot be attached then fails <code>vaEndPicture</code> (section 8.3).</td></tr>
+<tr><td><code>VULKAN_VA_HW_LOAD_BALANCING</code></td><td>Default round robin. <code>0</code> puts every decode context on queue 0.</td></tr>
+<tr><td><code>VULKAN_VA_IMPORT_CACHE</code></td><td>Import cache entries (default 8, range 0 to 256).</td></tr>
+<tr><td><code>VULKAN_VA_IMAGE_POOL</code></td><td>Image pool entries (default 4, range 0 to 256).</td></tr>
+<tr><td><code>VULKAN_VA_DERIVE</code></td><td><code>0</code> refuses <code>vaDeriveImage</code>.</td></tr>
+</tbody>
+</table>
+<table>
+<thead><tr><th>CMake option</th><th>Default</th><th>Effect</th></tr></thead>
+<tbody>
+<tr><td><code>BUILD_VAAPI_DRIVER</code></td><td><code>OFF</code></td><td>Builds <code>vk_video_vaapi/</code> on Linux and defines <code>VA_API_SUPPORT=1</code> for the whole build.</td></tr>
+<tr><td><code>BUILD_DECODER</code></td><td><code>ON</code></td><td>Provides the static decoder required by the Vulkan driver.</td></tr>
+<tr><td><code>BUILD_TESTS</code></td><td><code>ON</code></td><td>Provides the capture driver, tools and tests.</td></tr>
+<tr><td><code>BUILD_FUZZERS</code></td><td><code>OFF</code></td><td>Adds the encoder fuzz targets with a suitable Clang build.</td></tr>
+<tr><td><code>VAAPI_INCLUDE_DIR</code></td><td>empty</td><td>The directory that holds <code>va/va.h</code>; auto-detection checks pkg-config and the system include path.</td></tr>
+<tr><td><code>VKVA_SHARED_SURFACE_SYNC</code></td><td><code>ON</code></td><td>The shared-surface completion attribute.</td></tr>
+<tr><td><code>VKVA_ENCODE_SYNC</code></td><td><code>ON</code></td><td>The encode-sync attribute.</td></tr>
+<tr><td><code>VKVA_TEST_RENDER_NODE</code></td><td><code>auto</code></td><td>The render node of the rolling intra refresh test. <code>auto</code> takes the first one that encodes with it.</td></tr>
+<tr><td><code>VKVA_DRIVER_ONLY</code></td><td><code>OFF</code></td><td>Builds the driver, its tools and its tests only. Distribution packages use it.</td></tr>
+<tr><td><code>VKVA_DRIVER_INSTALL_DIR</code>, <code>VKVA_TOOLS_INSTALL_DIR</code></td><td>libva’s <code>driverdir</code>, <code>&lt;bindir&gt;</code></td><td>Where <code>cmake --install</code> puts the drivers and the tools.</td></tr>
+</tbody>
+</table>
+<h2 id="glossary">Glossary</h2>
+<h3 id="term-420">4:2:0</h3>
+<p id="def-420">Four brightness samples share one pair of color samples in each two-by-two block of pixels.</p>
+<h3 id="term-422">4:2:2</h3>
+<p id="def-422">Two neighboring brightness samples in a row share one pair of color samples.</p>
+<h3 id="term-444">4:4:4</h3>
+<p id="def-444">Every brightness sample has its own pair of color samples.</p>
+<h3 id="term-bitstream">Bitstream</h3>
+<p id="def-bitstream">The compressed bytes for a video sequence. Decoding consumes them and encoding produces them.</p>
+<h3 id="term-bt601">BT.601</h3>
+<p id="def-bt601">An ITU video standard associated with standard definition. Its matrix for converting between RGB and luma and chroma differs from BT.709.</p>
+<h3 id="term-bt709">BT.709</h3>
+<p id="def-bt709">An ITU video standard for high definition. Its matrix gives a different weight to each RGB channel than BT.601.</p>
+<h3 id="term-cbr">CBR</h3>
+<p id="def-cbr">Constant bit rate. The encoder aims to spend bits at a steady rate over time.</p>
+<h3 id="term-coded-buffer">Coded buffer</h3>
+<p id="def-coded-buffer">The VA buffer that receives compressed output. Map it to read the encoded bytes.</p>
+<h3 id="term-configuration-attribute">Configuration attribute</h3>
+<p id="def-configuration-attribute">A VA type and value pair. A driver can report a set of capabilities on query and accept a specific choice when the client creates a configuration.</p>
+<h3 id="term-context">Context</h3>
+<p id="def-context">The VA object that keeps the state of one decode, encode or processing pipeline across pictures.</p>
+<h3 id="term-cqp">CQP</h3>
+<p id="def-cqp">Constant quantization parameter. The client chooses quantization settings and the resulting bit rate varies.</p>
+<h3 id="term-dma-buf">dma-buf</h3>
+<p id="def-dma-buf">A Linux buffer shared by file descriptor. Different drivers can access the same memory if they agree on layout and synchronization.</p>
+<h3 id="term-dpb">DPB</h3>
+<p id="def-dpb">Decoded picture buffer. The codec keeps reconstructed pictures here so later pictures can refer to them.</p>
+<h3 id="term-dpb-slot">DPB slot</h3>
+<p id="def-dpb-slot">A numbered place in a video session for a reference picture. A slot can be reassigned independently of the picture’s VA handle.</p>
+<h3 id="term-drm">DRM</h3>
+<p id="def-drm">Direct Rendering Manager. The Linux graphics subsystem that exposes GPU device nodes and buffer sharing.</p>
+<h3 id="term-drm-format-modifier">DRM format modifier</h3>
+<p id="def-drm-format-modifier">A number describing how pixels are laid out in memory, such as a particular tiling or compression scheme.</p>
+<h3 id="term-entry-point">Entry point</h3>
+<p id="def-entry-point">The operation a VA configuration performs with its profile: decoding, encoding or video processing.</p>
+<h3 id="term-fence">Fence</h3>
+<p id="def-fence">A signal that GPU work has finished. An external reader must wait for the signal before using the result.</p>
+<h3 id="term-fourcc">FourCC</h3>
+<p id="def-fourcc">A four-character code that identifies a pixel format, such as NV12. The modifier describes its memory layout.</p>
+<h3 id="term-futex">Futex</h3>
+<p id="def-futex">A Linux mechanism that lets threads wait or wake through the kernel when a user-space lock needs help. The priority inheritance operations handle locks with priority-aware scheduling.</p>
+<h3 id="term-gbm">GBM</h3>
+<p id="def-gbm">Generic Buffer Management. A Linux interface used to allocate or import images for display and rendering.</p>
+<h3 id="term-gob">GOB</h3>
+<p id="def-gob">Group of bytes. The unit NVIDIA&#x27;s block-linear layout arranges pixels in. A block is a power-of-two number of GOBs high.</p>
+<h3 id="term-hevc">HEVC</h3>
+<p id="def-hevc">High Efficiency Video Coding, also called H.265.</p>
+<h3 id="term-hrd">HRD</h3>
+<p id="def-hrd">Hypothetical reference decoder. Its buffer model describes how quickly coded data arrives and is consumed.</p>
+<h3 id="term-i420">I420</h3>
+<p id="def-i420">An 8-bit 4:2:0 format with three planes, one each for Y, U and V. NV12 interleaves the two chroma planes.</p>
+<h3 id="term-idr">IDR</h3>
+<p id="def-idr">Instantaneous decoding refresh. This picture starts a new reference history for H.264 or H.265.</p>
+<h3 id="term-image-layout">Image layout</h3>
+<p id="def-image-layout">The state of a Vulkan image that says which kind of access it is ready for, such as decode output or encode input. A transition changes it and must be ordered with other accesses. A transition from the undefined layout may discard the contents.</p>
+<h3 id="term-libva">libva</h3>
+<p id="def-libva">The Linux library that exposes VA-API to applications and loads the selected driver.</p>
+<h3 id="term-mmco">MMCO</h3>
+<p id="def-mmco">Memory management control operation. An H.264 command that updates which pictures the decoder keeps as references.</p>
+<h3 id="term-nv12">NV12</h3>
+<p id="def-nv12">An 8-bit 4:2:0 format with a plane of brightness samples followed by a plane of interleaved U and V samples.</p>
+<h3 id="term-p010">P010</h3>
+<p id="def-p010">A 10-bit 4:2:0 format with the same plane order as NV12. Each sample occupies the upper ten bits of a 16-bit word.</p>
+<h3 id="term-p012">P012</h3>
+<p id="def-p012">A 12-bit 4:2:0 format with the same plane order as NV12. Each sample occupies the upper twelve bits of a 16-bit word.</p>
+<h3 id="term-packed-headers">Packed headers</h3>
+<p id="def-packed-headers">Codec headers supplied by the VA client as bitstream bytes alongside the structured encode parameters.</p>
+<h3 id="term-packet">Packet</h3>
+<p id="def-packet">The description of one picture for the codec library. It carries codec parameters, references and information about the bitstream.</p>
+<h3 id="term-poc">POC</h3>
+<p id="def-poc">Picture order count. A value that determines display order, which can differ from decoding order.</p>
+<h3 id="term-pps">PPS</h3>
+<p id="def-pps">Picture parameter set. H.264 and H.265 settings shared by the slices of a picture.</p>
+<h3 id="term-priority-inheritance">Priority inheritance</h3>
+<p id="def-priority-inheritance">When a higher-priority thread waits for a mutex, the system can temporarily raise the priority of the thread holding it so it can finish and release the lock.</p>
+<h3 id="term-private-surface">Private surface</h3>
+<p id="def-private-surface">A GPU image the driver allocates for VA operations without an external memory handle. VA clients can use it on the device or copy pixels to and from host memory. It cannot be exported as a dma-buf.</p>
+<h3 id="term-profile">Profile</h3>
+<p id="def-profile">A named set of coding tools and limits within a codec, such as HEVC Main 10.</p>
+<h3 id="term-psnr">PSNR</h3>
+<p id="def-psnr">Peak signal-to-noise ratio. A measure of pixel similarity in decibels. Higher values mean less squared error against the chosen reference.</p>
+<h3 id="term-qp">QP</h3>
+<p id="def-qp">Quantization parameter. Higher values generally reduce both the number of bits and the amount of detail retained.</p>
+<h3 id="term-queue-family">Queue family</h3>
+<p id="def-queue-family">A group of Vulkan queues with the same capabilities, such as decoding video or copying images.</p>
+<h3 id="term-reference-picture">Reference picture</h3>
+<p id="def-reference-picture">A reconstructed picture the codec keeps to predict parts of later pictures.</p>
+<h3 id="term-render-node">Render node</h3>
+<p id="def-render-node">A Linux device file such as /dev/dri/renderD128 that lets an application submit work to a GPU.</p>
+<h3 id="term-rgb">RGB</h3>
+<p id="def-rgb">A representation of color using red, green and blue components. RGBA adds alpha and RGBX reserves the last component.</p>
+<h3 id="term-roi">ROI</h3>
+<p id="def-roi">Region of interest. The client can request different quantization in a selected rectangle of the picture.</p>
+<h3 id="term-rolling-intra-refresh">Rolling intra refresh</h3>
+<p id="def-rolling-intra-refresh">The encoder codes a different region of each picture without reference to earlier pictures. After one cycle the whole frame is refreshed, and a decoder recovers without a key frame.</p>
+<h3 id="term-rt-format">RT format</h3>
+<p id="def-rt-format">Render target format. A VA category describing sampling and bit depth, distinct from the precise pixel layout.</p>
+<h3 id="term-seccomp">Seccomp</h3>
+<p id="def-seccomp">A Linux facility for filtering system calls. Chromium uses it to restrict the operations available to a sandboxed process.</p>
+<h3 id="term-session">Session</h3>
+<p id="def-session">A Vulkan object holding the codec state and limits for a sequence, including its maximum dimensions and reference slots.</p>
+<h3 id="term-shared-surface">Shared surface</h3>
+<p id="def-shared-surface">A surface imported from or exported to a dma-buf. External access requires agreement about when each reader and writer finishes.</p>
+<h3 id="term-sps">SPS</h3>
+<p id="def-sps">Sequence parameter set. H.264 and H.265 settings that apply across pictures, such as dimensions and coding tools.</p>
+<h3 id="term-std">Std</h3>
+<p id="def-std">The Vulkan Video standard codec structures used to pass codec-specific parameters to the driver.</p>
+<h3 id="term-surface">Surface</h3>
+<p id="def-surface">A VA handle for one uncompressed picture. The underlying pixels may be in driver memory or in an imported buffer.</p>
+<h3 id="term-timeline-semaphore">Timeline semaphore</h3>
+<p id="def-timeline-semaphore">A Vulkan synchronization object with an increasing counter. A queue can wait for a specific value without blocking the CPU.</p>
+<h3 id="term-uuid">UUID</h3>
+<p id="def-uuid">Universally unique identifier. Here it selects a physical Vulkan device independently of its Linux device number.</p>
+<h3 id="term-va-display">VA display</h3>
+<p id="def-va-display">The libva connection through which a client creates configurations, contexts, surfaces and buffers. It can operate without a window.</p>
+<h3 id="term-va-api">VA-API</h3>
+<p id="def-va-api">Video Acceleration API. Applications use it to request hardware video decoding, encoding and processing.</p>
+<h3 id="term-vbr">VBR</h3>
+<p id="def-vbr">Variable bit rate. The encoder can spend more bits on complex pictures while targeting an average rate.</p>
+<h3 id="term-vpp">VPP</h3>
+<p id="def-vpp">Video post-processing. This driver uses a compute shader to crop, scale or convert a picture.</p>
+<h3 id="term-vulkan-video">Vulkan Video</h3>
+<p id="def-vulkan-video">The Vulkan extensions for submitting video decode and encode work to GPU queues.</p>
+<h3 id="term-yuv">YUV</h3>
+<p id="def-yuv">Here this means digital Y′CbCr video, with one luma component and two color-difference components.</p>
+<p class="generated">Generated by make_html.py from docs/vaapi-driver/vaapi-driver-architecture.md and glossary.md.</p>
+</main>
+
+<div id="tip" role="tooltip" hidden></div>
+<script>
+const tip = document.getElementById('tip');
+function hide() { tip.hidden = true; }
+for (const link of document.querySelectorAll('a.term')) {
+  const definition = link.title;
+  link.removeAttribute('title');
+  function show() {
+    const rect = link.getBoundingClientRect();
+    tip.textContent = definition;
+    tip.hidden = false;
+    const left = Math.min(rect.left, document.documentElement.clientWidth - tip.offsetWidth - 10);
+    const top = rect.bottom + 8;
+    tip.style.left = Math.max(10, left) + 'px';
+    tip.style.top = (top + tip.offsetHeight < document.documentElement.clientHeight ? top :
+                     Math.max(8, rect.top - tip.offsetHeight - 8)) + 'px';
+  }
+  link.addEventListener('mouseenter', show);
+  link.addEventListener('focus', show);
+  link.addEventListener('mouseleave', hide);
+  link.addEventListener('blur', hide);
+  link.addEventListener('click', hide);
+}
+document.addEventListener('keydown', event => { if (event.key === 'Escape') hide(); });
+document.addEventListener('scroll', hide, true);
+window.addEventListener('resize', hide);
+</script>
+</body>
+</html>
