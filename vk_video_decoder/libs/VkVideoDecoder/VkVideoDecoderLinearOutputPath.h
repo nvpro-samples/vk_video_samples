@@ -42,12 +42,16 @@ enum class VkVideoDecoderLinearOutputPath : uint32_t {
 //   linearFilterOutputSupported
 //                       vkGetPhysicalDeviceImageFormatProperties2 accepts the filter's linear output
 //                       image: the output format, LINEAR tiling, its usage and create flags.
+//   surfaceMode         the decoder decodes into surfaces of a decode device, and a copy brings each
+//                       shown surface into the frame buffer.
 // A decode family with transfer keeps the transfer copy. A decode family without transfer takes
-// the filter's YCBCRCOPY into the linear image when the compute queue and both queries allow it.
+// the filter's YCBCRCOPY into the linear image when the compute queue and both queries allow it. A
+// surface mode keeps the transfer copy on every device: the filter waits for the decode only, not for
+// the copy of the surface into the frame buffer, which is the picture it reads.
 inline VkVideoDecoderLinearOutputPath VkVideoDecoderChooseLinearOutputPath(bool filterRequested, bool linearDecodeOutput,
                                                                            VkQueueFlags decodeQueueFlags, bool haveComputeQueue,
-                                                                           bool filterUsageListed,
-                                                                           bool linearFilterOutputSupported) {
+                                                                           bool filterUsageListed, bool linearFilterOutputSupported,
+                                                                           bool surfaceMode) {
     if (filterRequested) {
         return VkVideoDecoderLinearOutputPath::ComputeFilter;
     }
@@ -58,7 +62,7 @@ inline VkVideoDecoderLinearOutputPath VkVideoDecoderChooseLinearOutputPath(bool 
     if ((decodeQueueFlags & transferCapable) != 0) {
         return VkVideoDecoderLinearOutputPath::TransferCopy;
     }
-    if (haveComputeQueue && filterUsageListed && linearFilterOutputSupported) {
+    if (haveComputeQueue && filterUsageListed && linearFilterOutputSupported && !surfaceMode) {
         return VkVideoDecoderLinearOutputPath::ComputeFilter;
     }
     return VkVideoDecoderLinearOutputPath::TransferCopy;

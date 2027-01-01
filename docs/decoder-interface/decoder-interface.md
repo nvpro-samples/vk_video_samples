@@ -640,7 +640,8 @@ Writing pictures to a file needs them linear. `VkVideoDecoderChooseLinearOutputP
    mode;
 3. a transfer copy on the decode queue, when the decode family has transfer;
 4. the compute filter writing a linear image, when the decode family has no transfer and the
-   compute queue and both format queries allow it;
+   compute queue and both format queries allow it, but not in a surface mode, whose pictures reach
+   the frame buffer with a copy that the filter does not wait for;
 5. otherwise a transfer copy on the decode copy family.
 
 ## Requirements on the decoder

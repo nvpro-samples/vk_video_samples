@@ -20,8 +20,8 @@
  * A requested filter writes the linear output; then a decode that writes linear output itself;
  * then a decode family with transfer copies it, as before. A decode family without transfer has
  * the compute filter write it when there is a compute queue, the format query lists the filter's
- * usage and the image-format query accepts the linear filter output, and otherwise copies it on
- * the decode copy family.
+ * usage and the image-format query accepts the linear filter output, and otherwise, and in a surface
+ * mode, copies it on the decode copy family.
  */
 
 #include <cstdio>
@@ -49,40 +49,47 @@ const VkQueueFlags kDecodeOnly = VK_QUEUE_VIDEO_DECODE_BIT_KHR;
 // --enablePostProcessFilter wins on every device.
 void FilterRequested() {
     for (VkQueueFlags flags : {kDecodeWithTransfer, kDecodeOnly}) {
-        CHECK(VkVideoDecoderChooseLinearOutputPath(true, false, flags, false, false, true) == Path::ComputeFilter);
-        CHECK(VkVideoDecoderChooseLinearOutputPath(true, true, flags, true, true, true) == Path::ComputeFilter);
+        CHECK(VkVideoDecoderChooseLinearOutputPath(true, false, flags, false, false, true, false) == Path::ComputeFilter);
+        CHECK(VkVideoDecoderChooseLinearOutputPath(true, true, flags, true, true, true, false) == Path::ComputeFilter);
     }
 }
 
 // A linear decode output needs no copy and no filter.
 void LinearDecodeOutput() {
     for (VkQueueFlags flags : {kDecodeWithTransfer, kDecodeOnly}) {
-        CHECK(VkVideoDecoderChooseLinearOutputPath(false, true, flags, true, true, true) == Path::DecodeOutput);
+        CHECK(VkVideoDecoderChooseLinearOutputPath(false, true, flags, true, true, true, false) == Path::DecodeOutput);
     }
 }
 
 // A decode family with transfer (NVIDIA) keeps the copy, whatever else the device offers.
 void DecodeFamilyWithTransfer() {
-    CHECK(VkVideoDecoderChooseLinearOutputPath(false, false, kDecodeWithTransfer, true, true, true) == Path::TransferCopy);
-    CHECK(VkVideoDecoderChooseLinearOutputPath(false, false, kDecodeWithTransfer, false, false, true) == Path::TransferCopy);
+    CHECK(VkVideoDecoderChooseLinearOutputPath(false, false, kDecodeWithTransfer, true, true, true, false) == Path::TransferCopy);
+    CHECK(VkVideoDecoderChooseLinearOutputPath(false, false, kDecodeWithTransfer, false, false, true, false) == Path::TransferCopy);
     // GRAPHICS or COMPUTE imply transfer commands.
-    CHECK(VkVideoDecoderChooseLinearOutputPath(false, false, kDecodeOnly | VK_QUEUE_COMPUTE_BIT, true, true, true) ==
+    CHECK(VkVideoDecoderChooseLinearOutputPath(false, false, kDecodeOnly | VK_QUEUE_COMPUTE_BIT, true, true, true, false) ==
           Path::TransferCopy);
-    CHECK(VkVideoDecoderChooseLinearOutputPath(false, false, kDecodeOnly | VK_QUEUE_GRAPHICS_BIT, true, true, true) ==
+    CHECK(VkVideoDecoderChooseLinearOutputPath(false, false, kDecodeOnly | VK_QUEUE_GRAPHICS_BIT, true, true, true, false) ==
           Path::TransferCopy);
 }
 
 // A decode family without transfer (RADV): the filter when the compute queue and the query allow
 // it, else the copy on the decode copy family.
 void DecodeFamilyWithoutTransfer() {
-    CHECK(VkVideoDecoderChooseLinearOutputPath(false, false, kDecodeOnly, true, true, true) == Path::ComputeFilter);
-    CHECK(VkVideoDecoderChooseLinearOutputPath(false, false, kDecodeOnly, false, true, true) == Path::TransferCopy);
-    CHECK(VkVideoDecoderChooseLinearOutputPath(false, false, kDecodeOnly, true, false, true) == Path::TransferCopy);
-    CHECK(VkVideoDecoderChooseLinearOutputPath(false, false, kDecodeOnly, false, false, true) == Path::TransferCopy);
+    CHECK(VkVideoDecoderChooseLinearOutputPath(false, false, kDecodeOnly, true, true, true, false) == Path::ComputeFilter);
+    CHECK(VkVideoDecoderChooseLinearOutputPath(false, false, kDecodeOnly, false, true, true, false) == Path::TransferCopy);
+    CHECK(VkVideoDecoderChooseLinearOutputPath(false, false, kDecodeOnly, true, false, true, false) == Path::TransferCopy);
+    CHECK(VkVideoDecoderChooseLinearOutputPath(false, false, kDecodeOnly, false, false, true, false) == Path::TransferCopy);
     // The linear filter output image the image-format query refuses: the copy.
-    CHECK(VkVideoDecoderChooseLinearOutputPath(false, false, kDecodeOnly, true, true, false) == Path::TransferCopy);
+    CHECK(VkVideoDecoderChooseLinearOutputPath(false, false, kDecodeOnly, true, true, false, false) == Path::TransferCopy);
     // On a decode family with transfer the pre-check changes nothing.
-    CHECK(VkVideoDecoderChooseLinearOutputPath(false, false, kDecodeWithTransfer, true, true, false) == Path::TransferCopy);
+    CHECK(VkVideoDecoderChooseLinearOutputPath(false, false, kDecodeWithTransfer, true, true, false, false) == Path::TransferCopy);
+}
+
+// A surface mode: the picture reaches the frame buffer with a copy of its own, which the filter does not wait for.
+void SurfaceMode() {
+    CHECK(VkVideoDecoderChooseLinearOutputPath(false, false, kDecodeOnly, true, true, true, true) == Path::TransferCopy);
+    CHECK(VkVideoDecoderChooseLinearOutputPath(false, false, kDecodeWithTransfer, true, true, true, true) == Path::TransferCopy);
+    CHECK(VkVideoDecoderChooseLinearOutputPath(false, true, kDecodeOnly, true, true, true, true) == Path::DecodeOutput);
 }
 
 }  // namespace
@@ -92,6 +99,7 @@ int main() {
     LinearDecodeOutput();
     DecodeFamilyWithTransfer();
     DecodeFamilyWithoutTransfer();
+    SurfaceMode();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;

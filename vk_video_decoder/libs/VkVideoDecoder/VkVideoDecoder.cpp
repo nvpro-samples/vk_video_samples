@@ -592,7 +592,7 @@ int32_t VkVideoDecoder::StartVideoSequence(VkParserDetectedVideoFormat* pVideoFo
     // output format. Otherwise a decode family with transfer copies the output to a linear image;
     // a decode family without transfer has the compute filter's YCBCRCOPY write it, when there is a
     // compute queue and the output format query, asked with the usage the filter adds to the decode
-    // images, lists the format; else the copy runs on the decode copy family.
+    // images, lists the format; else, and in a surface mode, the copy runs on the decode copy family.
     bool linearDecodeOutput = false;
     if ((m_enableDecodeComputeFilter == VK_FALSE) && (m_useLinearOutput == VK_TRUE)) {
         if (m_dpbAndOutputCoincide == VK_FALSE) {
@@ -644,9 +644,9 @@ int32_t VkVideoDecoder::StartVideoSequence(VkParserDetectedVideoFormat* pVideoFo
                                                                      &linearOutProperties) == VK_SUCCESS);
         }
 
-        if (VkVideoDecoderChooseLinearOutputPath(false, linearDecodeOutput, m_vkDevCtx->GetVideoDecodeQueueFlag(),
-                                                 haveComputeQueue, filterUsageListed,
-                                                 linearFilterOutputSupported) ==
+        if (VkVideoDecoderChooseLinearOutputPath(false, linearDecodeOutput, m_vkDevCtx->GetVideoDecodeQueueFlag(), haveComputeQueue,
+                                                 filterUsageListed, linearFilterOutputSupported,
+                                                 m_surfaceMode != SurfaceMode::FrameBuffer) ==
             VkVideoDecoderLinearOutputPath::ComputeFilter) {
             m_enableDecodeComputeFilter = VK_TRUE;
             m_filterType = VulkanFilterYuvCompute::YCBCRCOPY;

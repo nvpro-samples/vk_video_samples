@@ -860,7 +860,7 @@ li > p { margin: 4px 0; }
 <li>the compute filter, when it is enabled;</li>
 <li>a linear decode output, when the device lists linear tiling for the output format in distinct mode;</li>
 <li>a transfer copy on the decode queue, when the decode family has transfer;</li>
-<li>the compute filter writing a linear image, when the decode family has no transfer and the compute queue and both format queries allow it;</li>
+<li>the compute filter writing a linear image, when the decode family has no transfer and the compute queue and both format queries allow it, but not in a surface mode, whose pictures reach the frame buffer with a copy that the filter does not wait for;</li>
 <li>otherwise a transfer copy on the decode copy family.</li>
 </ol>
 <h2 id="requirements-on-the-decoder">Requirements on the decoder</h2>
