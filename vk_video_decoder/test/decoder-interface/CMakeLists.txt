@@ -3,7 +3,8 @@
 add_subdirectory(header-alone)
 
 # The status a surface reports for its last decode, without a device: the
-# VkResult of each result status, and the job status that reads its query once.
+# VkResult of each result status, and the job status that keeps what its query
+# reported, also when that is available some time after the job's completion.
 find_package(Threads REQUIRED)
 add_executable(vk-video-dec-status-test src/DecodeStatusTest.cpp)
 target_include_directories(vk-video-dec-status-test PRIVATE

@@ -15,21 +15,27 @@
  */
 
 /*
- * VkVideoDecodeStatus: the result status of one decode job, read once.
+ * VkVideoDecodeStatus: the result status of one decode job, taken once.
  *
  * A decode job records a result-status query in a slot of its context's query pool. The slot is
- * reused by a later job, and the pool is destroyed with the session, so the status is read exactly
- * once after the job is complete and kept: by WaitSurface or QuerySurface when a surface's writer is
+ * reused by a later job, and the pool is destroyed with the session, so the status is taken from the
+ * query once the job is complete, and kept: by WaitSurface or QuerySurface when a surface's writer is
  * seen complete, or by the context when it takes the job's slot back, whichever comes first. The
  * surfaces the job wrote keep the status after the slot is reused.
+ *
+ * On some devices the host sees the status some microseconds after the semaphore the job signals: until
+ * then the query has no result, and it is read again for up to kMaxStatusDelay. VK_QUERY_RESULT_WAIT_BIT is
+ * not used: a job that wrote no status, after a fault for example, could hold the caller without a limit.
  */
 
 #ifndef VK_VIDEO_DECODE_STATUS_H_
 #define VK_VIDEO_DECODE_STATUS_H_
 
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <utility>
 
 #include "vkvideo_parser/VkVideoDecodeDevice.h"
@@ -63,29 +69,27 @@ class DecodeJobStatus {
     DecodeJobStatus(const DecodeJobStatus&) = delete;
     DecodeJobStatus& operator=(const DecodeJobStatus&) = delete;
 
+    // How long after the job's completion its query is read for a result.
+    static constexpr std::chrono::milliseconds kMaxStatusDelay{10};
+
     // The job's result and status. Call only once the job is complete: the first call reads the
-    // query, the later ones return what it read. It takes no lock across a wait: the read does not
-    // wait.
+    // query, the later ones, and those that come meanwhile, return what it read.
     VkResult Read(VkQueryResultStatusKHR* pStatus = nullptr) {
-        std::shared_ptr<DecodeJobStatus> earlierField;
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            if (!m_read) {
-                ReadQuery();
-            }
-            earlierField = std::move(m_earlierField);
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (!m_read) {
+            ReadQuery();
         }
-        // The first field was submitted before this job and is complete with it.
-        if (earlierField) {
+        // The first field was submitted before this job and is complete with it. Under the lock, so no caller
+        // returns before its status counts; a job locks an earlier one only, never a later one.
+        if (m_earlierField) {
             VkQueryResultStatusKHR earlierStatus = VK_QUERY_RESULT_STATUS_COMPLETE_KHR;
-            const VkResult earlierResult = earlierField->Read(&earlierStatus);
-            std::lock_guard<std::mutex> lock(m_mutex);
+            const VkResult earlierResult = m_earlierField->Read(&earlierStatus);
+            m_earlierField = nullptr;
             if ((m_result == VK_SUCCESS) && (earlierResult != VK_SUCCESS)) {
                 m_result = earlierResult;
                 m_status = earlierStatus;
             }
         }
-        std::lock_guard<std::mutex> lock(m_mutex);
         if (pStatus != nullptr) {
             *pStatus = m_status;
         }
@@ -105,11 +109,21 @@ class DecodeJobStatus {
             return;
         }
         VkQueryResultStatusKHR status = VK_QUERY_RESULT_STATUS_NOT_READY_KHR;
-        const VkResult result = m_reader(&status);
+        VkResult result = m_reader(&status);
+        const auto missing = [&result, &status] {
+            return (result == VK_NOT_READY) || ((result == VK_SUCCESS) && (status == VK_QUERY_RESULT_STATUS_NOT_READY_KHR));
+        };
+        // The last read follows the deadline, also when the system suspends the thread for longer than the whole delay.
+        const auto deadline = std::chrono::steady_clock::now() + kMaxStatusDelay;
+        for (bool last = false; missing() && !last;) {
+            last = (std::chrono::steady_clock::now() >= deadline);
+            std::this_thread::sleep_for(std::chrono::microseconds(10));
+            result = m_reader(&status);
+        }
         m_reader = nullptr;
         if ((result == VK_SUCCESS) || (result == VK_NOT_READY)) {
-            // A query with no result after its job completed reports VK_NOT_READY and leaves the
-            // status NOT_READY, which is not COMPLETE: a decode error.
+            // A query that still has no result reports VK_NOT_READY and leaves the status NOT_READY,
+            // which is not COMPLETE: a decode error.
             m_status = (result == VK_NOT_READY) ? VK_QUERY_RESULT_STATUS_NOT_READY_KHR : status;
             m_result = DecodeStatusResult(m_status);
         } else {

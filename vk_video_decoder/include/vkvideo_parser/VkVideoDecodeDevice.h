@@ -126,8 +126,8 @@ inline VkResult DecodeStatusResult(VkQueryResultStatusKHR status) {
 
 // The state of a surface's last decode. Each decode that writes a surface, as its target or as its
 // film-grain output, replaces the state of the one before; the second field of a frame keeps the
-// first field's error. The decode's result-status query is read once, after the decode is complete.
-// A device without result-status queries records none: its complete decodes report VK_SUCCESS and
+// first field's error. The status is taken from the decode's result-status query once the decode is complete,
+// and kept. A device without result-status queries records none: its complete decodes report VK_SUCCESS and
 // VK_QUERY_RESULT_STATUS_COMPLETE_KHR.
 struct SurfaceStatus {
     // A decode that writes the surface is still pending.
@@ -297,8 +297,8 @@ class IDecodeDevice : public VkVideoRefCountBase {
     // submit's or the read's error. VK_TIMEOUT when the accesses are not complete within timeoutNs, and
     // VK_ERROR_UNKNOWN for an id that names no surface.
     virtual VkResult WaitSurface(SurfaceId id, uint64_t timeoutNs) = 0;
-    // The state of the surface's last decode, without waiting; busy while any access of the surface
-    // runs. Returns VK_SUCCESS when pStatus is filled, whatever the decode's result, and
+    // The state of the surface's last decode, without waiting for the surface's accesses: busy while any
+    // of them runs. Returns VK_SUCCESS when pStatus is filled, whatever the decode's result, and
     // VK_ERROR_UNKNOWN for an id that names no surface.
     virtual VkResult QuerySurface(SurfaceId id, SurfaceStatus* pStatus) = 0;
 

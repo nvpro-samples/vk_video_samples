@@ -799,8 +799,9 @@ li > p { margin: 4px 0; }
 <ul>
 <li><code>WaitSurface</code> waits on the host for the last write and every read, with a timeout. It takes the waits under the surface's lock and waits without it, so a decode of the surface on another thread is not held up.</li>
 <li><code>QuerySurface</code> reports <code>busy</code> while any access runs.</li>
-<li>Each decode records a result-status query: inline with <code>VK_KHR_video_maintenance1</code> (<code>VK_VIDEO_SESSION_CREATE_INLINE_QUERIES_BIT_KHR</code>), or in a query pool otherwise. The status is read once, after the decode completes, and kept with the surfaces the decode wrote (<code>DecodeJobStatus</code> in <code>VkVideoDecodeStatus.h</code>). The context reads it before it reuses the query slot.</li>
-<li>Any status other than <code>VK_QUERY_RESULT_STATUS_COMPLETE_KHR</code> is a decode error: <code>DecodeStatusResult</code> maps it to <code>VK_ERROR_INVALID_VIDEO_STD_PARAMETERS_KHR</code>. This includes <code>VK_QUERY_RESULT_STATUS_NOT_READY_KHR</code> after the decode completed, and any positive status an implementation defines.</li>
+<li>Each decode records a result-status query: inline with <code>VK_KHR_video_maintenance1</code> (<code>VK_VIDEO_SESSION_CREATE_INLINE_QUERIES_BIT_KHR</code>), or in a query pool otherwise. The status is taken from the query once the decode is complete, and kept with the surfaces the decode wrote (<code>DecodeJobStatus</code> in <code>VkVideoDecodeStatus.h</code>). The context takes it before it reuses the query slot.</li>
+<li>The semaphore a decode signals covers all commands of its submission, because no pipeline stage stands for the end of a query. A query that still has no result after the signal is read again for up to 10 milliseconds (<code>kMaxStatusDelay</code>).</li>
+<li>Any status other than <code>VK_QUERY_RESULT_STATUS_COMPLETE_KHR</code> is a decode error: <code>DecodeStatusResult</code> maps it to <code>VK_ERROR_INVALID_VIDEO_STD_PARAMETERS_KHR</code>. This includes <code>VK_QUERY_RESULT_STATUS_NOT_READY_KHR</code> after that delay, and any positive status an implementation defines.</li>
 <li>The second field of a frame keeps the first field's error.</li>
 <li>A device without result-status queries records none; its complete decodes report success.</li>
 </ul>
@@ -841,7 +842,7 @@ li > p { margin: 4px 0; }
 <tr><td><code>PacketEquivalence</code></td><td>same</td><td><code>scripts/packet_equivalence.py</code>, which compares two producers' packet traces of one stream</td></tr>
 <tr><td><code>AdapterTracePictureHold</code></td><td>same</td><td>a picture held while 2000 others are reserved, decoded and freed</td></tr>
 <tr><td><code>VkVideoDpbMap</code></td><td><code>common/libs/VkVideoDpb/tests/vvs_dpb_map_test.c</code></td><td>the slot mapper's rules and errors</td></tr>
-<tr><td><code>DecodeSurfaceStatus</code></td><td><code>vk_video_decoder/test/decoder-interface/</code></td><td>the <code>VkResult</code> of each result status, and a job status read once</td></tr>
+<tr><td><code>DecodeSurfaceStatus</code></td><td><code>vk_video_decoder/test/decoder-interface/</code></td><td>the <code>VkResult</code> of each result status, and a job status that is kept, arrives late or never arrives</td></tr>
 <tr><td><code>DecodeSurfaceAccess</code></td><td>same</td><td>the access record: a read waits for the last write, a write for that and every read</td></tr>
 <tr><td><code>vk-video-dec-header-alone-*</code></td><td>same</td><td><code>VkVideoDecodePacket.h</code> and <code>VkVideoDecodeDevice.h</code> each compile alone</td></tr>
 <tr><td><code>DecoderLinearOutputPath</code></td><td><code>vk_video_decoder/test/linear-output-path/</code></td><td>the choice of the linear output path (<code>VkVideoDecoderLinearOutputPath.h</code>)</td></tr>
