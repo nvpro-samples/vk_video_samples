@@ -156,6 +156,12 @@ class VkVaDevice {
     VkResult RunCommands(const std::function<void(VkCommandBuffer)>& record, const vk::video::dec::SurfaceAccess& after,
                          uint64_t* pCopyValue);
 
+#if VKVA_EXPERIMENTAL_OPAQUE_FD
+    // Synchronous test path. The external timeline participates in the same queue submit as the ownership barrier.
+    VkResult RunOpaqueTransfer(const std::function<void(VkCommandBuffer)>& record, const vk::video::dec::SurfaceAccess& after,
+                               VkSemaphore timeline, bool release, uint64_t* copyValue);
+#endif
+
     // Publish one decode completion as a write fence on each shared output dma-buf. The decode
     // queue waits for after's entries, signals one binary semaphore and exports one sync file
     // for all DMA_BUF_IOCTL_IMPORT_SYNC_FILE calls. Serialized, with no host wait.
@@ -231,6 +237,11 @@ class VkVaDevice {
     // its completed has run. Locked.
     VkResult Retire(CopySlot& slot, bool wait);
 
+#if VKVA_EXPERIMENTAL_OPAQUE_FD
+    // Protected by m_commandMutex and set only during RunOpaqueTransfer.
+    VkSemaphore m_externalWait = VK_NULL_HANDLE;
+    VkSemaphore m_externalSignal = VK_NULL_HANDLE;
+#endif
     std::mutex m_commandMutex;
     uint32_t m_commandFamily = 0;
     VkCommandPool m_commandPool = VK_NULL_HANDLE;

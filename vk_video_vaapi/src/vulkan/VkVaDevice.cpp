@@ -864,6 +864,23 @@ VkResult VkVaDevice::SubmitLocked(const std::function<void(VkCommandBuffer)>& re
     submitInfo.pCommandBufferInfos = &commandBufferInfo;
     submitInfo.signalSemaphoreInfoCount = 1;
     submitInfo.pSignalSemaphoreInfos = &signal;
+#if VKVA_EXPERIMENTAL_OPAQUE_FD
+    VkSemaphoreSubmitInfoKHR signals[2] = {signal, signal};
+    if (m_externalSignal) {
+        signals[1].semaphore = m_externalSignal;
+        signals[1].value = 1;
+        submitInfo.signalSemaphoreInfoCount = 2;
+        submitInfo.pSignalSemaphoreInfos = signals;
+    }
+    if (m_externalWait) {
+        VkSemaphoreSubmitInfoKHR wait = signal;
+        wait.semaphore = m_externalWait;
+        wait.value = 2;
+        waits.push_back(wait);
+        submitInfo.waitSemaphoreInfoCount = static_cast<uint32_t>(waits.size());
+        submitInfo.pWaitSemaphoreInfos = waits.data();
+    }
+#endif
     if ((result = vkDevCtx.ResetFences(vkDevCtx, 1, &slot.fence)) != VK_SUCCESS) {
         return failed(result);
     }
@@ -909,6 +926,28 @@ VkResult VkVaDevice::RunCommands(const std::function<void(VkCommandBuffer)>& rec
     const VkResult result = SubmitLocked(record, after, nullptr, pCopyValue, &slot);
     return (result == VK_SUCCESS) ? Retire(*slot, true) : result;
 }
+
+#if VKVA_EXPERIMENTAL_OPAQUE_FD
+VkResult VkVaDevice::RunOpaqueTransfer(const std::function<void(VkCommandBuffer)>& record,
+                                       const vk::video::dec::SurfaceAccess& after, VkSemaphore timeline, bool release,
+                                       uint64_t* copyValue) {
+    std::lock_guard<std::mutex> lock(m_commandMutex);
+    CopySlot* slot = nullptr;
+    VkSemaphore& external = release ? m_externalSignal : m_externalWait;
+    external = timeline;
+    VkResult result = SubmitLocked(record, after, nullptr, copyValue, &slot);
+    external = VK_NULL_HANDLE;
+    if (result != VK_SUCCESS) {
+        return result;
+    }
+    // The reader's bounded wait precedes submission. Once submitted, the transfer owns
+    // the semaphore until the fence retires. Never retry the ownership barrier itself.
+    do {
+        result = Retire(*slot, true);
+    } while (result == VK_TIMEOUT);
+    return result;
+}
+#endif
 
 #if VKVA_SHARED_SURFACE_SYNC
 VkResult VkVaDevice::AddDmaBufFence(const vk::video::dec::SurfaceAccess& after, const int* dmabufFds, uint32_t count) {

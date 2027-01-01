@@ -1096,6 +1096,7 @@ for capture, replay and test commands.
 | `VAAPI_INCLUDE_DIR` | empty | The directory that holds `va/va.h`; auto-detection checks pkg-config and the system include path. |
 | `VKVA_SHARED_SURFACE_SYNC` | `ON` | The shared-surface completion attribute. |
 | `VKVA_ENCODE_SYNC` | `ON` | The encode-sync attribute. |
+| `VKVA_EXPERIMENTAL_OPAQUE_FD` | `OFF` | An experiment: `vaExportSurfaceHandle` can hand a surface’s image to a Vulkan client on the same device and driver (`include/va_vulkan_opaque_fd.h`). |
 | `VKVA_TEST_RENDER_NODE` | `auto` | The render node of the rolling intra refresh test. `auto` takes the first one that encodes with it. |
 | `VKVA_DRIVER_ONLY` | `OFF` | Builds the driver, its tools and its tests only. Distribution packages use it. |
 | `VKVA_DRIVER_INSTALL_DIR`, `VKVA_TOOLS_INSTALL_DIR` | libva’s `driverdir`, `<bindir>` | Where `cmake --install` puts the drivers and the tools. |

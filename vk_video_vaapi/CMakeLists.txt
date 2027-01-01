@@ -218,6 +218,12 @@ if(TARGET ${VULKAN_VIDEO_DECODER_STATIC_LIB})
         ${VULKAN_VIDEO_PARSER_INCLUDE}
     )
     target_compile_definitions(vkvideo-vaapi-vulkan PUBLIC VK_NO_PROTOTYPES)
+    option(VKVA_EXPERIMENTAL_OPAQUE_FD "Build the opt-in Linux Vulkan image handoff experiment" OFF)
+    target_compile_definitions(vkvideo-vaapi-vulkan PUBLIC
+        VKVA_EXPERIMENTAL_OPAQUE_FD=$<BOOL:${VKVA_EXPERIMENTAL_OPAQUE_FD}>)
+    if(VKVA_EXPERIMENTAL_OPAQUE_FD)
+        target_sources(vkvideo-vaapi-vulkan PRIVATE src/vulkan/VkVaOpaqueFd.cpp)
+    endif()
     target_link_libraries(vkvideo-vaapi-vulkan PUBLIC
         vkvideo-vaapi-core vkvideo-vaapi-decode vkvideo-vaapi-caps ${VULKAN_VIDEO_DECODER_STATIC_LIB})
     set_target_properties(vkvideo-vaapi-vulkan PROPERTIES
@@ -362,6 +368,18 @@ if(TARGET ${VULKAN_VIDEO_DECODER_STATIC_LIB})
             add_test(NAME VaapiLinearImport COMMAND vkva-linear-import auto)
             set_tests_properties(VaapiLinearImport PROPERTIES LABELS "gpu" SKIP_RETURN_CODE 77
                                  ENVIRONMENT "LIBVA_DRIVER_NAME=vulkan;LIBVA_DRIVERS_PATH=${CMAKE_BINARY_DIR}/vk_video_vaapi/drivers")
+        endif()
+
+        if(VKVA_EXPERIMENTAL_OPAQUE_FD AND VKVA_VA_LIBRARY AND VKVA_VA_DRM_LIBRARY)
+            # Separate test consumer, also loadable by Chromium's optional decode_test patch.
+            add_library(vkva-opaque-reader SHARED tests/opaque/vkva_opaque_reader.cpp)
+            target_include_directories(vkva-opaque-reader PUBLIC include tests/opaque ${VULKAN_HEADERS_INCLUDE_DIR})
+            target_link_libraries(vkva-opaque-reader PRIVATE vulkan)
+            target_compile_options(vkva-opaque-reader PRIVATE ${VKVA_WARNINGS})
+            add_executable(vkva-opaque-roundtrip tests/opaque/vkva_opaque_roundtrip.cpp)
+            target_include_directories(vkva-opaque-roundtrip PRIVATE ${VKVA_VA_INCLUDE_DIR})
+            target_link_libraries(vkva-opaque-roundtrip PRIVATE vkva-opaque-reader ${VKVA_VA_DRM_LIBRARY} ${VKVA_VA_LIBRARY})
+            target_compile_options(vkva-opaque-roundtrip PRIVATE ${VKVA_WARNINGS})
         endif()
 
         # VA-owned surfaces on a device without dma-buf sharing. No GBM or display server is needed.

@@ -94,6 +94,9 @@
 #include "VkVaLruCache.h"
 #include "VkVaPixelLayout.h"
 #include "VkVaVideoProc.h"
+#if VKVA_EXPERIMENTAL_OPAQUE_FD
+#include "VkVaOpaqueFd.h"
+#endif
 #include "VkVaVulkanBackend.h"
 #include "VkVideoDecoder/VkVideoDecoder.h"
 
@@ -292,6 +295,9 @@ struct VulkanSurface final : VkVaBackendState {
     // The driver's own descriptor of a shared surface's dma-buf, for its write fences
     // (VKVA_SHARED_SURFACE_SYNC_DMABUF_FENCE); -1 when the surface is not shared.
     int dmabufFd = -1;
+#if VKVA_EXPERIMENTAL_OPAQUE_FD
+    std::unique_ptr<VkVaOpaqueLease> opaque;
+#endif
     std::mutex mutex;
     // vaQuerySurfaceError's answer: the picture's error entry and the end entry.
     VASurfaceDecodeMBErrors errors[2] = {};
@@ -911,6 +917,12 @@ VAStatus VkVaVulkanBackend::CreateSurface(VkVaSurface& surface, const VkVaSurfac
     state->extent = SurfaceExtent(*format, request.width, request.height);
     // Native and shared images can have different encode support at each bit depth.
     state->encodeInput = storage.encodeInput;
+#if VKVA_EXPERIMENTAL_OPAQUE_FD
+    if (!storage.modifier && request.memoryType == VA_SURFACE_ATTRIB_MEM_TYPE_VA &&
+        (format->fourcc == VA_FOURCC_NV12 || format->fourcc == VA_FOURCC_P010)) {
+        state->opaque = VkVaOpaqueLease::TryCreate(*m_device, format->format, state->extent, state->encodeInput);
+    }
+#endif
     if (source.memoryType == VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2) {
         VkVaDmaBufImage image;
         if (!VkVaDescribeImport(request, format->drm, exported ? &exported->image : nullptr, &image)) {
@@ -1284,6 +1296,11 @@ VAStatus VkVaVulkanBackend::AcquireSurface(VkVaSurface& surface, SurfaceId* id) 
         return VA_STATUS_ERROR_INVALID_SURFACE;
     }
     std::lock_guard<std::mutex> lock(state->mutex);
+#if VKVA_EXPERIMENTAL_OPAQUE_FD
+    if (state->opaque && state->opaque->Busy()) {
+        return VA_STATUS_ERROR_SURFACE_BUSY;
+    }
+#endif
     if (state->id == NoSurface) {
         if (m_device->lost) {
             return VA_STATUS_ERROR_OPERATION_FAILED;
@@ -1319,6 +1336,11 @@ vk::video::dec::SurfaceCreateInfo VkVaVulkanBackend::OwnImageInfo(const VulkanSu
         info.drmFormatModifier = *modifier;
         info.exportHandleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
     }
+#if VKVA_EXPERIMENTAL_OPAQUE_FD
+    if (state.opaque) {
+        info.exportHandleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+    }
+#endif
     return info;
 }
 
@@ -1602,6 +1624,11 @@ VAStatus VkVaVulkanBackend::EndPicture(VkVaContext& context, const VkVaPicture& 
             continue;
         }
         const std::shared_ptr<VkVaSurface> reference = driver->surfaces.Find(entry.surface);
+#if VKVA_EXPERIMENTAL_OPAQUE_FD
+        if (reference && StateOf(*reference)->opaque && StateOf(*reference)->opaque->Busy()) {
+            return VA_STATUS_ERROR_SURFACE_BUSY;
+        }
+#endif
         if (reference && ((status = usable(*reference, entry.surface, false)) != VA_STATUS_SUCCESS)) {
             return status;
         }
@@ -1729,6 +1756,13 @@ VAStatus VkVaVulkanBackend::SyncSurface(VASurfaceID, VkVaSurface& surface, uint6
     if (id == NoSurface) {
         return VA_STATUS_SUCCESS;
     }
+#if VKVA_EXPERIMENTAL_OPAQUE_FD
+    VulkanSurface* state = StateOf(surface);
+    if (state->opaque && state->opaque->Busy()) {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        return state->opaque->Reclaim(id, timeoutNs);
+    }
+#endif
     const VkResult result = m_device->decodeDevice->WaitSurface(id, timeoutNs);
     if (result == VK_TIMEOUT) {
         return VA_STATUS_ERROR_TIMEDOUT;
@@ -1740,6 +1774,12 @@ VAStatus VkVaVulkanBackend::SyncSurface(VASurfaceID, VkVaSurface& surface, uint6
 }
 
 VAStatus VkVaVulkanBackend::QuerySurfaceStatus(VASurfaceID, VkVaSurface& surface, VASurfaceStatus* status) {
+#if VKVA_EXPERIMENTAL_OPAQUE_FD
+    if (StateOf(surface)->opaque && StateOf(surface)->opaque->Busy()) {
+        *status = VASurfaceRendering;
+        return VA_STATUS_SUCCESS;
+    }
+#endif
     *status = VASurfaceReady;
     const SurfaceId id = StateOf(surface)->id;
     if (id == NoSurface) {
@@ -1783,6 +1823,19 @@ VAStatus VkVaVulkanBackend::QuerySurfaceError(VASurfaceID, VkVaSurface& surface,
 
 VAStatus VkVaVulkanBackend::ExportSurface(VASurfaceID, VkVaSurface& surface, uint32_t memoryType, uint32_t flags,
                                           void* descriptor) {
+#if VKVA_EXPERIMENTAL_OPAQUE_FD
+    if (memoryType == VKVA_MEM_TYPE_OPAQUE_FD_V1) {
+        VulkanSurface* state = StateOf(surface);
+        if (!state->opaque) {
+            return VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE;
+        }
+        if (flags != VA_EXPORT_SURFACE_READ_ONLY) {
+            return VA_STATUS_ERROR_INVALID_PARAMETER;
+        }
+        std::lock_guard<std::mutex> lock(state->mutex);
+        return state->opaque->Export(state->id, surface.width, surface.height, *static_cast<VkvaOpaqueFrame*>(descriptor));
+    }
+#endif
     if (memoryType != VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2) {
         return VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE;
     }
@@ -2677,6 +2730,11 @@ VAStatus VkVaVulkanBackend::DeriveImage(VASurfaceID, VkVaSurface& surface, VAIma
 }
 
 VAStatus VkVaVulkanBackend::MapDerived(VASurfaceID, VkVaSurface& surface) {
+#if VKVA_EXPERIMENTAL_OPAQUE_FD
+    if (StateOf(surface)->opaque && StateOf(surface)->opaque->Busy()) {
+        return VA_STATUS_ERROR_SURFACE_BUSY;
+    }
+#endif
     VulkanSurface* state = StateOf(surface);
     const std::shared_ptr<DerivedCopy> copy = DerivedOf(*state);
     if (!copy || (state->id == NoSurface)) {
@@ -2712,6 +2770,11 @@ VAStatus VkVaVulkanBackend::MapDerived(VASurfaceID, VkVaSurface& surface) {
 }
 
 VAStatus VkVaVulkanBackend::UnmapDerived(VASurfaceID, VkVaSurface& surface) {
+#if VKVA_EXPERIMENTAL_OPAQUE_FD
+    if (StateOf(surface)->opaque && StateOf(surface)->opaque->Busy()) {
+        return VA_STATUS_ERROR_SURFACE_BUSY;
+    }
+#endif
     VulkanSurface* state = StateOf(surface);
     const std::shared_ptr<DerivedCopy> copy = DerivedOf(*state);
     if (!copy || (state->id == NoSurface)) {

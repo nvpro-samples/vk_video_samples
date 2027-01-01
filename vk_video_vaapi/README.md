@@ -113,6 +113,7 @@ ninja -C build
 | `VAAPI_INCLUDE_DIR` | empty | Directory containing `va/va.h`. Leave it empty to use pkg-config or the compiler’s default include path. |
 | `VKVA_SHARED_SURFACE_SYNC` | `ON` | Builds in `VKVA_CONFIG_ATTRIB_SHARED_SURFACE_SYNC` (below). Disabling it preserves the default shared-target wait unless `VULKAN_VA_ASYNC` overrides it. |
 | `VKVA_ENCODE_SYNC` | `ON` | Builds in `VKVA_CONFIG_ATTRIB_ENCODE_SYNC` (below). |
+| `VKVA_EXPERIMENTAL_OPAQUE_FD` | `OFF` | An experiment: `vaExportSurfaceHandle` can hand a surface’s image to a Vulkan client on the same device and driver (`include/va_vulkan_opaque_fd.h`). |
 | `VKVA_TEST_RENDER_NODE` | `auto` | Render node for the rolling intra refresh test. `auto` takes the first one that encodes with it. |
 | `VKVA_DRIVER_ONLY` | `OFF` | Builds the driver, the libraries it links, the capture driver, the tools and the tests here, and nothing else: no demos, no sample tests, no encoder library, no FFmpeg, no GLFW. Installs into the prefix it is given, and stops at configure when the libva headers are missing or older than 2.17. Distribution packages use it. |
 | `VKVA_DRIVER_INSTALL_DIR` | libva's `driverdir` under the prefix, else `<libdir>/dri` | Where `cmake --install` puts the drivers. |

@@ -1335,6 +1335,7 @@ a.term:hover, a.term:focus { background: #def6f5; color: #104f62; }
 <tr><td><code>VAAPI_INCLUDE_DIR</code></td><td>empty</td><td>The directory that holds <code>va/va.h</code>; auto-detection checks pkg-config and the system include path.</td></tr>
 <tr><td><code>VKVA_SHARED_SURFACE_SYNC</code></td><td><code>ON</code></td><td>The shared-surface completion attribute.</td></tr>
 <tr><td><code>VKVA_ENCODE_SYNC</code></td><td><code>ON</code></td><td>The encode-sync attribute.</td></tr>
+<tr><td><code>VKVA_EXPERIMENTAL_OPAQUE_FD</code></td><td><code>OFF</code></td><td>An experiment: <code>vaExportSurfaceHandle</code> can hand a surface’s image to a Vulkan client on the same device and driver (<code>include/va_vulkan_opaque_fd.h</code>).</td></tr>
 <tr><td><code>VKVA_TEST_RENDER_NODE</code></td><td><code>auto</code></td><td>The render node of the rolling intra refresh test. <code>auto</code> takes the first one that encodes with it.</td></tr>
 <tr><td><code>VKVA_DRIVER_ONLY</code></td><td><code>OFF</code></td><td>Builds the driver, its tools and its tests only. Distribution packages use it.</td></tr>
 <tr><td><code>VKVA_DRIVER_INSTALL_DIR</code>, <code>VKVA_TOOLS_INSTALL_DIR</code></td><td>libva’s <code>driverdir</code>, <code>&lt;bindir&gt;</code></td><td>Where <code>cmake --install</code> puts the drivers and the tools.</td></tr>
