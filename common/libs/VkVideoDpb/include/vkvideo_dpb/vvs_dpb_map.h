@@ -169,6 +169,8 @@ typedef struct VvsDpbMapDecodeResult {
      * keeps a surface's picture while a slot holds it can let it go. */
     uint32_t releasedSurfaceCount;
     uint32_t releasedSurfaces[VVS_DPB_MAX_SLOTS];
+    /* The slots those surfaces held before the setup picture took its slot. */
+    uint32_t releasedSlotMask;
 } VvsDpbMapDecodeResult;
 
 typedef struct VvsDpbMapCreateInfo {

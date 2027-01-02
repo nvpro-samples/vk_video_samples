@@ -2029,6 +2029,29 @@ VkResult VkVideoDecoder::SubmitPicture(const vk::video::dec::DecodePacket& packe
     decodeBeginInfo.referenceSlotCount = boundSlots.beginCodingSlotCount;
     decodeBeginInfo.pReferenceSlots = boundSlots.BeginCodingSlots();
 
+    const bool h264 = (m_videoFormat.codec == VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR);
+    constexpr uint32_t maxSlots = vk::video::dec::MaxBoundSlots;
+    VkVideoReferenceSlotInfoKHR beginSlots[2 * maxSlots];
+    uint32_t retiredSlots = h264 ? boundSlots.ReleasedSlotMask() : 0;
+    if (m_resetDecoder) {
+        memset(m_h264DpbPictures, 0, sizeof(m_h264DpbPictures));
+    } else if (retiredSlots) {
+        for (uint32_t i = 0; i < decodeBeginInfo.referenceSlotCount; i++) {
+            beginSlots[i] = decodeBeginInfo.pReferenceSlots[i];
+            if (beginSlots[i].slotIndex >= 0) {
+                retiredSlots &= ~(1u << beginSlots[i].slotIndex);
+            }
+        }
+        for (uint32_t slot = 0; slot < maxSlots; slot++) {
+            if ((retiredSlots & (1u << slot)) && m_h264DpbPictures[slot]) {
+                beginSlots[decodeBeginInfo.referenceSlotCount++] = {
+                    VK_STRUCTURE_TYPE_VIDEO_REFERENCE_SLOT_INFO_KHR, nullptr, (int32_t)slot, nullptr
+                };
+            }
+        }
+        decodeBeginInfo.pReferenceSlots = beginSlots;
+    }
+
     m_imageSpecsIndex.displayOut = ((m_dpbAndOutputCoincide == VK_TRUE) &&
                                     !(decodePictureInfo.flags.applyFilmGrain == VK_TRUE)) ?
                                        m_imageSpecsIndex.decodeDpb :
@@ -2573,6 +2596,20 @@ VkResult VkVideoDecoder::SubmitPicture(const vk::video::dec::DecodePacket& packe
             }
         }
         return result;
+    }
+
+    if (h264) {
+        for (uint32_t i = boundSlots.beginCodingSlotCount;
+             i < decodeBeginInfo.referenceSlotCount; i++) {
+            m_h264DpbPictures[beginSlots[i].slotIndex] = 0;
+        }
+        if (const auto* setup = decodeFrameInfo.pSetupReferenceSlot) {
+            uint8_t& pictures = m_h264DpbPictures[setup->slotIndex];
+            const VkParserFieldFlags& flags = decodePictureInfo.flags;
+            const uint8_t picture = flags.fieldPic ? (flags.bottomField ? 2 : 1) : 4;
+            const uint8_t otherField = flags.fieldPic ? (flags.bottomField ? 1 : 2) : 0;
+            pictures = (pictures & otherField) | (flags.refPic ? picture : 0);
+        }
     }
 
     if (m_copyOnSeparateQueue) {

@@ -261,6 +261,7 @@ class BoundSlots {
     BoundSlots& operator=(const BoundSlots&) = delete;
 
     VkResult Result() const { return m_result; }
+    uint32_t ReleasedSlotMask() const { return m_mapped.releasedSlotMask; }
     // Writes the slot changes of a picture the mapper took into pResult.
     void ReportSlotChanges(SubmitResult* pResult) const {
         if ((pResult == nullptr) || (m_result != VK_SUCCESS)) {
