@@ -456,6 +456,10 @@ public:
                     case STD_VIDEO_H265_PROFILE_IDC_FORMAT_RANGE_EXTENSIONS:
                     case STD_VIDEO_H265_PROFILE_IDC_SCC_EXTENSIONS:
                         break;
+                    // High Throughput (5) and High Throughput SCC (11) have no StdVideo profile.
+                    case 5:
+                    case 11:
+                        return STD_VIDEO_H265_PROFILE_IDC_INVALID;
                     default:
                         // Unknown/invalid H.265 profile from FFmpeg (e.g., profile=0 for
                         // raw .265 files without container metadata). Default to Main.

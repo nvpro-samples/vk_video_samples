@@ -222,13 +222,26 @@ VkResult VulkanVideoProcessor::Initialize(const VulkanDeviceContext* vkDevCtx,
         SurfaceMemoryReport();
     }
 
-    VkVideoCoreProfile videoProfile ({
-        m_videoStreamDemuxer->GetVideoCodec(),
-        m_videoStreamDemuxer->GetChromaSubsampling(),
-        m_videoStreamDemuxer->GetLumaBitDepth(),
-        m_videoStreamDemuxer->GetChromaBitDepth(),
-        m_videoStreamDemuxer->GetProfileIdc()
-    });
+    const VkVideoCodecOperationFlagBitsKHR codec = m_videoStreamDemuxer->GetVideoCodec();
+    const uint32_t profileIdc = m_videoStreamDemuxer->GetProfileIdc();
+    if (codec == VK_VIDEO_CODEC_OPERATION_DECODE_H265_BIT_KHR &&
+        profileIdc == STD_VIDEO_H265_PROFILE_IDC_INVALID) {
+        LOG_S_INFO << "The HEVC stream profile has no Vulkan StdVideo profile." << std::endl;
+        return VK_ERROR_VIDEO_PROFILE_CODEC_NOT_SUPPORTED_KHR;
+    }
+
+    const VkVideoChromaSubsamplingFlagsKHR chromaSubsampling = m_videoStreamDemuxer->GetChromaSubsampling();
+    // Use Main for parser alignment when the demuxer cannot describe SCC chroma.
+    // StartVideoSequence queries the actual profile and format from the SPS.
+    const bool useMainForAlignment = codec == VK_VIDEO_CODEC_OPERATION_DECODE_H265_BIT_KHR &&
+                                     profileIdc == STD_VIDEO_H265_PROFILE_IDC_SCC_EXTENSIONS &&
+                                     chromaSubsampling == VK_VIDEO_CHROMA_SUBSAMPLING_INVALID_KHR;
+    VkVideoCoreProfile videoProfile = useMainForAlignment
+        ? VkVideoCoreProfile(codec, VK_VIDEO_CHROMA_SUBSAMPLING_420_BIT_KHR,
+                             VK_VIDEO_COMPONENT_BIT_DEPTH_8_BIT_KHR, VK_VIDEO_COMPONENT_BIT_DEPTH_8_BIT_KHR,
+                             STD_VIDEO_H265_PROFILE_IDC_MAIN)
+        : VkVideoCoreProfile(codec, chromaSubsampling, m_videoStreamDemuxer->GetLumaBitDepth(),
+                             m_videoStreamDemuxer->GetChromaBitDepth(), profileIdc);
 
     if (!VulkanVideoCapabilities::IsCodecTypeSupported(vkDevCtx,
                                                        vkDevCtx->GetVideoDecodeQueueFamilyIdx(),
@@ -246,6 +259,11 @@ VkResult VulkanVideoProcessor::Initialize(const VulkanDeviceContext* vkDevCtx,
                                                                  videoDecodeCapabilities);
 
     if (result != VK_SUCCESS) {
+        if (codec == VK_VIDEO_CODEC_OPERATION_DECODE_H265_BIT_KHR &&
+            profileIdc == STD_VIDEO_H265_PROFILE_IDC_SCC_EXTENSIONS) {
+            return result;
+        }
+
         // The demuxer's profile is a guess made before the parser reads the stream's sequence,
         // and the demuxer can guess wrong: an unknown profile, or a pixel format the stream does
         // not have. These capabilities only give the parser its bitstream buffer alignments,
@@ -253,7 +271,6 @@ VkResult VulkanVideoProcessor::Initialize(const VulkanDeviceContext* vkDevCtx,
         // the codec's base profile (8-bit 4:2:0) gives the alignments instead, and the stream's
         // own sequence decides whether it decodes. A sequence the device does not decode (VP9
         // Profile 3, H.264 4:4:4, ...) is refused there, with the driver's result.
-        const VkVideoCodecOperationFlagBitsKHR codec = m_videoStreamDemuxer->GetVideoCodec();
         VkVideoCoreProfile baseProfile ({
             codec,
             VK_VIDEO_CHROMA_SUBSAMPLING_420_BIT_KHR,
