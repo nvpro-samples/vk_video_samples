@@ -173,7 +173,7 @@ struct seq_parameter_set_s : public StdVideoPictureParametersSet, public StdVide
 
             for (uint32_t i = 0; i < 8; i++) {
 
-                if (pSps->seqScalingList.scaling_list_type[i] == SCALING_LIST_PRESENT) {
+                if (pSps->seqScalingList.scaling_list_type[i] != SCALING_LIST_NOT_PRESENT) {
                     pStdScalingLists->scaling_list_present_mask |= (1 << i);
                 }
 
@@ -444,7 +444,7 @@ struct pic_parameter_set_s : public StdVideoPictureParametersSet, public StdVide
 
             for (uint32_t i = 0; i < 8; i++) {
 
-                if (pPps->picScalinList.scaling_list_type[i] == SCALING_LIST_PRESENT) {
+                if (pPps->picScalinList.scaling_list_type[i] != SCALING_LIST_NOT_PRESENT) {
                     pStdScalingLists->scaling_list_present_mask |= (1 << i);
                 }
 
