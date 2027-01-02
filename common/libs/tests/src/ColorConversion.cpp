@@ -518,6 +518,31 @@ void convertRGBAtoP212(const uint8_t* rgba,
     convertRGBAtoSemiPlanar16(rgba, width, height, 12, 2, 1, primaries, range, yPlane, uvPlane);
 }
 
+void convertRGBAtoP410(const uint8_t* rgba,
+                       uint32_t width, uint32_t height,
+                       ColorPrimaries primaries, ColorRange range,
+                       std::vector<uint16_t>& yPlane,
+                       std::vector<uint16_t>& uvPlane)
+{
+    convertRGBAtoSemiPlanar16(rgba, width, height, 10, 1, 1, primaries, range, yPlane, uvPlane);
+}
+
+void convertRGBAtoNV24(const uint8_t* rgba,
+                       uint32_t width, uint32_t height,
+                       ColorPrimaries primaries, ColorRange range,
+                       std::vector<uint8_t>& yPlane,
+                       std::vector<uint8_t>& uvPlane)
+{
+    std::vector<uint8_t> uPlane;
+    std::vector<uint8_t> vPlane;
+    convertRGBAtoYUV444(rgba, width, height, primaries, range, yPlane, uPlane, vPlane);
+    uvPlane.resize(uPlane.size() * 2);
+    for (size_t i = 0; i < uPlane.size(); i++) {
+        uvPlane[2 * i + 0] = uPlane[i];
+        uvPlane[2 * i + 1] = vPlane[i];
+    }
+}
+
 void convertRGBAtoI420(const uint8_t* rgba,
                        uint32_t width, uint32_t height,
                        ColorPrimaries primaries, ColorRange range,

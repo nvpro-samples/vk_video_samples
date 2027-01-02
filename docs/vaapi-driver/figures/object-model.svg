@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 610" width="960" height="610" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1f2328" role="img" aria-label="The VA objects of a display, the backend state of each, the libraries behind them, and the format of an object id.">
+  <defs>
+    <marker id="obj-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect width="960" height="610" fill="#ffffff"/>
+
+  <!-- top row -->
+  <rect x="20" y="16" width="520" height="58" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+  <text x="280" y="38" text-anchor="middle" font-weight="700" font-size="13">VkVaDriver   (one per VADisplay)</text>
+  <text x="280" y="58" text-anchor="middle">ctx-&gt;pDriverData · one table per kind of object · capture writer</text>
+
+  <rect x="620" y="16" width="320" height="58" rx="6" fill="#fef3c7" stroke="#b45309"/>
+  <text x="780" y="38" text-anchor="middle" font-weight="700" font-size="13">VkVaDevice   (one per DRM node)</text>
+  <text x="780" y="58" text-anchor="middle">kept for the process · probes · capabilities</text>
+  <line x1="540" y1="45" x2="618" y2="45" stroke="#57606a" stroke-width="1.5" marker-end="url(#obj-arrow)"/>
+  <text x="579" y="38" text-anchor="middle" fill="#57606a" font-size="11">backend</text>
+
+  <!-- object tables -->
+  <text x="20" y="104" font-weight="700" font-size="13">Object tables (vk_video_vaapi/src/core/VkVaObjects.h)</text>
+  <g>
+    <rect x="20" y="114" width="164" height="128" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+    <text x="102" y="134" text-anchor="middle" font-weight="700" font-size="12.5">VkVaConfig</text>
+    <line x1="30" y1="142" x2="174" y2="142" stroke="#1a56c4" stroke-opacity="0.4"/>
+    <text x="30" y="160">vaCreateConfig</text>
+    <text x="30" y="177">profile, entry point</text>
+    <text x="30" y="194">RT format</text>
+    <text x="30" y="211">attribute values</text>
+    <text x="30" y="228">completion mode</text>
+
+    <rect x="209" y="114" width="164" height="128" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+    <text x="291" y="134" text-anchor="middle" font-weight="700" font-size="12.5">VkVaContext</text>
+    <line x1="219" y1="142" x2="363" y2="142" stroke="#1a56c4" stroke-opacity="0.4"/>
+    <text x="219" y="160">vaCreateContext</text>
+    <text x="219" y="177">config, size, flags</text>
+    <text x="219" y="194">picture record:</text>
+    <text x="219" y="211">target and buffers</text>
+    <text x="219" y="228">mutex: one picture</text>
+
+    <rect x="398" y="114" width="164" height="128" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+    <text x="480" y="134" text-anchor="middle" font-weight="700" font-size="12.5">VkVaSurface</text>
+    <line x1="408" y1="142" x2="552" y2="142" stroke="#1a56c4" stroke-opacity="0.4"/>
+    <text x="408" y="160">vaCreateSurfaces</text>
+    <text x="408" y="177">RT format, fourcc</text>
+    <text x="408" y="194">width, height</text>
+    <text x="408" y="211">usage hint</text>
+
+    <rect x="587" y="114" width="164" height="128" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+    <text x="669" y="134" text-anchor="middle" font-weight="700" font-size="12.5">VkVaBuffer</text>
+    <line x1="597" y1="142" x2="741" y2="142" stroke="#1a56c4" stroke-opacity="0.4"/>
+    <text x="597" y="160">vaCreateBuffer</text>
+    <text x="597" y="177">type, element size</text>
+    <text x="597" y="194">element count</text>
+    <text x="597" y="211">bytes (driver's copy)</text>
+    <text x="597" y="228">or a derived host copy</text>
+
+    <rect x="776" y="114" width="164" height="128" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+    <text x="858" y="134" text-anchor="middle" font-weight="700" font-size="12.5">VkVaImage</text>
+    <line x1="786" y1="142" x2="930" y2="142" stroke="#1a56c4" stroke-opacity="0.4"/>
+    <text x="786" y="160">vaCreateImage</text>
+    <text x="786" y="177">vaDeriveImage</text>
+    <text x="786" y="194">VAImage</text>
+    <text x="786" y="211">its buffer</text>
+  </g>
+  <line x1="209" y1="170" x2="186" y2="170" stroke="#57606a" stroke-width="1.5" marker-end="url(#obj-arrow)"/>
+  <line x1="776" y1="170" x2="753" y2="170" stroke="#57606a" stroke-width="1.5" marker-end="url(#obj-arrow)"/>
+  <line x1="587" y1="222" x2="564" y2="222" stroke="#57606a" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#obj-arrow)"/>
+
+  <!-- backend state -->
+  <text x="776" y="302" font-weight="700" font-size="13">Backend state</text>
+  <text x="776" y="324" fill="#57606a">src/vulkan/</text>
+  <text x="776" y="341" fill="#57606a">  VkVaVulkanBackend.cpp</text>
+  <text x="776" y="358" fill="#57606a">src/encode/</text>
+  <text x="776" y="375" fill="#57606a">  VkVaEncodeSession.cpp</text>
+  <line x1="102" y1="242" x2="102" y2="280" stroke="#57606a" stroke-width="1.5" marker-end="url(#obj-arrow)"/>
+  <line x1="291" y1="242" x2="291" y2="280" stroke="#57606a" stroke-width="1.5" marker-end="url(#obj-arrow)"/>
+  <line x1="480" y1="242" x2="480" y2="280" stroke="#57606a" stroke-width="1.5" marker-end="url(#obj-arrow)"/>
+  <line x1="669" y1="242" x2="669" y2="280" stroke="#57606a" stroke-width="1.5" marker-end="url(#obj-arrow)"/>
+  <g>
+    <rect x="20" y="282" width="164" height="110" rx="6" fill="#fef3c7" stroke="#b45309"/>
+    <text x="102" y="302" text-anchor="middle" font-weight="700" font-size="12.5">VkVaProfileCaps</text>
+    <text x="30" y="324">from the device probe:</text>
+    <text x="30" y="341">RT formats, layouts,</text>
+    <text x="30" y="358">sizes, attributes</text>
+
+    <rect x="209" y="282" width="164" height="110" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+    <text x="291" y="302" text-anchor="middle" font-weight="700" font-size="12.5">VulkanContext</text>
+    <text x="219" y="324">decode: decode context</text>
+    <text x="219" y="341">  and translator</text>
+    <text x="219" y="358">encode: session, timeline</text>
+    <text x="219" y="375">VPP: filters, images</text>
+
+    <rect x="398" y="282" width="164" height="110" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+    <text x="480" y="302" text-anchor="middle" font-weight="700" font-size="12.5">VulkanSurface</text>
+    <text x="408" y="324">decode device surface id</text>
+    <text x="408" y="341">shared flag, dma-buf fd</text>
+    <text x="408" y="358">linear import, derived</text>
+    <text x="408" y="375">copy, or an RGB image</text>
+
+    <rect x="587" y="282" width="164" height="110" rx="6" fill="#ddeafe" stroke="#1a56c4"/>
+    <text x="669" y="302" text-anchor="middle" font-weight="700" font-size="12.5">CodedBuffer</text>
+    <text x="597" y="324">the encode that writes it</text>
+    <text x="597" y="341">its feedback bytes</text>
+    <text x="597" y="358">the segment of</text>
+    <text x="597" y="375">vaMapBuffer</text>
+  </g>
+
+  <!-- libraries -->
+  <line x1="291" y1="392" x2="291" y2="420" stroke="#57606a" stroke-width="1.5" marker-end="url(#obj-arrow)"/>
+  <line x1="480" y1="392" x2="480" y2="420" stroke="#57606a" stroke-width="1.5" marker-end="url(#obj-arrow)"/>
+  <line x1="669" y1="392" x2="669" y2="420" stroke="#57606a" stroke-width="1.5" marker-end="url(#obj-arrow)"/>
+  <rect x="209" y="422" width="353" height="62" rx="6" fill="#dcf3e3" stroke="#2b7a3d"/>
+  <text x="385" y="444" text-anchor="middle" font-weight="700" font-size="12.5">VkVideoDecodeDevice   (vk_video_decoder)</text>
+  <text x="385" y="464" text-anchor="middle">surfaces by 32-bit id: image, layout, last write, reads</text>
+  <rect x="587" y="422" width="353" height="62" rx="6" fill="#dcf3e3" stroke="#2b7a3d"/>
+  <text x="763" y="444" text-anchor="middle" font-weight="700" font-size="12.5">VkVideoEncodeContext   (vk_video_encoder)</text>
+  <text x="763" y="464" text-anchor="middle">session, DPB slots, rate control, feedback</text>
+
+  <!-- id format -->
+  <text x="20" y="516" font-weight="700" font-size="13">Object id (32 bits)</text>
+  <rect x="20" y="526" width="115" height="34" fill="#f3f4f6" stroke="#6b7280"/>
+  <text x="77" y="548" text-anchor="middle">kind (4 bits)</text>
+  <rect x="135" y="526" width="230" height="34" fill="#f3f4f6" stroke="#6b7280"/>
+  <text x="250" y="548" text-anchor="middle">generation (8 bits)</text>
+  <rect x="365" y="526" width="575" height="34" fill="#f3f4f6" stroke="#6b7280"/>
+  <text x="652" y="548" text-anchor="middle">slot + 1 (20 bits)</text>
+  <text x="20" y="584" fill="#57606a">Kinds: 1 config, 2 context, 3 surface, 4 buffer, 5 image. Lookup checks kind and generation. Discard destroyed IDs because the generation wraps.</text>
+</svg>

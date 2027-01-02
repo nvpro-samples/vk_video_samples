@@ -1,0 +1,52 @@
+device 0x10de 0x2208 NVIDIA GeForce RTX 3080 Ti
+driver-name NVIDIA
+surface-modifier 0x0300000000606011
+surfaces-encode-input 1
+decode H264ConstrainedBaseline 8 result=0 min=48x16 max=4096x4096 granularity=16x16 offset-align=256 size-align=256 dpb-slots=17 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode H264Main 8 result=0 min=48x16 max=4096x4096 granularity=16x16 offset-align=256 size-align=256 dpb-slots=17 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=1
+decode H264High 8 result=0 min=48x16 max=4096x4096 granularity=16x16 offset-align=256 size-align=256 dpb-slots=17 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=1
+decode H264High10 10 result=-1000023003 min=0x0 max=0x0 granularity=0x0 offset-align=0 size-align=0 dpb-slots=0 active-references=0 flags=0x0 decode-flags=0x0 format-listed=0 interlaced=0
+decode H264High10 8 result=0 min=48x16 max=4096x4096 granularity=16x16 offset-align=256 size-align=256 dpb-slots=17 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=1
+decode H264High422 10 4:2:2 result=-1000023003 min=0x0 max=0x0 granularity=0x0 offset-align=0 size-align=0 dpb-slots=0 active-references=0 flags=0x0 decode-flags=0x0 format-listed=0 interlaced=0
+decode H264High422 8 result=0 min=48x16 max=4096x4096 granularity=16x16 offset-align=256 size-align=256 dpb-slots=17 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=1
+decode H264High422 10 result=-1000023003 min=0x0 max=0x0 granularity=0x0 offset-align=0 size-align=0 dpb-slots=0 active-references=0 flags=0x0 decode-flags=0x0 format-listed=0 interlaced=0
+decode H264High422 8 4:2:2 result=-1000023003 min=0x0 max=0x0 granularity=0x0 offset-align=0 size-align=0 dpb-slots=0 active-references=0 flags=0x0 decode-flags=0x0 format-listed=0 interlaced=0
+decode HEVCMain 8 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode HEVCMain10 10 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode HEVCMain10 8 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode HEVCMain12 12 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode HEVCMain12 8 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode HEVCMain12 10 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode HEVCMain422_10 10 4:2:2 result=-1000023003 min=0x0 max=0x0 granularity=0x0 offset-align=0 size-align=0 dpb-slots=0 active-references=0 flags=0x0 decode-flags=0x0 format-listed=0 interlaced=0
+decode HEVCMain422_10 8 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode HEVCMain422_10 10 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode HEVCMain422_10 8 4:2:2 result=-1000023003 min=0x0 max=0x0 granularity=0x0 offset-align=0 size-align=0 dpb-slots=0 active-references=0 flags=0x0 decode-flags=0x0 format-listed=0 interlaced=0
+decode HEVCMain422_12 12 4:2:2 result=-1000023003 min=0x0 max=0x0 granularity=0x0 offset-align=0 size-align=0 dpb-slots=0 active-references=0 flags=0x0 decode-flags=0x0 format-listed=0 interlaced=0
+decode HEVCMain422_12 8 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode HEVCMain422_12 10 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode HEVCMain422_12 12 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode HEVCMain422_12 8 4:2:2 result=-1000023003 min=0x0 max=0x0 granularity=0x0 offset-align=0 size-align=0 dpb-slots=0 active-references=0 flags=0x0 decode-flags=0x0 format-listed=0 interlaced=0
+decode HEVCMain422_12 10 4:2:2 result=-1000023003 min=0x0 max=0x0 granularity=0x0 offset-align=0 size-align=0 dpb-slots=0 active-references=0 flags=0x0 decode-flags=0x0 format-listed=0 interlaced=0
+decode HEVCMain444 8 4:4:4 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode HEVCMain444 8 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode HEVCMain444 8 4:2:2 result=-1000023003 min=0x0 max=0x0 granularity=0x0 offset-align=0 size-align=0 dpb-slots=0 active-references=0 flags=0x0 decode-flags=0x0 format-listed=0 interlaced=0
+decode HEVCMain444_10 10 4:4:4 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode HEVCMain444_10 8 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode HEVCMain444_10 10 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode HEVCMain444_10 8 4:2:2 result=-1000023003 min=0x0 max=0x0 granularity=0x0 offset-align=0 size-align=0 dpb-slots=0 active-references=0 flags=0x0 decode-flags=0x0 format-listed=0 interlaced=0
+decode HEVCMain444_10 10 4:2:2 result=-1000023003 min=0x0 max=0x0 granularity=0x0 offset-align=0 size-align=0 dpb-slots=0 active-references=0 flags=0x0 decode-flags=0x0 format-listed=0 interlaced=0
+decode HEVCMain444_10 8 4:4:4 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode HEVCMain444_12 12 4:4:4 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode HEVCMain444_12 8 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode HEVCMain444_12 10 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode HEVCMain444_12 12 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode HEVCMain444_12 8 4:2:2 result=-1000023003 min=0x0 max=0x0 granularity=0x0 offset-align=0 size-align=0 dpb-slots=0 active-references=0 flags=0x0 decode-flags=0x0 format-listed=0 interlaced=0
+decode HEVCMain444_12 10 4:2:2 result=-1000023003 min=0x0 max=0x0 granularity=0x0 offset-align=0 size-align=0 dpb-slots=0 active-references=0 flags=0x0 decode-flags=0x0 format-listed=0 interlaced=0
+decode HEVCMain444_12 12 4:2:2 result=-1000023003 min=0x0 max=0x0 granularity=0x0 offset-align=0 size-align=0 dpb-slots=0 active-references=0 flags=0x0 decode-flags=0x0 format-listed=0 interlaced=0
+decode HEVCMain444_12 8 4:4:4 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode HEVCMain444_12 10 4:4:4 result=0 min=144x144 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode VP9Profile0 8 result=0 min=128x128 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode VP9Profile2 10 result=0 min=128x128 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode VP9Profile2 12 result=0 min=128x128 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode AV1Profile0 8 result=0 min=128x128 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0
+decode AV1Profile0 10 result=0 min=128x128 max=8192x8192 granularity=16x16 offset-align=256 size-align=256 dpb-slots=16 active-references=16 flags=0x0 decode-flags=0x1 format-listed=1 interlaced=0

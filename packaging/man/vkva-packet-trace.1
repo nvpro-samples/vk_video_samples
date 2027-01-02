@@ -1,0 +1,30 @@
+.\" Copyright 2026 NVIDIA Corporation.
+.\" SPDX-License-Identifier: Apache-2.0
+.TH VKVA\-PACKET\-TRACE 1 "December 2026" "vulkan-va-driver 0.1.0" "User Commands"
+.SH NAME
+vkva\-packet\-trace \- write the decode packet trace of a VA capture
+.SH SYNOPSIS
+.B vkva\-packet\-trace
+.I capture.vkvatrace
+.RB [ \-o
+.IR trace ]
+.RB [ \-\-translate ]
+.SH DESCRIPTION
+.B vkva\-packet\-trace
+writes the pictures of a VA decode capture as decode packets, in the packet trace format the
+samples' parser writes for its own packets, so that the two traces of one stream compare line by
+line.
+Each packet holds the reference state the driver's builders make of the VA buffers; its picture
+information, parameter sets and bytes show "\-".
+It needs no GPU.
+.SH OPTIONS
+.TP
+.BI \-o " trace"
+Write the trace to this file instead of standard output.
+.TP
+.B \-\-translate
+Write the packets of the driver's decode translators, complete: the picture information, the
+inline parameter sets and the bytes the decode reads.
+.SH SEE ALSO
+.BR vkva\-references\-replay (1),
+.BR vkva\-trace\-dump (1)

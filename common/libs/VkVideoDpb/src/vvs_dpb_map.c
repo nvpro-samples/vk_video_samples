@@ -66,6 +66,11 @@ static int IsDecodeOperation(VkVideoCodecOperationFlagBitsKHR op) {
            (op == VK_VIDEO_CODEC_OPERATION_DECODE_AV1_BIT_KHR) || (op == VK_VIDEO_CODEC_OPERATION_DECODE_VP9_BIT_KHR);
 }
 
+static int IsEncodeOperation(VkVideoCodecOperationFlagBitsKHR op) {
+    return (op == VK_VIDEO_CODEC_OPERATION_ENCODE_H264_BIT_KHR) || (op == VK_VIDEO_CODEC_OPERATION_ENCODE_H265_BIT_KHR) ||
+           (op == VK_VIDEO_CODEC_OPERATION_ENCODE_AV1_BIT_KHR);
+}
+
 /* The lowest free slot, -1 when every slot holds a picture. */
 static int32_t AllocateSlot(VvsDpbMap map) {
     uint32_t slot;
@@ -101,7 +106,7 @@ VkResult vvsDpbMapCreate(const VvsDpbMapCreateInfo* pCreateInfo, const VkAllocat
     if ((pCreateInfo == NULL) || (pMap == NULL) || (pCreateInfo->maxSlots == 0) || (pCreateInfo->maxSlots > VVS_DPB_MAX_SLOTS)) {
         return VK_ERROR_VALIDATION_FAILED;
     }
-    if (!IsDecodeOperation(pCreateInfo->codecOperation)) {
+    if (!IsDecodeOperation(pCreateInfo->codecOperation) && !IsEncodeOperation(pCreateInfo->codecOperation)) {
         return VK_ERROR_FEATURE_NOT_PRESENT;
     }
     map = (VvsDpbMap)MapAlloc(pAllocator, sizeof(*map));
@@ -441,7 +446,8 @@ VkResult vvsDpbMapDecodePicture(VvsDpbMap map, const VvsDpbMapDecodeInfo* pDecod
     uint32_t i;
     const int isH264 = (map != NULL) && (map->codecOperation == VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR);
     VkBool32 field, bottom;
-    if ((map == NULL) || (pDecodeInfo == NULL) || (pResult == NULL) || (map->slotCount == 0)) {
+    if ((map == NULL) || (pDecodeInfo == NULL) || (pResult == NULL) || (map->slotCount == 0) ||
+        !IsDecodeOperation(map->codecOperation)) {
         return VK_ERROR_VALIDATION_FAILED;
     }
     result = ValidateDecodeInfo(map, pDecodeInfo);
@@ -514,5 +520,103 @@ VkResult vvsDpbMapDecodePicture(VvsDpbMap map, const VvsDpbMapDecodeInfo* pDecod
     map->previousField = field;
     map->previousBottom = bottom;
     map->previousFrameNum = pDecodeInfo->frameNum;
+    return VK_SUCCESS;
+}
+
+/* Encode: every entry names a surface, once, with no flag but long-term, and the setup surface is
+ * none of them. */
+static VkResult ValidateEncodeInfo(const VvsDpbMapEncodeInfo* info) {
+    uint32_t i, j;
+    if ((info->setupSurface == VVS_DPB_MAP_NO_SURFACE) || (info->entryCount > VVS_DPB_MAP_MAX_ENTRIES) ||
+        ((info->entryCount > 0) && (info->pEntries == NULL))) {
+        return VK_ERROR_VALIDATION_FAILED;
+    }
+    for (i = 0; i < info->entryCount; i++) {
+        const VvsDpbMapEntry* entry = &info->pEntries[i];
+        if ((entry->surface == VVS_DPB_MAP_NO_SURFACE) || (entry->surface == info->setupSurface) ||
+            ((entry->flags & ~(VvsDpbMapEntryFlags)VVS_DPB_MAP_ENTRY_LONG_TERM_BIT) != 0)) {
+            return VK_ERROR_VALIDATION_FAILED;
+        }
+        for (j = 0; j < i; j++) {
+            if (info->pEntries[j].surface == entry->surface) {
+                return VK_ERROR_VALIDATION_FAILED;
+            }
+        }
+    }
+    return VK_SUCCESS;
+}
+
+VkResult vvsDpbMapEncodePicture(VvsDpbMap map, const VvsDpbMapEncodeInfo* pEncodeInfo, VvsDpbMapEncodeResult* pResult) {
+    VkResult result;
+    int32_t entrySlot[VVS_DPB_MAP_MAX_ENTRIES];
+    uint32_t release[VVS_DPB_MAX_SLOTS];
+    uint32_t releaseCount = 0;
+    uint32_t slot, i, j;
+    int32_t setupSlot = -1;
+    if ((map == NULL) || (pEncodeInfo == NULL) || (pResult == NULL) || (map->slotCount == 0) ||
+        !IsEncodeOperation(map->codecOperation)) {
+        return VK_ERROR_VALIDATION_FAILED;
+    }
+    result = ValidateEncodeInfo(pEncodeInfo);
+    if (result != VK_SUCCESS) {
+        return result;
+    }
+    /* Every entry is a picture the map holds: an encoder references only what it reconstructed. */
+    for (i = 0; i < pEncodeInfo->entryCount; i++) {
+        entrySlot[i] = FindSlot(map, pEncodeInfo->pEntries[i].surface);
+        if (entrySlot[i] < 0) {
+            return VK_ERROR_FORMAT_NOT_SUPPORTED;
+        }
+    }
+    /* The slots to release, in increasing surface order, and the setup slot: the one the setup
+     * surface holds, or the lowest slot that is free or released. Decided before any slot changes, so
+     * that a picture with no slot for its setup fails and changes nothing. */
+    for (slot = 0; slot < map->slotCount; slot++) {
+        const uint32_t surface = map->slots[slot].surface;
+        int listed = 0;
+        if (surface == pEncodeInfo->setupSurface) {
+            setupSlot = (int32_t)slot;
+            continue;
+        }
+        if (surface == VVS_DPB_MAP_NO_SURFACE) {
+            continue;
+        }
+        for (i = 0; (i < pEncodeInfo->entryCount) && !listed; i++) {
+            listed = (pEncodeInfo->pEntries[i].surface == surface);
+        }
+        if (!listed) {
+            for (j = releaseCount; (j > 0) && (map->slots[release[j - 1]].surface > surface); j--) {
+                release[j] = release[j - 1];
+            }
+            release[j] = slot;
+            releaseCount++;
+        }
+    }
+    if (setupSlot < 0) {
+        for (slot = 0; (slot < map->slotCount) && (setupSlot < 0); slot++) {
+            int released = 0;
+            for (i = 0; i < releaseCount; i++) {
+                released |= (release[i] == slot);
+            }
+            if ((map->slots[slot].surface == VVS_DPB_MAP_NO_SURFACE) || released) {
+                setupSlot = (int32_t)slot;
+            }
+        }
+    }
+    if (setupSlot < 0) {
+        pResult->setupSlotIndex = -1;
+        return VK_ERROR_TOO_MANY_OBJECTS;
+    }
+
+    memset(pResult, 0, sizeof(*pResult));
+    for (i = 0; i < releaseCount; i++) {
+        pResult->releasedSurfaces[pResult->releasedSurfaceCount++] = map->slots[release[i]].surface;
+        ClearSlot(&map->slots[release[i]]);
+    }
+    map->slots[setupSlot].surface = pEncodeInfo->setupSurface;
+    pResult->setupSlotIndex = setupSlot;
+    for (i = 0; i < VVS_DPB_MAP_MAX_ENTRIES; i++) {
+        pResult->entrySlotIndices[i] = (i < pEncodeInfo->entryCount) ? entrySlot[i] : -1;
+    }
     return VK_SUCCESS;
 }

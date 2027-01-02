@@ -28,7 +28,8 @@
  *
  *   vvsDpbMapCreate          once: the codec operation and the most slots
  *   vvsDpbMapConfigure       for each sequence the session accepts: the sequence's slot count
- *   vvsDpbMapDecodePicture   once per picture, in decode order
+ *   vvsDpbMapDecodePicture   once per picture, in decode order (a decode map)
+ *   vvsDpbMapEncodePicture   once per picture, in encode order (an encode map)
  *   vvsDpbMapDestroy         once
  *
  * Per picture, vvsDpbMapDecodePicture:
@@ -44,8 +45,27 @@
  *    RefPicSetStCurrBefore, RefPicSetStCurrAfter and RefPicSetLtCurr; AV1 and VP9
  *    referenceNameSlotIndices) and, for H.264, complementary_field_pair.
  *
- * The decode handles H.264, H.265, AV1 and VP9. The entry and the result are not specific to
- * decode, so that an encoder that chooses its references explicitly can use the same slots later.
+ * The decode handles H.264, H.265, AV1 and VP9.
+ *
+ * An encode map (an encode operation at create) serves an encoder whose client decides the
+ * references and runs the decoding process's reference marking itself, such as a VA-API encode
+ * translator: for each picture the client gives the whole reference state after the previous
+ * picture and the picture's setup surface, the surface its reconstructed picture is written to.
+ * The stream is the same, with vvsDpbMapEncodePicture in place of vvsDpbMapDecodePicture. Per
+ * picture, vvsDpbMapEncodePicture:
+ * 1. releases every slot whose picture the reference state does not list, except the setup
+ *    surface's;
+ * 2. gives the picture its setup slot: the slot the setup surface holds, or the lowest free one.
+ *    Every picture has one, reference or not (an H.264 or H.265 non-reference picture, an AV1 frame
+ *    whose refresh_frame_flags is 0): such a picture leaves its slot at the next picture, whose
+ *    reference state does not list it;
+ * 3. gives each entry the slot its surface holds.
+ * The encode entry writes slots only: the Std reference information and the codec's lists stay with
+ * the client, which has them from its reference marking. An encode stream has no frame_num gaps and
+ * no fields, so every entry names a picture the map holds, once.
+ *
+ * A map serves the direction it was created for: vvsDpbMapDecodePicture on an encode map and
+ * vvsDpbMapEncodePicture on a decode map fail with VK_ERROR_VALIDATION_FAILED.
  *
  * The rules of vvs_dpb.h hold: one allocation, in vvsDpbMapCreate; no static or global variables; a
  * call that fails changes nothing; the same inputs give the same slots.
@@ -88,18 +108,22 @@ typedef uint32_t VvsDpbMapEntryFlags;
 
 /* One picture of the reference state. */
 typedef struct VvsDpbMapEntry {
-    /* The picture, or VVS_DPB_MAP_NO_SURFACE: an H.264 frame_num gap, a missing H.265 reference, an
-     * empty AV1 or VP9 reference frame. */
+    /* The picture. Decode: VVS_DPB_MAP_NO_SURFACE for an H.264 frame_num gap, a missing H.265
+     * reference, an empty AV1 or VP9 reference frame. Encode: always a picture the map holds. */
     uint32_t surface;
+    /* Encode: VVS_DPB_MAP_ENTRY_LONG_TERM_BIT only. */
     VvsDpbMapEntryFlags flags;
-    /* H.264: FrameNum of a short-term reference, LongTermFrameIdx of a long-term one. */
+    /* H.264: FrameNum of a short-term reference, LongTermFrameIdx of a long-term one. Encode: not
+     * read; a client can keep it here for its traces. */
     uint32_t frameIdx;
-    /* H.264: TopFieldOrderCnt and BottomFieldOrderCnt. H.265: PicOrderCntVal in [0]. */
+    /* H.264: TopFieldOrderCnt and BottomFieldOrderCnt. H.265: PicOrderCntVal in [0]. Encode: not
+     * read, as frameIdx. */
     int32_t picOrderCnt[2];
-    /* AV1: the picture's reference information, unless VVS_DPB_MAP_ENTRY_INHERIT_BIT. */
+    /* Decode, AV1: the picture's reference information, unless VVS_DPB_MAP_ENTRY_INHERIT_BIT.
+     * Encode: not read. */
     const StdVideoDecodeAV1ReferenceInfo* pAV1ReferenceInfo;
-    /* AV1, VP9: the size the picture was coded at; zero for the size its setup had, which the mapper
-     * keeps. */
+    /* Decode, AV1, VP9: the size the picture was coded at; zero for the size its setup had, which the
+     * mapper keeps. Encode: not read. */
     VkExtent2D codedExtent;
 } VvsDpbMapEntry;
 
@@ -171,15 +195,41 @@ typedef struct VvsDpbMapDecodeResult {
     uint32_t releasedSurfaces[VVS_DPB_MAX_SLOTS];
 } VvsDpbMapDecodeResult;
 
+typedef struct VvsDpbMapEncodeInfo {
+    /* The surface the picture's reconstructed picture is written to: its setup surface. */
+    uint32_t setupSurface;
+    /* The reference state: every picture that is still a reference before this one is encoded, each
+     * once, the setup surface not among them. */
+    uint32_t entryCount;
+    const VvsDpbMapEntry* pEntries;
+} VvsDpbMapEncodeInfo;
+
+typedef struct VvsDpbMapEncodeResult {
+    /* The picture's setup slot; -1 when no slot was free, and the call failed. */
+    int32_t setupSlotIndex;
+    /* The slot of each entry, in entry order; -1 past entryCount. */
+    int32_t entrySlotIndices[VVS_DPB_MAP_MAX_ENTRIES];
+    /* The surfaces whose slots this picture released, in increasing surface order, as in
+     * VvsDpbMapDecodeResult. */
+    uint32_t releasedSurfaceCount;
+    uint32_t releasedSurfaces[VVS_DPB_MAX_SLOTS];
+} VvsDpbMapEncodeResult;
+
 typedef struct VvsDpbMapCreateInfo {
-    /* A decode operation: VK_VIDEO_CODEC_OPERATION_DECODE_{H264,H265,AV1,VP9}_BIT_KHR. */
+    /* The codec operation, which sets the map's direction: a decode map for
+     * VK_VIDEO_CODEC_OPERATION_DECODE_{H264,H265,AV1,VP9}_BIT_KHR, an encode map for
+     * VK_VIDEO_CODEC_OPERATION_ENCODE_{H264,H265,AV1}_BIT_KHR. */
     VkVideoCodecOperationFlagBitsKHR codecOperation;
-    /* The most slots any sequence of the stream uses, at most VVS_DPB_MAX_SLOTS. */
+    /* The most slots any sequence of the stream uses, at most VVS_DPB_MAX_SLOTS. An encode client
+     * sizes a sequence's slots from its DPB size, plus the setup: H.264 max_num_ref_frames + 1,
+     * H.265 sps_max_dec_pic_buffering_minus1 + 1 (the current picture included), AV1 9, within the
+     * session's maxDpbSlots. */
     uint32_t maxSlots;
 } VvsDpbMapCreateInfo;
 
 /* VK_ERROR_VALIDATION_FAILED: no create info or handle, maxSlots 0 or above VVS_DPB_MAX_SLOTS.
- * VK_ERROR_FEATURE_NOT_PRESENT: an operation that is not a decode. VK_ERROR_OUT_OF_HOST_MEMORY. */
+ * VK_ERROR_FEATURE_NOT_PRESENT: an operation that is none of those VvsDpbMapCreateInfo names.
+ * VK_ERROR_OUT_OF_HOST_MEMORY. */
 VVS_DPB_API VkResult vvsDpbMapCreate(const VvsDpbMapCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator,
                                      VvsDpbMap* pMap);
 VVS_DPB_API void vvsDpbMapDestroy(VvsDpbMap map, const VkAllocationCallbacks* pAllocator);
@@ -190,11 +240,23 @@ VVS_DPB_API void vvsDpbMapDestroy(VvsDpbMap map, const VkAllocationCallbacks* pA
  * VK_ERROR_VALIDATION_FAILED: slotCount 0 or above the context's maxSlots. */
 VVS_DPB_API VkResult vvsDpbMapConfigure(VvsDpbMap map, uint32_t slotCount, VkBool32 keepSlots, uint32_t* pSlotCount);
 
-/* Maps one picture. VK_ERROR_VALIDATION_FAILED: a NULL pointer, no slots configured, more than
- * VVS_DPB_MAP_MAX_ENTRIES entries, or an entry index out of range. VK_ERROR_FORMAT_NOT_SUPPORTED: an
+/* Maps one picture of a decode map. VK_ERROR_VALIDATION_FAILED: an encode map, a NULL pointer, no
+ * slots configured, more than VVS_DPB_MAP_MAX_ENTRIES entries, or an entry index out of range.
+ * VK_ERROR_FORMAT_NOT_SUPPORTED: an
  * AV1 or VP9 reference name selects a surface the mapper never decoded; the picture has no reference
  * state to decode from. */
 VVS_DPB_API VkResult vvsDpbMapDecodePicture(VvsDpbMap map, const VvsDpbMapDecodeInfo* pDecodeInfo, VvsDpbMapDecodeResult* pResult);
+
+/* Maps one picture of an encode map. A call that fails changes no slot.
+ * VK_ERROR_VALIDATION_FAILED: a decode map, a NULL pointer, no slots configured, a setup surface
+ * VVS_DPB_MAP_NO_SURFACE, more than VVS_DPB_MAP_MAX_ENTRIES entries, an entry with no surface or
+ * with a flag other than VVS_DPB_MAP_ENTRY_LONG_TERM_BIT, a surface two entries list, or the setup
+ * surface listed as an entry.
+ * VK_ERROR_FORMAT_NOT_SUPPORTED: an entry names a surface the map does not hold, one that was never
+ * a setup surface or whose slot was released; the picture has no reconstructed picture to reference.
+ * VK_ERROR_TOO_MANY_OBJECTS: no slot is free for the setup after the releases: the reference state
+ * fills every configured slot. pResult->setupSlotIndex is -1. */
+VVS_DPB_API VkResult vvsDpbMapEncodePicture(VvsDpbMap map, const VvsDpbMapEncodeInfo* pEncodeInfo, VvsDpbMapEncodeResult* pResult);
 
 /* The surface a slot holds, VVS_DPB_MAP_NO_SURFACE for a free slot or one out of range. */
 VVS_DPB_API uint32_t vvsDpbMapGetSlotSurface(VvsDpbMap map, uint32_t slotIndex);

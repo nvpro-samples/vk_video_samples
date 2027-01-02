@@ -1282,6 +1282,16 @@ VkResult VulkanDeviceContext::CreateVulkanDevice(int32_t numDecodeQueues,
             pAfterYcbcr = &unifiedImageLayoutsFeatures;
         }
 
+        // VK_EXT_ycbcr_2plane_444_formats, requested for the two-plane 4:4:4 pictures of H.264 and H.265,
+        // follows the same rule.
+        VkPhysicalDeviceYcbcr2Plane444FormatsFeaturesEXT twoPlane444Features {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_YCBCR_2_PLANE_444_FORMATS_FEATURES_EXT,
+            pAfterYcbcr,
+            VK_FALSE };
+        if (FindRequiredDeviceExtension(VK_EXT_YCBCR_2PLANE_444_FORMATS_EXTENSION_NAME) != nullptr) {
+            pAfterYcbcr = &twoPlane444Features;
+        }
+
         // VVS_DEBUG_PICTURE_MIP_LEVEL (VulkanVideoImagePool, VkVideoDecoder) creates mipmapped
         // Y'CbCr pictures, which need VK_NV_ycbcr_image_mipmaps.
         // The extension is requested only where the device reports it, and its feature structure

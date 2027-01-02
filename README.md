@@ -2,6 +2,14 @@
 
 This project contains two Vulkan Video sample applications which demonstrate video decoding and encoding, respectively. Instructions on how to build either the encoder or decoder sample are present within the root folder.
 
+## VA-API on Linux
+
+The optional `vulkan_drv_video.so` module uses the same Vulkan Video libraries to decode,
+encode and process video for VA-API clients. See the [user guide](vk_video_vaapi/README.md)
+for build and client commands, or the [architecture guide](docs/vaapi-driver/vaapi-driver-architecture.md)
+for the path of a picture through the driver. Both guides are also available as
+[offline HTML](docs/vaapi-driver/README.md).
+
 ## VK_VIDEO_DECODE
 
 ![vk_video_decode](vk_video_decoder/doc/VideoDecode.png)

@@ -1,0 +1,71 @@
+.\" Copyright 2026 NVIDIA Corporation.
+.\" SPDX-License-Identifier: Apache-2.0
+.TH VKVA\-ENCODE\-REPLAY 1 "December 2026" "vulkan-va-driver 0.1.0" "User Commands"
+.SH NAME
+vkva\-encode\-replay \- run a VA encode capture through the driver's encode translator
+.SH SYNOPSIS
+.B vkva\-encode\-replay
+.I capture.vkvatrace
+.RB [ \-\-trace
+.IR file ]
+.RB [ \-\-packet\-trace
+.IR file ]
+.RB [ \-\-header\-stream
+.IR file ]
+.RB [ \-\-lists
+.IR file ]
+.RB [ \-\-syntax
+.IR file ]
+.RB [ \-\-slots
+.IR file ]
+.RB [ \-\-context
+.IR id ]
+.br
+.B vkva\-encode\-replay \-\-parse\-stream
+.I stream
+.B \-\-codec
+.I h264\fR|\fPh265\fR|\fPav1\fR|\fPav1annexb
+.SH DESCRIPTION
+.B vkva\-encode\-replay
+runs every picture of a VA encode capture through the driver's encode translator for the codec of
+the capture's first encode context, and writes what each option asks for.
+It needs no GPU.
+.PP
+With
+.BR \-\-parse\-stream ,
+it runs the driver's encode parsers over a coded stream instead, and prints how many units parsed
+and each refusal's reason with its count.
+.SH OPTIONS
+.TP
+.BI \-\-trace " file"
+The encode packets as text, one block per picture.
+.TP
+.BI \-\-packet\-trace " file"
+Each packet's reference state as a decode packet trace.
+.TP
+.BI \-\-header\-stream " file"
+The header-only stream: the client's packed headers in access unit order, each slice header
+completed with a placeholder body, as an Annex B stream.
+.TP
+.BI \-\-lists " file"
+Each picture's final reference lists as order counts relative to the picture's own, in the form
+.BR vkva\-decode\-lists (1)
+writes.
+.TP
+.BI \-\-syntax " file"
+Each picture's SPS, PPS and slice headers, one line each.
+.TP
+.BI \-\-slots " file"
+The slot mapper's entries for each picture: the setup slot, the references' slots and the released
+pictures.
+.TP
+.BI \-\-context " id"
+Only the encode context with this VA id (decimal or 0x hexadecimal).
+.SH EXIT STATUS
+0 when every picture translates (the reason for each refusal goes to standard error); with
+.BR \-\-parse\-stream ,
+0 unless the stream cannot be read.
+.SH SEE ALSO
+.BR vkva\-encode\-device (1),
+.BR vkva\-decode\-lists (1),
+.BR vkva\-trace\-dump (1)

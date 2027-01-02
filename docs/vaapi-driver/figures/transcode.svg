@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 390" width="960" height="390" font-family="system-ui, sans-serif" font-size="13" fill="#193242" role="img" aria-label="Decode and encode share an NV12 surface. The GPU orders access through timeline semaphores.">
+  <title>One NV12 surface from H.264 decode to HEVC encode</title>
+  <desc>Both submissions can return before GPU completion. The encoder waits on the decode timeline. Its signal protects the input image, while mapping the coded buffer retrieves the compressed output.</desc>
+  <defs>
+    <marker id="next" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0L10 5L0 10Z" fill="#375a6c"/>
+    </marker>
+  </defs>
+  <rect width="960" height="390" fill="white"/>
+  <text x="24" y="32" font-size="17" font-weight="700">One NV12 image, two codec contexts</text>
+  <text x="699" y="31" fill="#496476">Submission order</text>
+  <path d="M825 26H930" stroke="#375a6c" stroke-width="1.6" marker-end="url(#next)"/>
+  <rect x="16" y="53" width="928" height="68" rx="6" fill="#f1f5f9"/>
+  <rect x="16" y="131" width="928" height="82" rx="6" fill="#f1f5f9"/>
+  <rect x="16" y="223" width="928" height="82" rx="6" fill="#f1f5f9"/>
+  <g font-weight="650">
+    <text x="31" y="92">VA client</text>
+    <text x="31" y="177">Decode queue</text>
+    <text x="31" y="269">Encode queue</text>
+  </g>
+  <g fill="#ddeafe" stroke="#6387be">
+    <rect x="157" y="64" width="160" height="46" rx="5"/>
+    <rect x="339" y="64" width="180" height="46" rx="5"/>
+    <rect x="730" y="64" width="198" height="46" rx="5"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="237" y="83" font-weight="650">Submit decode</text>
+    <text x="237" y="100">Target surface S</text>
+    <text x="429" y="83" font-weight="650">Submit encode</text>
+    <text x="429" y="100">Use S as input</text>
+    <text x="829" y="83" font-weight="650">Map coded buffer</text>
+    <text x="829" y="100">Read HEVC bytes</text>
+  </g>
+  <g fill="none" stroke="#375a6c" stroke-width="1.6" marker-end="url(#next)">
+    <path d="M317 87H337"/>
+    <path d="M237 110V145"/>
+    <path d="M429 110V126H181V264H363"/>
+  </g>
+  <rect x="208" y="147" width="375" height="50" rx="5" fill="#dcf3e3" stroke="#2b7a3d"/>
+  <text x="225" y="168" font-weight="650">Decode H.264 into S</text>
+  <text x="225" y="186">Signal decode timeline</text>
+  <rect x="365" y="239" width="191" height="50" rx="5" fill="#fff1ce" stroke="#b45309"/>
+  <text x="460" y="260" text-anchor="middle" font-weight="650">Wait on the GPU</text>
+  <text x="460" y="278" text-anchor="middle">S must be ready</text>
+  <rect x="584" y="239" width="275" height="50" rx="5" fill="#dcf3e3" stroke="#2b7a3d"/>
+  <text x="601" y="260" font-weight="650">Read S and encode HEVC</text>
+  <text x="601" y="278">Signal encode timeline</text>
+  <g fill="none" stroke="#375a6c" stroke-width="1.6" marker-end="url(#next)">
+    <path d="M557 264H582"/>
+    <path d="M556 197V221H525V237" stroke-dasharray="4 3"/>
+    <path d="M829 239V112" stroke-dasharray="4 3"/>
+  </g>
+  <text x="812" y="163" text-anchor="end" fill="#375a6c">Collect feedback</text>
+  <text x="812" y="181" text-anchor="end" fill="#375a6c">and compressed bytes</text>
+  <text x="26" y="332" font-weight="650">When can S be overwritten?</text>
+  <text x="26" y="354">Wait for the encoder to finish reading S and for the decoder to release it as a reference.</text>
+  <text x="26" y="374">Mapping the coded buffer is a separate operation. The uncompressed picture stays on the GPU.</text>
+</svg>

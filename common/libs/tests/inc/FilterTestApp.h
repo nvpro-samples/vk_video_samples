@@ -48,8 +48,12 @@ namespace vkfilter_test {
  * 5     | I420    | 4:2:0       | 8-bit     | VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM
  * 6     | NV16    | 4:2:2       | 8-bit     | VK_FORMAT_G8_B8R8_2PLANE_422_UNORM
  * 7     | P210    | 4:2:2       | 10-bit    | VK_FORMAT_G10X6_B10X6R10X6_2PLANE_422_UNORM_3PACK16
- * 8     | YUV444  | 4:4:4       | 8-bit     | VK_FORMAT_G8_B8_R8_3PLANE_444_UNORM
- * 9     | Y410    | 4:4:4       | 10-bit    | VK_FORMAT_A2B10G10R10_UNORM_PACK32 (packed)
+ * 8     | P212    | 4:2:2       | 12-bit    | VK_FORMAT_G12X4_B12X4R12X4_2PLANE_422_UNORM_3PACK16
+ * 9     | YUV444  | 4:4:4       | 8-bit     | VK_FORMAT_G8_B8_R8_3PLANE_444_UNORM
+ * 10    | NV24    | 4:4:4       | 8-bit     | VK_FORMAT_G8_B8R8_2PLANE_444_UNORM
+ * 11    | P410    | 4:4:4       | 10-bit    | VK_FORMAT_G10X6_B10X6R10X6_2PLANE_444_UNORM_3PACK16
+ * 12    | Y410    | 4:4:4       | 10-bit    | VK_FORMAT_A2B10G10R10_UNORM_PACK32 (packed)
+ * 13    | R8      | N/A         | 8-bit     | VK_FORMAT_R8_UNORM (luma alone)
  */
 enum class TestFormat {
     // RGBA formats
@@ -69,6 +73,8 @@ enum class TestFormat {
     
     // 4:4:4 YCbCr formats
     YUV444,     // VK_FORMAT_G8_B8_R8_3PLANE_444_UNORM (8-bit, 3-plane)
+    NV24,       // VK_FORMAT_G8_B8R8_2PLANE_444_UNORM (8-bit, 2-plane)
+    P410,       // VK_FORMAT_G10X6_B10X6R10X6_2PLANE_444_UNORM_3PACK16 (10-bit, 2-plane)
     Y410,       // VK_FORMAT_A2B10G10R10_UNORM_PACK32 (10-bit, packed AVYU)
 
     // Single-plane luma. This is what the AQ path allocates for the subsampled-Y
@@ -121,12 +127,16 @@ struct TestIOSlot {
     /// 0 means the whole image. Read by the subsampled-output cases.
     uint32_t        codedWidth{0};
     uint32_t        codedHeight{0};
+    /// FLAG_INPUT_SCALE cases, input slot: the source rectangle's offset in the image (even where
+    /// the format subsamples chroma); its size is codedWidth x codedHeight.
+    uint32_t        codedOffsetX{0};
+    uint32_t        codedOffsetY{0};
     uint32_t codedW() const { return codedWidth  ? codedWidth  : width;  }
     uint32_t codedH() const { return codedHeight ? codedHeight : height; }
     
-    /// Which pattern to fill an INPUT slot with. Only consulted for the RGBA
-    /// family today; the YCbCr generators still synthesize from colour bars.
-    /// Defaults to ColorBars so every pre-existing case is unchanged.
+    /// Which pattern to fill an INPUT slot with: an RGBA picture, converted for a Y'CbCr
+    /// format. NV16 and YUV444 inputs hold random bytes for the random pattern and a byte
+    /// ramp for every other one.
     TestPatternType pattern{TestPatternType::ColorBars};
 
     /**
@@ -360,7 +370,8 @@ private:
                              const TestIOSlot& outputSlot,
                              VkSharedBaseObj<VkImageResource>& outputImage,
                              VkSharedBaseObj<VkBufferResource>& outputBuffer,
-                             const std::vector<uint8_t>& referenceData);
+                             const std::vector<uint8_t>& referenceData,
+                             const std::vector<uint8_t>& inputData);
     
     /**
      * @brief Read an OPTIMAL-tiled image back into a host-visible buffer.

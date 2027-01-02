@@ -1,0 +1,145 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: vk_video_samples
+Upstream-Contact: https://github.com/nvpro-samples/vk_video_samples/issues
+Source: https://github.com/nvpro-samples/vk_video_samples
+Comment: The vulkan-headers component is the Khronos Vulkan-Headers release
+ the packages build against (vulkan_headers_version in
+ packaging/rpm/vulkan-va-driver.spec), from
+ https://github.com/KhronosGroup/Vulkan-Headers. The driver dlopens the
+ Vulkan loader and links glslang and SPIRV-Tools statically from
+ glslang-dev and spirv-tools.
+
+Files: *
+Copyright: 2016-2026 NVIDIA Corporation
+License: Apache-2.0
+
+Files: vk_video_decoder/libs/NvVideoParser/include/nvVulkanh264ScalingList.h
+       vk_video_decoder/libs/NvVideoParser/include/nvVulkanh265ScalingList.h
+Copyright: 2021-2023 NVIDIA CORPORATION & AFFILIATES
+License: Expat
+
+Files: common/libs/VkCodecUtils/DecoderConfig.h
+       common/libs/VkCodecUtils/FrameProcessor.h
+       common/libs/VkCodecUtils/Helpers.cpp
+       common/libs/VkCodecUtils/Helpers.h
+       common/libs/VkPresent/Shell.cpp
+       common/libs/VkPresent/Shell.h
+       scripts/generate-dispatch-table.py
+       vk_video_decoder/demos/vk-video-dec/Main.cpp
+       vk_video_decoder/demos/vk-video-dec/glsl-to-spirv
+Copyright: 2016 Google, Inc.
+           2016-2026 NVIDIA Corporation
+License: Apache-2.0
+
+Files: common/layers/*
+       scripts/determine_vs_version.py
+       scripts/vk_validation_stats.py
+Copyright: 2015-2017 The Khronos Group Inc.
+           2015-2017 Valve Corporation
+           2015-2017 LunarG, Inc.
+License: Apache-2.0
+
+Files: cmake/FindPCIAccess.cmake
+       cmake/FindPthreadStubs.cmake
+       cmake/FindUDev.cmake
+       cmake/FindValgrind.cmake
+Copyright: 2015 Valve Corporation
+License: Apache-2.0
+
+Files: scripts/check_commit_message_format.sh
+Copyright: 2018 Valve Corporation
+           2018 LunarG, Inc.
+License: Apache-2.0
+
+Files: cmake/FindImageMagick.cmake
+       cmake/Copyright_cmake.txt
+Copyright: 2000-2009 Kitware, Inc., Insight Software Consortium
+License: BSD-3-Clause
+
+Files: common/include/Logger.h
+       tests/libs/*
+Copyright: 2026 Igalia, S.L.
+License: Apache-2.0
+
+Files: common/include/mio/*
+Copyright: 2018 https://github.com/mandreyel
+License: Expat
+
+Files: common/libs/VkCodecUtils/YCbCrConvUtilsCpu.h
+       common/libs/VkCodecUtils/YCbCrConvUtilsCpu.cpp
+Copyright: 2012 The LibYuv Project Authors
+           2020-2026 NVIDIA Corporation
+License: BSD-3-Clause and Apache-2.0
+
+Files: vulkan-headers/*
+Copyright: 2015-2026 The Khronos Group Inc.
+           2015-2026 Valve Corporation
+           2015-2026 LunarG, Inc.
+License: Apache-2.0 or Expat
+
+Files: debian/*
+Copyright: 2026 NVIDIA Corporation
+License: Apache-2.0
+
+License: Apache-2.0
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ You may obtain a copy of the License at
+ .
+     http://www.apache.org/licenses/LICENSE-2.0
+ .
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ See the License for the specific language governing permissions and
+ limitations under the License.
+ .
+ On Debian systems, the complete text of the Apache License, Version 2.0
+ can be found in "/usr/share/common-licenses/Apache-2.0".
+
+License: Expat
+ Permission is hereby granted, free of charge, to any person obtaining a
+ copy of this software and associated documentation files (the "Software"),
+ to deal in the Software without restriction, including without limitation
+ the rights to use, copy, modify, merge, publish, distribute, sublicense,
+ and/or sell copies of the Software, and to permit persons to whom the
+ Software is furnished to do so, subject to the following conditions:
+ .
+ The above copyright notice and this permission notice shall be included in
+ all copies or substantial portions of the Software.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+ THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ DEALINGS IN THE SOFTWARE.
+
+License: BSD-3-Clause
+ Redistribution and use in source and binary forms, with or without
+ modification, are permitted provided that the following conditions are
+ met:
+ .
+ 1. Redistributions of source code must retain the above copyright notice,
+    this list of conditions and the following disclaimer.
+ .
+ 2. Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in the
+    documentation and/or other materials provided with the distribution.
+ .
+ 3. Neither the name of the copyright holder nor the names of its
+    contributors may be used to endorse or promote products derived from
+    this software without specific prior written permission.
+ .
+ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+ IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+ THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+ PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
+ CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+ EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+ PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+ PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+ NEGLIGENCE OR OTHERWISE), ARISING IN ANY WAY OUT OF THE USE OF THIS
+ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

@@ -318,6 +318,38 @@ VkResult VulkanFilterYuvCompute::Init(const VkSamplerYcbcrConversionCreateInfo* 
         }
     }
 
+    // FLAG_INPUT_SCALE: image input and output, and the conversions whose readers sample a source
+    // rectangle (the flag's description in the header).
+    if (m_inputScale) {
+        // The readers bind a chroma plane. The table counts an extra plane for a packed 4:2:2 format too,
+        // whose samples share one plane.
+        const auto multiPlanar = [](const VkMpFormatInfo* info, const VkPackedYcbcrFormatInfo* packed) {
+            return (info != nullptr) && (packed == nullptr) &&
+                   (info->planesLayout.layout != YCBCR_SINGLE_PLANE_INTERLEAVED) &&
+                   (info->planesLayout.numberOfExtraPlanes >= 1) && (info->planesLayout.numberOfExtraPlanes <= 2);
+        };
+        const VkMpFormatInfo* inMpInfo = YcbcrVkFormatInfo(m_inputFormat);
+        const VkMpFormatInfo* outMpInfo = YcbcrVkFormatInfo(m_outputFormat);
+        bool supported = !m_inputIsBuffer && !m_outputIsBuffer && !m_enableYSubsampling && !m_enableCbCrSubsampling &&
+                         !m_inputEnableMsbToLsbShift && !m_outputEnableLsbToMsbShift;
+        switch (m_filterType) {
+            case YCBCRCOPY:
+                supported = supported && multiPlanar(inMpInfo, m_inputPackedYcbcr) && multiPlanar(outMpInfo, m_outputPackedYcbcr);
+                break;
+            case YCBCR2RGBA:
+                supported = supported && multiPlanar(inMpInfo, m_inputPackedYcbcr);
+                break;
+            case RGBA2YCBCR:
+                break;
+            default:
+                supported = false;
+                break;
+        }
+        if (!supported) {
+            return VK_ERROR_FORMAT_NOT_SUPPORTED;
+        }
+    }
+
     VkResult result = Configure( m_vkDevCtx,
                                  m_maxNumFrames, // numPoolNodes
                                  m_vkDevCtx->GetComputeQueueFamilyIdx(), // queueFamilyIndex
@@ -459,7 +491,7 @@ VkResult VulkanFilterYuvCompute::InitDescriptorSetLayout(uint32_t maxNumFrames)
     VkPushConstantRange pushConstantRange = {};
     pushConstantRange.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT; // Stage the push constant is for
     pushConstantRange.offset = 0;
-    pushConstantRange.size = sizeof(PushConstants); // Size matches the actual PushConstants struct
+    pushConstantRange.size = PushConstantsSize(m_inputScale); // the members the shaders declare
 
     // autoSelect (last argument): the flags argument below is only a preference.
     // CreateDescriptorSet picks push descriptors when VK_KHR_push_descriptor is
@@ -514,7 +546,7 @@ static YcbcrBtStandard GetYcbcrPrimariesConstantsId(VkSamplerYcbcrModelConversio
  *
  * @param shaderStr Output stringstream where the GLSL code will be written
  */
-static void GenPushConstantsDecl(std::stringstream& shaderStr, bool subsampledPicture = false) {
+static void GenPushConstantsDecl(std::stringstream& shaderStr, bool subsampledPicture = false, bool inputScale = false) {
     shaderStr << "layout(push_constant) uniform PushConstants {\n"
               << "    uint srcLayer;         // src image layer to use\n"
               << "    uint dstLayer;         // dst image layer to use\n"
@@ -538,10 +570,14 @@ static void GenPushConstantsDecl(std::stringstream& shaderStr, bool subsampledPi
               << "    uint outYPitch;        // output buffer Y plane pitch\n"
               << "    uint outCbPitch;       // output buffer Cb plane pitch\n"
               << "    uint outCrPitch;       // output buffer Cr plane pitch\n";
-    if (subsampledPicture) {
+    if (subsampledPicture || inputScale) {
         shaderStr << "    uint subsampledLayer;  // subsampled Y'CbCr picture: image layer\n"
                   << "    uint subsampledWidth;  // subsampled Y'CbCr picture: luma extent written\n"
                   << "    uint subsampledHeight;\n";
+    }
+    if (inputScale) {
+        shaderStr << "    uint srcOffsetX;       // FLAG_INPUT_SCALE: the source rectangle's offset in luma samples\n"
+                  << "    uint srcOffsetY;\n";
     }
     shaderStr << "} pushConstants;\n";
 }
@@ -558,7 +594,7 @@ static void GenPushConstantsDecl(std::stringstream& shaderStr, bool subsampledPi
  * @param shaderStr Output stringstream where the GLSL code will be written
  */
 static void GenHeaderAndPushConst(std::stringstream& shaderStr, bool readsWithoutFormat = false,
-                                  bool usesBuffers = false, bool subsampledPicture = false)
+                                  bool usesBuffers = false, bool subsampledPicture = false, bool inputScale = false)
 {
     shaderStr << "#version 450\n";
     if (readsWithoutFormat) {
@@ -571,7 +607,7 @@ static void GenHeaderAndPushConst(std::stringstream& shaderStr, bool readsWithou
         shaderStr << "#extension GL_EXT_shader_8bit_storage : require\n"
                   << "#extension GL_EXT_shader_16bit_storage : require\n";
     }
-    GenPushConstantsDecl(shaderStr, subsampledPicture);
+    GenPushConstantsDecl(shaderStr, subsampledPicture, inputScale);
     shaderStr << "\n"
               << "layout (local_size_x = 16, local_size_y = 16) in;\n"
               << "\n";
@@ -874,6 +910,141 @@ static void GenUnitCoordinates(std::stringstream& shaderStr,
     shaderStr << "    \n";
 }
 
+// The factor from a multi-planar format's sample, as its plane's view reads it, to code / (2^bitDepth - 1). The
+// 10- and 12-bit formats hold a code in the top bits of a 16-bit word and their planes are bound through 16-bit
+// UNORM views, which read code * 2^(16 - bitDepth) / 65535; the view of an 8- or 16-bit plane needs no factor.
+static double ViewSampleToCodeScale(uint32_t bitDepth)
+{
+    if ((bitDepth != 10) && (bitDepth != 12)) {
+        return 1.0;
+    }
+    return 65535.0 / static_cast<double>(((1u << bitDepth) - 1u) << (16 - bitDepth));
+}
+
+/**
+ * @brief Generates codeToViewSample(): code / (2^bitDepth - 1) to the sample a plane's view stores (FLAG_INPUT_SCALE)
+ *
+ * The nearest code of a 10- or 12-bit plane, in the top bits of its 16-bit word with zeros below it. The view of
+ * an 8- or 16-bit plane rounds to the nearest code itself, and no function is generated.
+ *
+ * @return Whether the function was generated
+ */
+static bool GenCodeToViewSampleFuncs(std::stringstream& shaderStr, uint32_t bitDepth)
+{
+    if (ViewSampleToCodeScale(bitDepth) == 1.0) {
+        return false;
+    }
+    shaderStr << "// FLAG_INPUT_SCALE: the nearest " << bitDepth << "-bit code, in the top bits of a 16-bit word.\n";
+    for (const char* const type : {"float", "vec2"}) {
+        shaderStr << type << " codeToViewSample(" << type << " v) {\n"
+                  << "    return floor(clamp(v, 0.0, 1.0) * " << ((1u << bitDepth) - 1u) << ".0 + 0.5) * ("
+                  << (1u << (16 - bitDepth)) << ".0 / 65535.0);\n"
+                  << "}\n";
+    }
+    shaderStr << "\n";
+    return true;
+}
+
+// FLAG_INPUT_SCALE: the input the readers below sample.
+enum class ScaledInput { TwoPlane, ThreePlane, Rgba };
+
+/**
+ * @brief Generates the bilinear readers of the source rectangle (FLAG_INPUT_SCALE)
+ *
+ * scaledInputPos() maps an output position of a plane to the input position of a plane with the same
+ * subsampling: the centre of the output sample scaled by the rectangle-to-output ratio, less half a
+ * sample (ChromaGridPosition() goes on to a plane with another subsampling). The readers interpolate the
+ * four samples around a position and clamp reads to the rectangle, whose offset is in the push constants
+ * in luma samples. A Y'CbCr sample is its code / (2^bitDepth - 1), whatever word the format holds it in.
+ *
+ * @param chromaHorzRatio Horizontal chroma subsampling of a Y'CbCr input (1 or 2)
+ * @param chromaVertRatio Vertical chroma subsampling of a Y'CbCr input (1 or 2)
+ * @param bitDepth Bit depth of a Y'CbCr input
+ */
+static void GenInputScaleFuncs(std::stringstream& shaderStr, ScaledInput input, uint32_t chromaHorzRatio = 1,
+                               uint32_t chromaVertRatio = 1, uint32_t bitDepth = 8)
+{
+    shaderStr <<
+        "// FLAG_INPUT_SCALE: the input position of an output position p of a plane.\n"
+        "vec2 scaledInputPos(vec2 p) {\n"
+        "    return (p + 0.5) * (vec2(pushConstants.inputWidth, pushConstants.inputHeight) /\n"
+        "                        vec2(pushConstants.outputWidth, pushConstants.outputHeight)) - 0.5;\n"
+        "}\n"
+        "\n";
+    const char* const bilinear =
+        "    vec2 b = floor(p);\n"
+        "    vec2 f = p - b;\n"
+        "    ivec2 i = ivec2(b);\n";
+    if (input == ScaledInput::Rgba) {
+        shaderStr <<
+            "vec4 loadInRGBAClamped(ivec2 p) {\n"
+            "    p = clamp(p, ivec2(0), ivec2(int(pushConstants.inputWidth) - 1, int(pushConstants.inputHeight) - 1));\n"
+            "    return imageLoad(inputImageRGBA, p + ivec2(pushConstants.srcOffsetX, pushConstants.srcOffsetY));\n"
+            "}\n"
+            "vec4 sampleInRGBA(vec2 p) {\n" << bilinear <<
+            "    return mix(mix(loadInRGBAClamped(i), loadInRGBAClamped(i + ivec2(1, 0)), f.x),\n"
+            "               mix(loadInRGBAClamped(i + ivec2(0, 1)), loadInRGBAClamped(i + ivec2(1, 1)), f.x), f.y);\n"
+            "}\n"
+            "\n";
+        return;
+    }
+    std::string toCode;
+    if (ViewSampleToCodeScale(bitDepth) != 1.0) {
+        std::stringstream factor;
+        factor.precision(16);
+        factor << " * " << std::fixed << ViewSampleToCodeScale(bitDepth);
+        toCode = factor.str();
+    }
+    shaderStr <<
+        "float loadInYClamped(ivec2 p) {\n"
+        "    p = clamp(p, ivec2(0), ivec2(int(pushConstants.inputWidth) - 1, int(pushConstants.inputHeight) - 1));\n"
+        "    return imageLoad(inputImageY, ivec3(p + ivec2(pushConstants.srcOffsetX, pushConstants.srcOffsetY),\n"
+        "                                        pushConstants.srcLayer)).r" << toCode << ";\n"
+        "}\n"
+        "float sampleInY(vec2 p) {\n" << bilinear <<
+        "    return mix(mix(loadInYClamped(i), loadInYClamped(i + ivec2(1, 0)), f.x),\n"
+        "               mix(loadInYClamped(i + ivec2(0, 1)), loadInYClamped(i + ivec2(1, 1)), f.x), f.y);\n"
+        "}\n"
+        "vec2 loadInCbCrClamped(ivec2 p) {\n"
+        "    ivec2 sub = ivec2(" << chromaHorzRatio << ", " << chromaVertRatio << ");\n"
+        "    ivec2 size = (ivec2(pushConstants.inputWidth, pushConstants.inputHeight) + sub - 1) / sub;\n"
+        "    p = clamp(p, ivec2(0), size - 1);\n"
+        "    ivec3 q = ivec3(p + ivec2(pushConstants.srcOffsetX, pushConstants.srcOffsetY) / sub, pushConstants.srcLayer);\n";
+    if (input == ScaledInput::TwoPlane) {
+        shaderStr << "    return imageLoad(inputImageCbCr, q).rg" << toCode << ";\n";
+    } else {
+        shaderStr << "    return vec2(imageLoad(inputImageCb, q).r, imageLoad(inputImageCr, q).r)" << toCode << ";\n";
+    }
+    shaderStr <<
+        "}\n"
+        "vec2 sampleInCbCr(vec2 p) {\n" << bilinear <<
+        "    return mix(mix(loadInCbCrClamped(i), loadInCbCrClamped(i + ivec2(1, 0)), f.x),\n"
+        "               mix(loadInCbCrClamped(i + ivec2(0, 1)), loadInCbCrClamped(i + ivec2(1, 1)), f.x), f.y);\n"
+        "}\n"
+        "\n";
+}
+
+/**
+ * @brief The GLSL position on the input's chroma grid of a position on another grid of the input
+ *
+ * A sample is sited at the centre of the luma samples it covers, fromHorz x fromVert on the grid the
+ * position is on and inputHorz x inputVert on the input's chroma grid. A 4:4:4 input's chroma for a 4:2:0
+ * sample is then the point between four of its samples, which the bilinear reader averages.
+ */
+static std::string ChromaGridPosition(const std::string& position, uint32_t fromHorz, uint32_t fromVert,
+                                      uint32_t inputHorz, uint32_t inputVert)
+{
+    if ((fromHorz == inputHorz) && (fromVert == inputVert)) {
+        return position;
+    }
+    const float horz = static_cast<float>(fromHorz) / static_cast<float>(inputHorz);
+    const float vert = static_cast<float>(fromVert) / static_cast<float>(inputVert);
+    std::stringstream glsl;
+    glsl << position << " * vec2(" << horz << ", " << vert << ") + vec2(" << (0.5f * horz - 0.5f) << ", "
+         << (0.5f * vert - 0.5f) << ")";
+    return glsl.str();
+}
+
 /**
  * @brief Generates code to read a block of Y pixels and chroma
  *
@@ -896,8 +1067,29 @@ static void GenReadYCbCrBlock(std::stringstream& shaderStr,
                               uint32_t inputChromaHorzSubsampling = 2,
                               uint32_t inputChromaVertSubsampling = 2,
                               const VkPackedYcbcrFormatInfo* packedInput = nullptr,
-                              bool inputIsBuffer = false)
+                              bool inputIsBuffer = false,
+                              bool inputScale = false)
 {
+    // FLAG_INPUT_SCALE (a 2- or 3-plane input, a block of one output chroma sample): each luma sample and the
+    // block's chroma sample interpolated from the source rectangle (GenInputScaleFuncs).
+    if (inputScale) {
+        shaderStr << "    // Sample " << chromaHorzRatio << "x" << chromaVertRatio << " Y and 1 chroma from the source rectangle\n";
+        for (uint32_t y = 0; y < chromaVertRatio; y++) {
+            for (uint32_t x = 0; x < chromaHorzRatio; x++) {
+                shaderStr << "    float y" << x << y << " = sampleInY(scaledInputPos(vec2(lumaPos + ivec2(" << x << ", " << y
+                          << "))));\n";
+            }
+        }
+        shaderStr << "    vec2 cbcr = sampleInCbCr("
+                  << ChromaGridPosition("scaledInputPos(vec2(chromaPos))", chromaHorzRatio, chromaVertRatio,
+                                        inputChromaHorzSubsampling, inputChromaVertSubsampling)
+                  << ");\n"
+                  << "    float cb = cbcr.r;\n"
+                  << "    float cr = cbcr.g;\n"
+                  << "    \n";
+        return;
+    }
+
     // Packed (single-plane) input: one imageLoad per pixel from the single COLOR_BIT
     // image declared as <name>RGB, with Y/Cb/Cr taken from the channels the format
     // actually uses. The planar arms below reference inputImageY / inputImageCbCr, which
@@ -1695,6 +1887,7 @@ struct YCbCrRangeLevels {
     double yWhite;     // luma code for white
     double cZero;      // chroma code at the bottom of the chroma excursion
     double cScale;     // chroma excursion, i.e. (cMax - cZero)
+    double cCenter;    // chroma code of a zero colour difference, 2^(bitDepth - 1)
 };
 
 static YCbCrRangeLevels GetYCbCrRangeLevels(uint32_t bitDepth, bool isLimitedRange)
@@ -1707,6 +1900,7 @@ static YCbCrRangeLevels GetYCbCrRangeLevels(uint32_t bitDepth, bool isLimitedRan
         levels.yWhite = levels.maxValue;
         levels.cZero  = 0.0;
         levels.cScale = levels.maxValue;
+        levels.cCenter = (double)(1ULL << (bitDepth - 1));
         return levels;
     }
 
@@ -1721,6 +1915,7 @@ static YCbCrRangeLevels GetYCbCrRangeLevels(uint32_t bitDepth, bool isLimitedRan
     levels.yWhite = 235.0 * scale;
     levels.cZero  =  16.0 * scale;
     levels.cScale = 224.0 * scale;
+    levels.cCenter = 128.0 * scale;
     return levels;
 }
 
@@ -1899,9 +2094,10 @@ static void GenYCbCrNormalizationFuncs(std::stringstream& shaderStr,
  * @brief Generates convertYCbCrFormat(), in normalized space
  *
  * imageLoad() on a UNORM image and a buffer's loadIn*() (GenBufferAccessFuncs) return a
- * normalized [0,1] sample, and imageStore() and storeOut*() expect one, so the loads and
- * stores do all the bit-depth scaling. The only thing that can need converting between
- * the two sides is the RANGE, and that is one affine map.
+ * normalized [0,1] sample, and imageStore() and storeOut*() expect one. What the samples
+ * mean can differ in two ways: by the range, and, between the codes FLAG_INPUT_SCALE
+ * reads and writes, by the bit depth, whose levels are other fractions of full scale
+ * (black is 16 / 255 and 64 / 1023). Either is one affine map.
  *
  * Per component, converting between stored representations:
  *     stored = true * scale + offset   =>   out = in * (outScale/inScale)
@@ -1922,11 +2118,11 @@ static void GenConvertYCbCrRangeNormalized(std::stringstream& shaderStr,
     const double outScaleY  = (out.yWhite - out.yBlack) / out.maxValue;
     const double outOffsetY =  out.yBlack / out.maxValue;
 
-    // Chroma is stored centred on its own excursion, not on zero.
-    const double inScaleC   = in.cScale  / in.maxValue;
-    const double inCenterC  = (in.cZero  + (in.cScale  / 2.0)) / in.maxValue;
-    const double outScaleC  = out.cScale / out.maxValue;
-    const double outCenterC = (out.cZero + (out.cScale / 2.0)) / out.maxValue;
+    // Chroma is stored centred on the code of a zero colour difference, not on zero.
+    const double inScaleC   = in.cScale   / in.maxValue;
+    const double inCenterC  = in.cCenter  / in.maxValue;
+    const double outScaleC  = out.cScale  / out.maxValue;
+    const double outCenterC = out.cCenter / out.maxValue;
 
     const double scaleY  = outScaleY / inScaleY;
     const double offsetY = outOffsetY - (inOffsetY * scaleY);
@@ -1937,9 +2133,9 @@ static void GenConvertYCbCrRangeNormalized(std::stringstream& shaderStr,
     ss.precision(16);
     ss << std::fixed;
 
-    ss << "// Y'CbCr range conversion, image -> image (normalized domain; the UNORM store\n"
-       << "// handles bit depth, so " << inputBitDepth << "-bit -> " << outputBitDepth
-       << "-bit needs no scaling of its own)\n"
+    ss << "// Y'CbCr levels: " << inputBitDepth << "-bit " << (isInputLimitedRange ? "narrow" : "full") << " range -> "
+       << outputBitDepth << "-bit " << (isOutputLimitedRange ? "narrow" : "full")
+       << " range, each as a fraction of its depth's largest code\n"
        << "vec3 convertYCbCrFormat(vec3 ycbcr) {\n"
        << "    return ycbcr * vec3(" << scaleY << ", " << scaleC << ", " << scaleC << ")\n"
        << "                 + vec3(" << offsetY << ", " << offsetC << ", " << offsetC << ");\n"
@@ -2146,7 +2342,7 @@ size_t VulkanFilterYuvCompute::InitYCBCR2RGBA(std::string& computeShader)
     std::stringstream shaderStr;
 
     // 1. Generate header and push constants
-    GenHeaderAndPushConst(shaderStr, false, m_inputIsBuffer || m_outputIsBuffer);
+    GenHeaderAndPushConst(shaderStr, false, m_inputIsBuffer || m_outputIsBuffer, false, m_inputScale);
 
     // 2. Generate IO bindings
     // Input image
@@ -2196,9 +2392,10 @@ size_t VulkanFilterYuvCompute::InitYCBCR2RGBA(std::string& computeShader)
                                    OutputDescriptorIsArray(),
                                    VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
 
-    // Get format information to determine bit depth
+    // Get format information to determine bit depth. With FLAG_INPUT_SCALE it is the input's own format, which Init()
+    // checked: the conversion may name another format or none.
     const VkSamplerYcbcrConversionCreateInfo& samplerYcbcrConversionCreateInfo = m_ycbcrConversionCreateInfo;
-    const VkMpFormatInfo* mpInfo = YcbcrVkFormatInfo(samplerYcbcrConversionCreateInfo.format);
+    const VkMpFormatInfo* mpInfo = YcbcrVkFormatInfo(m_inputScale ? m_inputFormat : samplerYcbcrConversionCreateInfo.format);
 
     // The bit depth of the input. A packed 4:4:4 input has no multi-planar description; the
     // packed table gives its depth.
@@ -2254,12 +2451,6 @@ size_t VulkanFilterYuvCompute::InitYCBCR2RGBA(std::string& computeShader)
         "}\n"
         "\n";
 
-    // 6. Main function
-    shaderStr <<
-        "void main()\n"
-        "{\n";
-    GenHandleImagePosition(shaderStr);
-    GenHandleSourcePositionWithReplicate(shaderStr, m_enableRowAndColumnReplication);
     // Chroma is fetched at the INPUT format's real subsampling ratios, NOT at a
     // hardcoded `srcPos/2`. Halving both axes is right only for 4:2:0: 4:2:2 chroma
     // is full height and only the x axis is halved, and 4:4:4 is not subsampled at
@@ -2273,7 +2464,28 @@ size_t VulkanFilterYuvCompute::InitYCBCR2RGBA(std::string& computeShader)
     const uint32_t chromaVertRatio =
             (mpInfo != nullptr) ? (1u << mpInfo->planesLayout.secondaryPlaneSubsampledY) : 1u;
 
-    if (m_inputPackedYcbcr != nullptr) {
+    if (m_inputScale && (mpInfo != nullptr)) {
+        GenInputScaleFuncs(shaderStr, (mpInfo->planesLayout.numberOfExtraPlanes == 2) ? ScaledInput::ThreePlane
+                                                                                      : ScaledInput::TwoPlane,
+                           chromaHorzRatio, chromaVertRatio, bitDepth);
+    }
+
+    // 6. Main function
+    shaderStr <<
+        "void main()\n"
+        "{\n";
+    GenHandleImagePosition(shaderStr);
+    GenHandleSourcePositionWithReplicate(shaderStr, m_enableRowAndColumnReplication);
+
+    if (m_inputScale) {
+        // The luma sample at the pixel's input position and the chroma sample at the same point of
+        // the input's chroma grid (GenInputScaleFuncs).
+        shaderStr <<
+            "    // Sample the source rectangle (FLAG_INPUT_SCALE).\n"
+            "    vec2 inPos = scaledInputPos(vec2(pos));\n"
+            "    float Y = sampleInY(inPos);\n"
+            "    vec2 CbCr = sampleInCbCr(" << ChromaGridPosition("inPos", 1, 1, chromaHorzRatio, chromaVertRatio) << ");\n";
+    } else if (m_inputPackedYcbcr != nullptr) {
         // A packed input holds the three samples of a pixel in one texel of the image the
         // descriptors above declare as inputImageRGB, each in the channel the format puts it in.
         shaderStr <<
@@ -2654,7 +2866,7 @@ size_t VulkanFilterYuvCompute::InitYCBCRCOPY(std::string& computeShader)
     std::stringstream shaderStr;
 
     // 1. Generate header and push constants
-    GenHeaderAndPushConst(shaderStr, false, isInputBuffer || isOutputBuffer, SubsampledOutputIsPicture());
+    GenHeaderAndPushConst(shaderStr, false, isInputBuffer || isOutputBuffer, SubsampledOutputIsPicture(), m_inputScale);
 
     // 2. Generate IO bindings
     //
@@ -2728,7 +2940,8 @@ size_t VulkanFilterYuvCompute::InitYCBCRCOPY(std::string& computeShader)
     // 3. A buffer side loads and stores its samples normalized, as an UNORM view of its plane does
     //    (GenBufferAccessFuncs), by position (GenYCbCrBufferAccessors). So the copy runs in the
     //    normalized [0,1] domain on every side: the loads and stores do the bit-depth scaling, and
-    //    only a RANGE change needs any code at all.
+    //    only a RANGE change needs any code at all. FLAG_INPUT_SCALE reads and writes codes, which
+    //    another bit depth maps too.
     if (isInputBuffer) {
         GenBufferAccessFuncs(shaderStr, m_inputFormat, true);
         GenYCbCrBufferAccessors(shaderStr, true, isInputTwoPlane, hasInputChroma,
@@ -2739,7 +2952,7 @@ size_t VulkanFilterYuvCompute::InitYCBCRCOPY(std::string& computeShader)
         GenYCbCrBufferAccessors(shaderStr, false, isOutputTwoPlane, hasOutputChroma,
                                 outputChromaHorzRatio, outputChromaVertRatio);
     }
-    const bool needsConversion = needsRangeConversion;
+    const bool needsConversion = needsRangeConversion || (m_inputScale && (inputBitDepth != outputBitDepth));
 
     // 4. Helper function for the conversion, if one is needed at all
     if (needsConversion) {
@@ -2793,6 +3006,13 @@ size_t VulkanFilterYuvCompute::InitYCBCRCOPY(std::string& computeShader)
         return computeShader.size();
     }
 
+    bool writesCodes = false;
+    if (m_inputScale) {
+        GenInputScaleFuncs(shaderStr, isInputTwoPlane ? ScaledInput::TwoPlane : ScaledInput::ThreePlane,
+                           inputChromaHorzRatio, inputChromaVertRatio, inputBitDepth);
+        writesCodes = GenCodeToViewSampleFuncs(shaderStr, outputBitDepth);
+    }
+
     // 5. Main function
     shaderStr <<
         "void main()\n"
@@ -2820,7 +3040,7 @@ size_t VulkanFilterYuvCompute::InitYCBCRCOPY(std::string& computeShader)
 
     // 7. Read YCbCr block (always read 2x2 Y block, but chroma depends on input format)
     GenReadYCbCrBlock(shaderStr, ySubsampleHorzRatio, ySubsampleVertRatio, isInputTwoPlane, hasInputChroma, m_enableRowAndColumnReplication,
-                      inputChromaHorzRatio, inputChromaVertRatio, m_inputPackedYcbcr, isInputBuffer);
+                      inputChromaHorzRatio, inputChromaVertRatio, m_inputPackedYcbcr, isInputBuffer, m_inputScale);
 
     // 7b. Undo the source's MSB alignment BEFORE anything reads the values.
     //      Pairs with step 9; see GenApplyBlockInputShift for why the output
@@ -2836,6 +3056,17 @@ size_t VulkanFilterYuvCompute::InitYCBCRCOPY(std::string& computeShader)
 
     // 9. Apply output bit shifts (if needed)
     GenApplyBlockOutputShift(shaderStr, ySubsampleHorzRatio, ySubsampleVertRatio, outputBitDepth, m_outputEnableLsbToMsbShift, hasOutputChroma);
+
+    // 9b. FLAG_INPUT_SCALE: round to the codes of a 10- or 12-bit output.
+    if (writesCodes) {
+        for (uint32_t y = 0; y < ySubsampleVertRatio; y++) {
+            for (uint32_t x = 0; x < ySubsampleHorzRatio; x++) {
+                shaderStr << "    yOut" << x << y << " = codeToViewSample(yOut" << x << y << ");\n";
+            }
+        }
+        shaderStr << "    cbcrOut = codeToViewSample(cbcrOut);\n"
+                  << "    \n";
+    }
 
     // 10. Write YCbCr block (handles both 4:2:0 and 4:4:4 output)
     GenWriteYCbCrBlock(shaderStr, ySubsampleHorzRatio, ySubsampleVertRatio, isOutputTwoPlane, hasOutputChroma,
@@ -2966,7 +3197,8 @@ size_t VulkanFilterYuvCompute::InitYCBCRCLEAR(std::string& computeShader)
  * coefficients -- because cb and cr are derived from the *unscaled* y.
  *
  * Full range emits nothing: the [0,1] result is already what the UNORM store wants, so
- * the identity scale-by-one/offset-by-zero never reaches the shader.
+ * the identity scale-by-one/offset-by-zero never reaches the shader. Only with
+ * |fullRangeZeroIsCode| does it move Cb and Cr, by half a code.
  *
  * Applying the range at all is not optional. The write sites hand these values to
  * imageStore() on a UNORM image, which scales by the format's full-scale maximum, so
@@ -2974,13 +3206,17 @@ size_t VulkanFilterYuvCompute::InitYCBCRCLEAR(std::string& computeShader)
  *
  * @param shaderStr Output stringstream where the GLSL code will be written
  * @param btStandard The color primaries standard (BT.601, BT.709, BT.2020)
- * @param bitDepth Output bit depth, which sets the narrow-range code levels
+ * @param bitDepth Output bit depth, which sets the code levels
  * @param isLimitedRange Whether the output carries ITU narrow-range levels
+ * @param fullRangeZeroIsCode Full range: put a zero Cb or Cr on the code 2^(bitDepth - 1), where
+ *                            YcbcrNormalizeColorRange reads it, and not on the half of full scale,
+ *                            half a code below (FLAG_INPUT_SCALE)
  */
 static void GenRgbToYCbCrConversion(std::stringstream& shaderStr,
                                      YcbcrBtStandard btStandard,
                                      uint32_t bitDepth,
-                                     bool isLimitedRange)
+                                     bool isLimitedRange,
+                                     bool fullRangeZeroIsCode)
 {
     const YcbcrPrimariesConstants primariesConstants = GetYcbcrPrimariesConstants(btStandard);
     const YcbcrRangeConstants rangeConstants = GetYcbcrRangeConstants(YcbcrLevelsDigital);
@@ -3002,9 +3238,20 @@ static void GenRgbToYCbCrConversion(std::stringstream& shaderStr,
 
     yCbCrMatrix.ConvertRgbToYCbCrDiscreteChString(shaderStr, "    ");
 
-    if (!isLimitedRange) {
+    if (!isLimitedRange && !fullRangeZeroIsCode) {
         shaderStr <<
             "    return vec3(y, cb, cr);\n"
+            "}\n\n";
+        return;
+    }
+    if (!isLimitedRange) {
+        // The write sites add 0.5.
+        const YCbCrRangeLevels levels = GetYCbCrRangeLevels(bitDepth, false);
+        std::stringstream ss;
+        ss.precision(16);
+        ss << std::fixed << (levels.cCenter / levels.maxValue - 0.5);
+        shaderStr <<
+            "    return vec3(y, cb, cr) + vec3(0.0, " << ss.str() << ", " << ss.str() << ");\n"
             "}\n\n";
         return;
     }
@@ -3012,12 +3259,12 @@ static void GenRgbToYCbCrConversion(std::stringstream& shaderStr,
     // store = Y * (yRange/max) + yBlack/max, and
     // store = (C + 0.5) * (cScale/max) + cZero/max for chroma. The write sites add the
     // 0.5 themselves, so what is folded in here is the residual
-    // ((cZero + cScale/2) / max) - 0.5.
+    // (cCenter / max) - 0.5.
     const YCbCrRangeLevels levels = GetYCbCrRangeLevels(bitDepth, true);
     const double yScale  = (levels.yWhite - levels.yBlack) / levels.maxValue;
     const double yOffset = levels.yBlack / levels.maxValue;
     const double cScale  = levels.cScale / levels.maxValue;
-    const double cOffset = ((levels.cZero + (levels.cScale / 2.0)) / levels.maxValue) - 0.5;
+    const double cOffset = (levels.cCenter / levels.maxValue) - 0.5;
 
     std::stringstream ss;
     ss.precision(16);
@@ -3047,8 +3294,20 @@ static void GenReadRgbBlock(std::stringstream& shaderStr,
                             uint32_t chromaHorzRatio,
                             uint32_t chromaVertRatio,
                             bool enableReplication,
-                            uint32_t bufferWordsPerPixel = 0)  // an RGBA buffer input (loadInRGBA) when not 0
+                            uint32_t bufferWordsPerPixel = 0,  // an RGBA buffer input (loadInRGBA) when not 0
+                            bool inputScale = false)           // FLAG_INPUT_SCALE: sample the source rectangle
 {
+    if (inputScale) {
+        shaderStr << "    // Sample " << chromaHorzRatio << "x" << chromaVertRatio << " RGB from the source rectangle\n";
+        for (uint32_t y = 0; y < chromaVertRatio; y++) {
+            for (uint32_t x = 0; x < chromaHorzRatio; x++) {
+                shaderStr << "    vec3 rgb" << x << y << " = sampleInRGBA(scaledInputPos(vec2(lumaPos + ivec2(" << x << ", " << y
+                          << ")))).rgb;\n";
+            }
+        }
+        shaderStr << "    \n";
+        return;
+    }
     if (bufferWordsPerPixel != 0) {
         shaderStr << "    // Read " << chromaHorzRatio << "x" << chromaVertRatio << " RGB block (RGBA buffer)\n";
         for (uint32_t y = 0; y < chromaVertRatio; y++) {
@@ -3311,7 +3570,7 @@ size_t VulkanFilterYuvCompute::InitRGBA2YCBCR(std::string& computeShader)
 
     // 1. Generate header and push constants; an input with no image format is read without one
     GenHeaderAndPushConst(shaderStr, !m_inputIsBuffer && (GlslImageFormatQualifier(m_inputFormat)[0] == '\0'),
-                          m_inputIsBuffer || m_outputIsBuffer, SubsampledOutputIsPicture());
+                          m_inputIsBuffer || m_outputIsBuffer, SubsampledOutputIsPicture(), m_inputScale);
 
     // 2. Input RGBA image binding (binding 0)
     //
@@ -3411,7 +3670,7 @@ size_t VulkanFilterYuvCompute::InitRGBA2YCBCR(std::string& computeShader)
     }
 
     // 4. Generate RGB to YCbCr conversion function
-    GenRgbToYCbCrConversion(shaderStr, btStandard, outputBitDepth, isLimitedRange);
+    GenRgbToYCbCrConversion(shaderStr, btStandard, outputBitDepth, isLimitedRange, m_inputScale != 0);
 
     // 5. Precision qualifiers. The output range is applied in the normalized domain, at
     // step 9b.
@@ -3447,6 +3706,13 @@ size_t VulkanFilterYuvCompute::InitRGBA2YCBCR(std::string& computeShader)
         if (dumpShaders)
             LOG_S_INFO << "\nRGBA2YCBCR Compute Shader:\n" << computeShader;
         return computeShader.size();
+    }
+
+    // A packed output is one image of its own bit depth, which rounds to its codes.
+    bool writesCodes = false;
+    if (m_inputScale) {
+        GenInputScaleFuncs(shaderStr, ScaledInput::Rgba);
+        writesCodes = (outputMpInfo != nullptr) && GenCodeToViewSampleFuncs(shaderStr, outputBitDepth);
     }
 
     // 6. Main function
@@ -3485,13 +3751,26 @@ size_t VulkanFilterYuvCompute::InitRGBA2YCBCR(std::string& computeShader)
     // 8. Read RGB block
     GenReadRgbBlock(shaderStr, chromaHorzRatio, chromaVertRatio,
                     m_enableRowAndColumnReplication,
-                    m_inputIsBuffer ? RgbaBufferWordsPerPixel(m_inputFormat) : 0);
+                    m_inputIsBuffer ? RgbaBufferWordsPerPixel(m_inputFormat) : 0, m_inputScale);
 
     // 9. Convert RGB to YCbCr
     GenConvertRgbBlockToYCbCr(shaderStr, chromaHorzRatio, chromaVertRatio);
 
     // 10. Average chroma for downsampling (if needed)
     GenAverageChromaBlock(shaderStr, chromaHorzRatio, chromaVertRatio);
+
+    // 10b. FLAG_INPUT_SCALE: round to the codes of a 10- or 12-bit output. The chroma is centred on zero here; its
+    //      writes add 0.5.
+    if (writesCodes) {
+        for (uint32_t y = 0; y < chromaVertRatio; y++) {
+            for (uint32_t x = 0; x < chromaHorzRatio; x++) {
+                shaderStr << "    ycbcr" << x << y << ".x = codeToViewSample(ycbcr" << x << y << ".x);\n";
+            }
+        }
+        const char* const chroma = ((chromaHorzRatio == 1) && (chromaVertRatio == 1)) ? "ycbcr00.yz" : "avgCbCr";
+        shaderStr << "    " << chroma << " = codeToViewSample(" << chroma << " + 0.5) - 0.5;\n"
+                  << "    \n";
+    }
 
     // 11-12. Write output: packed or planar
     const bool isPackedOutput = (outputMpInfo == nullptr);
@@ -3896,7 +4175,10 @@ VkResult VulkanFilterYuvCompute::RecordCommandBuffer(VkCommandBuffer cmdBuf,
         uint32_t outBufferUnused[6]; // output buffer offsets and pitches - not used for image output
         uint32_t subsampledLayer;    // subsampled Y'CbCr picture: image layer
         ivec2    subsampledSize;     // subsampled Y'CbCr picture: luma extent written
+        ivec2    srcOffset;          // FLAG_INPUT_SCALE: the source rectangle's offset
     };
+    static_assert(sizeof(PushConstants) == sizeof(VulkanFilterYuvCompute::PushConstants),
+                  "the image record pushes the layout the shaders declare");
 
     uint32_t inputWidth = inImageResourceInfo->codedExtent.width;
     uint32_t inputHeight = inImageResourceInfo->codedExtent.height;
@@ -3918,8 +4200,14 @@ VkResult VulkanFilterYuvCompute::RecordCommandBuffer(VkCommandBuffer cmdBuf,
             0,  // crPitch - not used for image input
             { 0, 0, 0, 0, 0, 0 },
             0,
+            ivec2(),
             ivec2()
     };
+    // FLAG_INPUT_SCALE: the input's codedOffset is the source rectangle's.
+    if (m_inputScale) {
+        pushConstants.srcOffset = ivec2(static_cast<uint32_t>(inImageResourceInfo->codedOffset.x),
+                                        static_cast<uint32_t>(inImageResourceInfo->codedOffset.y));
+    }
 
     // The subsampled Y'CbCr picture's extent and layer: its resource info's, or by
     // default the picture ceil(w/2) x ceil(h/2) of the output's coded extent.
@@ -3937,7 +4225,7 @@ VkResult VulkanFilterYuvCompute::RecordCommandBuffer(VkCommandBuffer cmdBuf,
                                  m_descriptorSetLayout.GetPipelineLayout(),
                                  VK_SHADER_STAGE_COMPUTE_BIT,
                                  0,
-                                 sizeof(PushConstants),
+                                 PushConstantsSize(m_inputScale),
                                  &pushConstants);
 
     // Dispatch based on output format's chroma subsampling
@@ -4067,7 +4355,7 @@ VkResult VulkanFilterYuvCompute::RecordBufferDispatch(VkCommandBuffer cmdBuf,
                                  m_descriptorSetLayout.GetPipelineLayout(),
                                  VK_SHADER_STAGE_COMPUTE_BIT,
                                  0,
-                                 sizeof(PushConstants),
+                                 PushConstantsSize(m_inputScale),
                                  &pushConstants);
 
     const uint32_t dispatchWidth = (outputExtent.width + m_blockHorzRatio - 1) / m_blockHorzRatio;
@@ -4862,6 +5150,10 @@ VkResult VulkanFilterYuvCompute::RecordComputeDispatch(VkCommandBuffer cmdBuf,
     inputResourceInfo.codedExtent = { inputSlot.primary.extent.width,
                                       inputSlot.primary.extent.height };
     inputResourceInfo.baseArrayLayer = execDesc.srcLayer;
+    if (m_inputScale && (execDesc.sourceRegion.extent.width != 0) && (execDesc.sourceRegion.extent.height != 0)) {
+        inputResourceInfo.codedOffset = execDesc.sourceRegion.offset;
+        inputResourceInfo.codedExtent = execDesc.sourceRegion.extent;
+    }
 
     VkVideoPictureResourceInfoKHR outputResourceInfo{VK_STRUCTURE_TYPE_VIDEO_PICTURE_RESOURCE_INFO_KHR};
     outputResourceInfo.codedExtent = { outputSlot.primary.extent.width,
