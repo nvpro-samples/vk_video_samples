@@ -206,7 +206,8 @@ private:
         return ctx;
     }
 
-    AVFormatContext *CreateFormatContext(const char *pFilePath, enum AVCodecID videoCodecId) {
+    AVFormatContext *CreateFormatContext(const char *pFilePath, enum AVCodecID videoCodecId,
+                                         const AVInputFormat *inputFormat) {
         avformat_network_init();
 
         AVFormatContext *ctx = avformat_alloc_context();
@@ -214,12 +215,13 @@ private:
         if (videoCodecId != AV_CODEC_ID_NONE) {
             ctx->video_codec = avcodec_find_decoder(videoCodecId);
         }
-        ck(avformat_open_input(&ctx, pFilePath, NULL, NULL));
+        ck(avformat_open_input(&ctx, pFilePath, inputFormat, NULL));
         return ctx;
     }
 
     FFmpegDemuxer(const char *pFilePath,
-                  enum AVCodecID video_codec_id = AV_CODEC_ID_NONE /* Forced video codec_id */)
+                  enum AVCodecID video_codec_id = AV_CODEC_ID_NONE /* Forced video codec_id */,
+                  const AVInputFormat *inputFormat = nullptr)
         : VideoStreamDemuxer(),
           fmtc()
         , avioc()
@@ -244,7 +246,7 @@ private:
         , colorSpace()
         , chromaLocation()
         {
-            fmtc = CreateFormatContext(pFilePath, video_codec_id);
+            fmtc = CreateFormatContext(pFilePath, video_codec_id, inputFormat);
         }
 
     public:
@@ -313,11 +315,26 @@ public:
 
         VkSharedBaseObj<FFmpegDemuxer> demuxer(new FFmpegDemuxer(pFilePath, videoCodecId));
 
-        if (demuxer && (demuxer->Initialize() >= 0)) {
-            ffmpegDemuxer = demuxer;
-            return VK_SUCCESS;
+        if (!demuxer) {
+            return VK_ERROR_INITIALIZATION_FAILED;
         }
-        return VK_ERROR_INITIALIZATION_FAILED;
+
+        int status = demuxer->Initialize();
+        // Raw SHVC can be mistaken for G.729 BIT audio when the HEVC probe sees
+        // enhancement-layer NAL units. Honor the requested codec after a weak probe fails.
+        if (status < 0 && videoCodecId == AV_CODEC_ID_HEVC &&
+            (!demuxer->fmtc || demuxer->fmtc->probe_score <= AVPROBE_SCORE_EXTENSION)) {
+            if (const AVInputFormat *hevcFormat = av_find_input_format("hevc")) {
+                demuxer = VkSharedBaseObj<FFmpegDemuxer>(new FFmpegDemuxer(pFilePath, videoCodecId, hevcFormat));
+                status = demuxer ? demuxer->Initialize() : -1;
+            }
+        }
+
+        if (status < 0) {
+            return VK_ERROR_INITIALIZATION_FAILED;
+        }
+        ffmpegDemuxer = demuxer;
+        return VK_SUCCESS;
     }
 
     VkVideoCodecOperationFlagBitsKHR FFmpegToVkCodecOperation(AVCodecID id) const {
