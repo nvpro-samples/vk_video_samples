@@ -15,6 +15,7 @@
 */
 
 #include <cstring>
+#include <limits>
 #include <string>
 #include <inttypes.h>
 #include <vulkan/vulkan.h>
@@ -48,6 +49,21 @@ static void CopyPlaneData(const uint8_t* pSrc, uint8_t* pDst,
         }
         src += srcStride;
         dst += dstStride;
+    }
+}
+
+template<unsigned BitDepth>
+static void RightAlignPlanarSamples(uint8_t* pOutputBuffer, size_t usedBufferSize) {
+    constexpr unsigned sampleShift = std::numeric_limits<uint16_t>::digits - BitDepth;
+    constexpr unsigned highByteShift = sampleShift + std::numeric_limits<uint8_t>::digits;
+    const uint16_t* samples = reinterpret_cast<const uint16_t*>(pOutputBuffer);
+    const size_t sampleCount = usedBufferSize / sizeof(*samples);
+
+    // Write the right-aligned words in little-endian order.
+    for (size_t i = 0; i < sampleCount; i++) {
+        const uint16_t sample = samples[i];
+        pOutputBuffer[2 * i]     = static_cast<uint8_t>(sample >> sampleShift);
+        pOutputBuffer[2 * i + 1] = static_cast<uint8_t>(sample >> highByteShift);
     }
 }
 
@@ -161,6 +177,12 @@ public:
         if (m_outputy4m) {
             writeResult = WriteFrameToFileY4M(0, usedBufferSize, pFrame->displayWidth, pFrame->displayHeight, mpInfo);
         } else {
+            if (mpInfo->planesLayout.layout == YCBCR_SEMI_PLANAR_CBCR_INTERLEAVED) {
+                if (mpInfo->planesLayout.bpp == YCBCRA_10BPP)
+                    RightAlignPlanarSamples<10>(pOutputBuffer, usedBufferSize);
+                else if (mpInfo->planesLayout.bpp == YCBCRA_12BPP)
+                    RightAlignPlanarSamples<12>(pOutputBuffer, usedBufferSize);
+            }
             writeResult = WriteDataToFile(0, usedBufferSize);
         }
 
